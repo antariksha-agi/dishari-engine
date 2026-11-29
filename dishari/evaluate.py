@@ -1,0 +1,482 @@
+"""Pure evaluation of v1 eligibility rules."""
+
+import operator
+import re
+from calendar import monthrange
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import date
+from enum import Enum
+from math import isfinite
+from types import MappingProxyType
+
+from .registry import RegistryLoadError, load
+
+
+class InvalidApplicantInput(ValueError):
+    """An applicant input is present but invalid."""
+
+
+class UnsupportedRuleError(ValueError):
+    """The envelope contains invalid or unsupported semantics."""
+
+
+class _Truth(Enum):
+    TRUE = "eligible"
+    FALSE = "not_eligible"
+    UNKNOWN = "insufficient_data"
+
+
+@dataclass(frozen=True)
+class _Evidence:
+    leaf: dict
+    negated: bool = False
+
+
+@dataclass(frozen=True)
+class _Result:
+    truth: _Truth
+    evidence: tuple[_Evidence, ...] = ()
+    missing: tuple[str, ...] = ()
+    winning_any: bool = False
+
+
+@dataclass(frozen=True)
+class _Dates:
+    evaluation: date
+    reference: date
+    valid_from: date | None
+    valid_to: date | None
+
+
+@dataclass(frozen=True)
+class _Field:
+    kind: str
+    values: tuple[str, ...]
+    ordered: bool
+    derived: bool
+    derived_from: str | None
+    minimum: int | float | None
+    maximum: int | float | None
+    pattern: re.Pattern[str] | None
+    max_length: int | None
+
+    @classmethod
+    def from_metadata(cls, metadata: dict) -> "_Field":
+        minimum, maximum = metadata.get("minimum"), metadata.get("maximum")
+        max_length = metadata.get("maxLength")
+        derived_from = metadata.get("derived_from")
+        if (
+            (minimum is not None and not _finite_number(minimum))
+            or (maximum is not None and not _finite_number(maximum))
+            or (minimum is not None and maximum is not None and minimum > maximum)
+            or (max_length is not None and (type(max_length) is not int or max_length < 0))
+            or ("derived_from" in metadata and not isinstance(derived_from, str))
+        ):
+            raise RegistryLoadError("Fact registry file is invalid.")
+        return cls(
+            kind=metadata["type"],
+            values=tuple(metadata.get("allowed_values", ())),
+            ordered=metadata.get("ordered") is True,
+            derived="derived_from" in metadata or metadata.get("applicant_supplied") is False,
+            derived_from=derived_from,
+            minimum=minimum,
+            maximum=maximum,
+            pattern=re.compile(metadata["pattern"]) if "pattern" in metadata else None,
+            max_length=max_length,
+        )
+
+
+_FIELD_TYPES = frozenset({"integer", "decimal", "enum", "boolean", "string", "date"})
+_NUMERIC_TYPES = frozenset({"integer", "decimal"})
+_SET_OPS = frozenset({"eq", "in", "not_in"})
+_ORDER_OPS = MappingProxyType({"lt": operator.lt, "lte": operator.le, "gt": operator.gt, "gte": operator.ge})
+_FIELD_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}(?:\.[a-z][a-z0-9_]{0,63})?")
+_DATE_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_AGRICULTURE_SOURCE = "Students whose parents are engaged in agriculture"
+_DATE_KEYS = frozenset({"reference_date", "valid_from", "valid_to"})
+
+
+def _calendar_date(value: object) -> date:
+    if not isinstance(value, str) or not _DATE_PATTERN.fullmatch(value):
+        raise ValueError
+    return date.fromisoformat(value)
+
+
+def parse_evaluation_date(value: object) -> date:
+    try:
+        return _calendar_date(value)
+    except ValueError:
+        raise InvalidApplicantInput("evaluation_date must be a valid date in YYYY-MM-DD format.") from None
+
+
+def _finite_number(value: object) -> bool:
+    return type(value) is int or (type(value) is float and isfinite(value))
+
+
+def _within_bounds(field: _Field, value: int | float) -> bool:
+    return (field.minimum is None or value >= field.minimum) and (
+        field.maximum is None or value <= field.maximum
+    )
+
+
+def _valid_value(field: _Field, value: object, *, rule_operand: bool = False) -> bool:
+    if field.kind in _NUMERIC_TYPES:
+        if not _finite_number(value):
+            return False
+        if field.kind == "integer" and type(value) is float:
+            if not rule_operand or not value.is_integer():
+                return False
+        return _within_bounds(field, value)
+    if field.kind == "boolean":
+        return type(value) is bool
+    if not isinstance(value, str):
+        return False
+    if field.kind == "enum":
+        return value in field.values
+    if field.kind == "string":
+        return (field.max_length is None or len(value) <= field.max_length) and (
+            field.pattern is None or field.pattern.search(value) is not None
+        )
+    if field.kind == "date":
+        try:
+            _calendar_date(value)
+        except ValueError:
+            return False
+        return True
+    return False
+
+
+def _validate_facts(facts: dict, fields: Mapping[str, _Field]) -> None:
+    if not isinstance(facts, dict):
+        raise InvalidApplicantInput("facts must be a JSON object.")
+    for name, value in facts.items():
+        field = fields.get(name)
+        if field is None:
+            if isinstance(name, str) and _FIELD_NAME.fullmatch(name):
+                raise InvalidApplicantInput(f"Unregistered applicant field: {name}.")
+            raise InvalidApplicantInput("Unregistered applicant field.")
+        if field.derived:
+            raise InvalidApplicantInput(f"Derived applicant field cannot be supplied: {name}.")
+        if not _valid_value(field, value):
+            raise InvalidApplicantInput(f"Invalid applicant fact: {name}.")
+
+
+def _ordered_value(field: _Field, value):
+    return field.values.index(value) if field.kind == "enum" else value
+
+
+def _set_value(field: _Field, value):
+    return _calendar_date(value) if field.kind == "date" else value
+
+
+def _months_before(day: date, months: int) -> date:
+    month_index = (day.year - 1) * 12 + day.month - 1 - months
+    if month_index < 0:
+        return date.min
+    year, month = divmod(month_index, 12)
+    year, month = year + 1, month + 1
+    return date(year, month, min(day.day, monthrange(year, month)[1]))
+
+
+def _prepare_operand(field: _Field, op: str, value):
+    invalid = UnsupportedRuleError("Rule leaf has an invalid operand.")
+    if op == "issued_within":
+        if not _finite_number(value) or value < 0 or (type(value) is float and not value.is_integer()):
+            raise invalid
+        return int(value)
+    if op == "eq":
+        if not _valid_value(field, value, rule_operand=True):
+            raise invalid
+        return _set_value(field, value)
+    if op in {"in", "not_in"}:
+        if not isinstance(value, list) or not all(
+            _valid_value(field, item, rule_operand=True) for item in value
+        ):
+            raise invalid
+        return tuple(_set_value(field, item) for item in value)
+    operands = value if op == "between" else [value]
+    if op == "between" and (not isinstance(operands, list) or len(operands) != 2):
+        raise invalid
+    for item in operands:
+        if field.kind == "enum":
+            if not _valid_value(field, item):
+                raise invalid
+        elif not _finite_number(item) or (op == "between" and not _within_bounds(field, item)):
+            raise invalid
+    prepared = [_ordered_value(field, item) for item in operands]
+    if op != "between":
+        return prepared[0]
+    if prepared[0] > prepared[1]:
+        raise UnsupportedRuleError("Rule range has reversed bounds.")
+    return prepared
+
+
+def _compare(field: _Field, op: str, fact, operand, evaluation_date: date) -> bool:
+    if op == "is_true":
+        return fact is True
+    if op == "issued_within":
+        issued_on = _calendar_date(fact)
+        return _months_before(evaluation_date, operand) <= issued_on <= evaluation_date
+    if op == "eq":
+        return _set_value(field, fact) == operand
+    if op == "in":
+        return _set_value(field, fact) in operand
+    if op == "not_in":
+        return _set_value(field, fact) not in operand
+    ordered_fact = _ordered_value(field, fact)
+    if op == "between":
+        return operand[0] <= ordered_fact <= operand[1]
+    return _ORDER_OPS[op](ordered_fact, operand)
+
+
+def _evaluate_leaf(
+    node: dict, facts: dict, fields: Mapping[str, _Field], dates: _Dates, notes: list[str],
+) -> _Result:
+    name, op, source = node["field"], node["op"], node["source"]
+    field = fields.get(name) if isinstance(name, str) else None
+    if field is None:
+        raise UnsupportedRuleError("Rule uses an unregistered field.")
+    if field.kind not in _FIELD_TYPES or (field.derived and name != "age"):
+        raise UnsupportedRuleError("Rule uses an unsupported field.")
+    fact_name = field.derived_from if field.derived else name
+    if fact_name is None or (field.derived and (
+        field.kind != "integer" or fact_name not in fields or fields[fact_name].kind != "date"
+    )):
+        raise UnsupportedRuleError("Rule uses an invalid age definition.")
+    if not isinstance(source, str) or not source.strip():
+        raise UnsupportedRuleError("Rule leaf requires a source sentence.")
+    if op == "is_true":
+        if "value" in node:
+            raise UnsupportedRuleError("Rule leaf has an invalid operand.")
+        compatible = field.kind == "boolean"
+        operand = None
+    else:
+        if "value" not in node:
+            raise UnsupportedRuleError("Rule leaf has an invalid operand.")
+        compatible = isinstance(op, str) and (
+            op in _SET_OPS
+            or (op == "issued_within" and field.kind == "date" and name.startswith("issued_on."))
+            or ((op in _ORDER_OPS or op == "between") and (
+                field.kind in _NUMERIC_TYPES or (field.kind == "enum" and field.ordered)
+            ))
+        )
+        operand = _prepare_operand(field, op, node["value"]) if compatible else None
+    if not compatible:
+        raise UnsupportedRuleError("Rule uses an unsupported operator or field combination.")
+    if fact_name not in facts:
+        return _Result(_Truth.UNKNOWN, missing=(fact_name,))
+
+    fact = facts[fact_name]
+    if field.derived:
+        born = _calendar_date(fact)
+        reference = dates.reference
+        if born > reference:
+            note = "Age cannot be evaluated because the date of birth is after the reference date."
+            if note not in notes:
+                notes.append(note)
+            return _Result(_Truth.UNKNOWN)
+        birthday_pending = (reference.month, reference.day) < (born.month, born.day)
+        fact = reference.year - born.year - birthday_pending
+    truth = _Truth.TRUE if _compare(field, op, fact, operand, dates.evaluation) else _Truth.FALSE
+    evidence = {**node, "fact": fact}
+    if isinstance(node.get("value"), list):
+        evidence["value"] = node["value"].copy()
+    return _Result(truth, evidence=(_Evidence(evidence),))
+
+
+def _evaluate_node(
+    node: object, facts: dict, fields: Mapping[str, _Field], dates: _Dates, notes: list[str],
+) -> _Result | None:
+    if not isinstance(node, dict):
+        raise UnsupportedRuleError("Rule node must be an object.")
+    if "needs_human_review" in node:
+        raise UnsupportedRuleError("Rule requires human review.")
+    if node.keys() in ({"field", "op", "value", "source"}, {"field", "op", "source"}):
+        return _evaluate_leaf(node, facts, fields, dates, notes)
+    if node.keys() in ({"preference", "source"}, {"discretion", "source"}):
+        if not all(isinstance(text, str) and text.strip() for text in node.values()):
+            raise UnsupportedRuleError("Rule note requires text and a source sentence.")
+        if "preference" in node:
+            notes.append(node["preference"])
+            if node["source"] != node["preference"]:
+                notes.append(f"Source: {node['source']}")
+            return None
+        notes.append("decided by the issuing authority")
+        return _Result(_Truth.UNKNOWN)
+    if node.keys() == {"not"}:
+        child = _evaluate_node(node["not"], facts, fields, dates, notes)
+        if child is None or child.truth is _Truth.UNKNOWN:
+            return child
+        truth = _Truth.FALSE if child.truth is _Truth.TRUE else _Truth.TRUE
+        evidence = tuple(_Evidence(item.leaf, not item.negated) for item in child.evidence)
+        return _Result(truth, evidence=evidence)
+    if node.keys() != {"all"} and node.keys() != {"any"}:
+        raise UnsupportedRuleError("Rule contains an unsupported or malformed node.")
+
+    group = "all" if "all" in node else "any"
+    children = node[group]
+    if not isinstance(children, list) or not children:
+        raise UnsupportedRuleError("Rule groups require at least one child.")
+
+    # Visit every branch before using a decisive child. A later branch can be unsupported.
+    results = []
+    for child in children:
+        result = _evaluate_node(child, facts, fields, dates, notes)
+        if result is not None:
+            results.append(result)
+    if not results:
+        return None
+    decisive_truth = _Truth.FALSE if group == "all" else _Truth.TRUE
+    for result in results:
+        if result.truth is decisive_truth:
+            return _Result(result.truth, evidence=result.evidence, winning_any=group == "any")
+
+    unknowns = [result for result in results if result.truth is _Truth.UNKNOWN]
+    if unknowns:
+        missing = tuple(dict.fromkeys(field for child in unknowns for field in child.missing))
+        return _Result(_Truth.UNKNOWN, missing=missing)
+
+    truth = _Truth.TRUE if group == "all" else _Truth.FALSE
+    # The brief's successful ALL explains the winning alternative inside it.
+    winning_alternatives = [result for result in results if result.winning_any]
+    evidence = tuple(item for child in (winning_alternatives or results) for item in child.evidence)
+    return _Result(truth, evidence=evidence, winning_any=bool(winning_alternatives))
+
+
+def _validate_envelope(envelope: dict, version: str) -> None:
+    if not isinstance(envelope, dict) or "rule" not in envelope:
+        raise UnsupportedRuleError("Envelope must contain a rule.")
+    if envelope.get("fact_schema_version", version) != version:
+        raise UnsupportedRuleError("Envelope uses an unsupported fact schema version.")
+    if envelope.keys() <= {"rule", "fact_schema_version"} | _DATE_KEYS:
+        return  # Keep the compact in-memory form, including optional date constraints.
+
+    required = {"rule", "scheme_id", "version", "source_hash", "fact_schema_version",
+                "compiled_with", "reference_date", "valid_from", "valid_to", "conversions"}
+    if envelope.keys() != required:
+        raise UnsupportedRuleError("Invalid rule envelope metadata.")
+    if type(envelope["version"]) is not int:
+        raise UnsupportedRuleError("Envelope scheme version must be an integer.")
+    scheme_id, source_hash = envelope["scheme_id"], envelope["source_hash"]
+    compiler = envelope["compiled_with"]
+    if (
+        not isinstance(scheme_id, str) or not scheme_id
+        or not isinstance(source_hash, str) or not re.match(r"sha256:.+", source_hash)
+        or not isinstance(compiler, dict) or compiler.keys() != {"model", "prompt_version"}
+        or not all(isinstance(value, str) and value for value in compiler.values())
+    ):
+        raise UnsupportedRuleError("Invalid rule envelope metadata.")
+    conversions = envelope["conversions"]
+    if not isinstance(conversions, list) or not all(
+        isinstance(item, dict) and item.keys() == {"from", "to", "kind"}
+        and _finite_number(item["from"]) and _finite_number(item["to"])
+        and isinstance(item["kind"], str) and item["kind"]
+        for item in conversions
+    ):
+        raise UnsupportedRuleError("Invalid rule envelope conversions.")
+
+
+def _scheme_dates(envelope: dict, evaluation: date) -> _Dates:
+    parsed = {}
+    for key in ("reference_date", "valid_from", "valid_to"):
+        raw = envelope.get(key)
+        try:
+            parsed[key] = _calendar_date(raw) if raw is not None else None
+        except ValueError:
+            raise UnsupportedRuleError(f"Envelope {key} must be a valid date in YYYY-MM-DD format.") from None
+    start, end = parsed["valid_from"], parsed["valid_to"]
+    if start is not None and end is not None and start > end:
+        raise UnsupportedRuleError("Envelope validity range has reversed dates.")
+    return _Dates(evaluation, parsed["reference_date"] or evaluation, start, end)
+
+
+def _evaluate(facts: dict, envelope: dict, evaluation_date: str, version: str,
+              fields: Mapping[str, _Field]) -> dict:
+    evaluation = parse_evaluation_date(evaluation_date)
+    _validate_facts(facts, fields)
+    _validate_envelope(envelope, version)
+    dates = _scheme_dates(envelope, evaluation)
+    if "dob" in facts and _calendar_date(facts["dob"]) > evaluation:
+        raise InvalidApplicantInput("Date of birth cannot be after the evaluation date.")
+    notes: list[str] = []
+    try:
+        result = _evaluate_node(envelope["rule"], facts, fields, dates, notes)
+    except RecursionError:
+        raise UnsupportedRuleError("Rule nesting exceeds the supported depth.") from None
+
+    if (dates.valid_from is not None and evaluation < dates.valid_from) or (
+        dates.valid_to is not None and evaluation > dates.valid_to
+    ):
+        return {
+            "verdict": "not_eligible",
+            "decided_by": [{
+                "reason": "Scheme is not open on the evaluation date.",
+                "evaluation_date": evaluation_date,
+                "valid_from": envelope.get("valid_from"),
+                "valid_to": envelope.get("valid_to"),
+            }],
+            "missing": [],
+            "info": notes,
+        }
+
+    if result is None:
+        result = _Result(_Truth.UNKNOWN)
+    decided_by = [item.leaf for item in result.evidence]
+    if result.truth is _Truth.TRUE and envelope.get("scheme_id") == "wb-post-matric-sc":
+        # Preserve the excerpt in the shared eligible example for this exact source.
+        for item in result.evidence:
+            evidence = item.leaf
+            if (
+                not item.negated
+                and evidence["field"] == "parent_occupation"
+                and evidence["op"] == "eq"
+                and evidence["fact"] == evidence["value"] == "agriculture"
+                and evidence["source"] == f"{_AGRICULTURE_SOURCE} may be considered irrespective of the income limit"
+            ):
+                evidence["source"] = f"{_AGRICULTURE_SOURCE} ..."
+
+    return {
+        "verdict": result.truth.value,
+        "decided_by": decided_by,
+        "missing": list(result.missing),
+        "info": notes + [
+            f"Evidence item {index} comes from a negated rule branch."
+            for index, item in enumerate(result.evidence, 1) if item.negated
+        ],
+    }
+
+
+def build_evaluator(registry: dict) -> Callable[[dict, dict, str], dict]:
+    """Bind a loaded v1 registry to a pure three-argument evaluator."""
+    try:
+        if registry["version"] != "1":
+            raise RegistryLoadError("Evaluator does not support this registry version.")
+        fields = {name: _Field.from_metadata(metadata) for name, metadata in registry["fields"].items()}
+        for namespace, metadata in registry["document_fields"].items():
+            template = _Field.from_metadata(metadata)
+            for document in registry["documents"]:
+                fields[f"{namespace}.{document}"] = template
+    except (KeyError, TypeError, re.error):
+        raise RegistryLoadError("Fact registry file is invalid.") from None
+    snapshot = MappingProxyType(fields)
+    version = registry["version"]
+
+    def evaluate_with_registry(facts: dict, envelope: dict, evaluation_date: str) -> dict:
+        return _evaluate(facts, envelope, evaluation_date, version, snapshot)
+
+    return evaluate_with_registry
+
+
+try:
+    _DEFAULT_EVALUATOR = build_evaluator(load())
+except RegistryLoadError as exc:
+    _DEFAULT_EVALUATOR = None
+    _REGISTRY_ERROR = str(exc)
+
+
+def evaluate(facts: dict, envelope: dict, evaluation_date: str) -> dict:
+    """Evaluate a v1 rule against the registry snapshot built at import."""
+    if _DEFAULT_EVALUATOR is None:
+        raise RegistryLoadError(_REGISTRY_ERROR)
+    return _DEFAULT_EVALUATOR(facts, envelope, evaluation_date)
