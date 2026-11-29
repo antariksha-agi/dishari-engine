@@ -1,0 +1,554 @@
+{
+  "version": "2026-11-29",
+  "built_from": "Dishari-Primary-Source-Corpus-v1.4.xlsx",
+  "sets": {
+    "gujarat": [
+      {
+        "order": 1,
+        "name": "Shri Vajpayee Bankable Yojana",
+        "type": "Bank credit (state)",
+        "source_ids": [
+          "GJ-10"
+        ],
+        "ready_text": "Get GR",
+        "active": true,
+        "purpose": "Lead finance demo: Gujarat bank loan + subsidy, rural/urban and category rates."
+      },
+      {
+        "order": 2,
+        "name": "Mukhyamantri Mahila Utkarsh Yojana",
+        "type": "Bank credit (state)",
+        "source_ids": [
+          "GJ-11"
+        ],
+        "ready_text": "Get GR",
+        "active": true,
+        "purpose": "Interest-free group loans — eligibility of a group, not a person."
+      },
+      {
+        "order": 3,
+        "name": "Stand-Up India",
+        "type": "Bank credit (central)",
+        "source_ids": [
+          "JS-18"
+        ],
+        "ready_text": "Download guideline",
+        "active": true,
+        "purpose": "Same applicant checked against central and Gujarat credit schemes."
+      },
+      {
+        "order": 4,
+        "name": "Namo Lakshmi Yojana",
+        "type": "Education (state)",
+        "source_ids": [
+          "GJ-01"
+        ],
+        "ready_text": "Get GR",
+        "active": true,
+        "purpose": "Gujarat flagship; income + class + school type."
+      },
+      {
+        "order": 5,
+        "name": "Namo Saraswati Vigyan Sadhana",
+        "type": "Education (state)",
+        "source_ids": [
+          "GJ-02"
+        ],
+        "ready_text": "Get GR",
+        "active": true,
+        "purpose": "Income cap applies only to some students — conditional rule."
+      },
+      {
+        "order": 6,
+        "name": "MYSY",
+        "type": "Higher education (state)",
+        "source_ids": [
+          "GJ-03"
+        ],
+        "ready_text": "Get GR",
+        "active": true,
+        "purpose": "Percentile + income + domicile; fresh vs renewal rules."
+      },
+      {
+        "order": 7,
+        "name": "Vahli Dikri Yojana",
+        "type": "Girl child (state)",
+        "source_ids": [
+          "GJ-04"
+        ],
+        "ready_text": "Get GR",
+        "active": true,
+        "purpose": "Birth-date cut-off + first two daughters + income."
+      },
+      {
+        "order": 8,
+        "name": "PMJAY-MA",
+        "type": "Health (state + central)",
+        "source_ids": [
+          "GJ-06"
+        ],
+        "ready_text": "Get GR",
+        "active": true,
+        "purpose": "Secondary sources disagree on income — only the GR decides."
+      },
+      {
+        "order": 9,
+        "name": "Manav Kalyan Yojana",
+        "type": "Toolkits (state)",
+        "source_ids": [
+          "GJ-07"
+        ],
+        "ready_text": "Get GR",
+        "active": true,
+        "purpose": "Exemption list for listed communities; old vs new limits."
+      },
+      {
+        "order": 10,
+        "name": "Ganga Swarupa Arthik Sahay",
+        "type": "Widow pension (state)",
+        "source_ids": [
+          "GJ-05"
+        ],
+        "ready_text": "Get GR",
+        "active": true,
+        "purpose": "Runs beside central widow pension (IGNWPS)."
+      },
+      {
+        "order": 11,
+        "name": "Kunvarbai nu Mameru",
+        "type": "Marriage aid (state)",
+        "source_ids": [
+          "GJ-08"
+        ],
+        "ready_text": "Get GR",
+        "active": true,
+        "purpose": "Age at marriage + apply within two years."
+      },
+      {
+        "order": 12,
+        "name": "Post Matric SC — Gujarat top-up",
+        "type": "Scholarship (state)",
+        "source_ids": [
+          "GJ-09"
+        ],
+        "ready_text": "Get GR",
+        "active": true,
+        "purpose": "Central ₹2.5 lakh cap + Gujarat ₹2.5–6 lakh top-up."
+      }
+    ],
+    "finance": [
+      {
+        "order": 1,
+        "name": "Stand-Up India",
+        "type": "Bank credit",
+        "source_ids": [
+          "JS-18"
+        ],
+        "ready_text": "Download guideline",
+        "active": true,
+        "purpose": "Lead demo: bank branch checks SC/ST and women entrepreneur eligibility from the scheme text."
+      },
+      {
+        "order": 2,
+        "name": "Mudra Tarun Plus (Indian Bank)",
+        "type": "Bank credit",
+        "source_ids": [
+          "BANK-01",
+          "JS-02"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Prior-loan condition: must have repaid a Tarun loan."
+      },
+      {
+        "order": 3,
+        "name": "PM Vishwakarma",
+        "type": "Bank credit",
+        "source_ids": [
+          "FIN-03"
+        ],
+        "ready_text": "Download guideline",
+        "active": true,
+        "purpose": "Tranche 2 depends on tranche 1 and training."
+      },
+      {
+        "order": 4,
+        "name": "PM SVANidhi",
+        "type": "Bank credit",
+        "source_ids": [
+          "JS-07",
+          "JS-08",
+          "JS-09",
+          "JS-10"
+        ],
+        "ready_text": "Download guidelines",
+        "active": true,
+        "purpose": "Separate rule sets for loan, credit card and cashback."
+      },
+      {
+        "order": 5,
+        "name": "Agriculture Infrastructure Fund",
+        "type": "Bank credit",
+        "source_ids": [
+          "JS-04"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Entity-type eligibility (FPO, PACS, SHG, startup …)."
+      },
+      {
+        "order": 6,
+        "name": "Kisan Credit Card 2026",
+        "type": "Bank credit (RBI)",
+        "source_ids": [
+          "RBI-06",
+          "RBI-07",
+          "RBI-08",
+          "RBI-09",
+          "RBI-10"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Four bank-type versions should agree; future-effective date 01-01-2027; draft vs final."
+      },
+      {
+        "order": 7,
+        "name": "PMAY-U 2.0 Interest Subsidy",
+        "type": "Housing-loan subsidy",
+        "source_ids": [
+          "FIN-01"
+        ],
+        "ready_text": "Download guideline",
+        "active": true,
+        "purpose": "Income bands EWS / LIG / MIG decide the outcome."
+      },
+      {
+        "order": 8,
+        "name": "PM-Vidyalaxmi (with CSIS)",
+        "type": "Education loan",
+        "source_ids": [
+          "FIN-02"
+        ],
+        "ready_text": "Download guideline",
+        "active": true,
+        "purpose": "Two overlapping schemes by income and course type."
+      },
+      {
+        "order": 9,
+        "name": "PM Surya Ghar + SBI Surya Ghar loan",
+        "type": "Subsidy + bank loan",
+        "source_ids": [
+          "JS-12",
+          "BANK-02"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Subsidy rules and the bank's loan rules are different rule sets for one product."
+      },
+      {
+        "order": 10,
+        "name": "Agri-Clinics & Agri-Business Centres",
+        "type": "Bank credit",
+        "source_ids": [
+          "JS-05",
+          "JS-06"
+        ],
+        "ready_text": "Download compendium",
+        "active": true,
+        "purpose": "Training-linked credit eligibility."
+      },
+      {
+        "order": 11,
+        "name": "Atal Pension Yojana",
+        "type": "Pension",
+        "source_ids": [
+          "FIN-04"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Same person, different answer before and after 01-10-2022."
+      },
+      {
+        "order": 12,
+        "name": "PMJJBY",
+        "type": "Insurance",
+        "source_ids": [
+          "FIN-05"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Entry age 18–50 vs cover to 55."
+      },
+      {
+        "order": 13,
+        "name": "PMSBY",
+        "type": "Insurance",
+        "source_ids": [
+          "FIN-06"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Simple age + account gate — good first test."
+      },
+      {
+        "order": 14,
+        "name": "Arogya Sanjeevani (4 insurers)",
+        "type": "Insurance",
+        "source_ids": [
+          "INS-03",
+          "INS-05",
+          "INS-06",
+          "INS-07"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Cross-insurer consistency test (group A)."
+      },
+      {
+        "order": 15,
+        "name": "Senior Citizens' Savings Scheme",
+        "type": "Savings",
+        "source_ids": [
+          "FIN-07"
+        ],
+        "ready_text": "Download 2023 amendment",
+        "active": true,
+        "purpose": "OR-conditions with exceptions; amendment changed the retiree window."
+      },
+      {
+        "order": 16,
+        "name": "Sukanya Samriddhi Account",
+        "type": "Savings",
+        "source_ids": [
+          "FIN-08"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Count limit (two per family) with twins exception."
+      },
+      {
+        "order": 17,
+        "name": "RBI Priority Sector Lending",
+        "type": "Regulation (loan-level)",
+        "source_ids": [
+          "RBI-01",
+          "RBI-04"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Classifies a loan, not a person; draft 2026 gives an amendment demo."
+      },
+      {
+        "order": 18,
+        "name": "PMEGP",
+        "type": "Bank credit (period ended)",
+        "source_ids": [
+          "JS-03"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Negative case: rule past its valid_to must not be applied."
+      }
+    ],
+    "welfare": [
+      {
+        "order": 1,
+        "name": "PM-KISAN",
+        "type": "Farmers",
+        "source_ids": [
+          "WEL-01"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Long exclusion list (pensioners, tax payers, professionals)."
+      },
+      {
+        "order": 2,
+        "name": "PM Kisan Maan-Dhan",
+        "type": "Farmers",
+        "source_ids": [
+          "WEL-02"
+        ],
+        "ready_text": "Ready — confirm status",
+        "active": true,
+        "purpose": "Age 18–40 + land size + exclusions; overlaps PM-KISAN."
+      },
+      {
+        "order": 3,
+        "name": "PM Ujjwala Yojana",
+        "type": "Household",
+        "source_ids": [
+          "WEL-03"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Big OR list of categories, or a deprivation declaration."
+      },
+      {
+        "order": 4,
+        "name": "PMAY-Gramin 2024-29",
+        "type": "Housing",
+        "source_ids": [
+          "WEL-04"
+        ],
+        "ready_text": "Download framework",
+        "active": true,
+        "purpose": "10 exclusion criteria; old 13 vs new 10 = amendment demo."
+      },
+      {
+        "order": 5,
+        "name": "Ayushman Vay Vandana (PM-JAY 70+)",
+        "type": "Health",
+        "source_ids": [
+          "WEL-05"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Age-only rule; SECC part becomes a lookup / discretion node."
+      },
+      {
+        "order": 6,
+        "name": "Old Age Pension (IGNOAPS)",
+        "type": "Pension",
+        "source_ids": [
+          "WEL-06"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Age band changes the amount, not eligibility."
+      },
+      {
+        "order": 7,
+        "name": "Widow Pension (IGNWPS)",
+        "type": "Pension",
+        "source_ids": [
+          "WEL-07"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Hand-off to old-age pension at 80."
+      },
+      {
+        "order": 8,
+        "name": "Disability Pension (IGNDPS)",
+        "type": "Pension",
+        "source_ids": [
+          "WEL-08"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "80% disability vs 40% elsewhere — number grounding."
+      },
+      {
+        "order": 9,
+        "name": "National Family Benefit Scheme",
+        "type": "Pension",
+        "source_ids": [
+          "WEL-09"
+        ],
+        "ready_text": "Ready — extract age band",
+        "active": true,
+        "purpose": "Event-triggered eligibility (death of breadwinner)."
+      },
+      {
+        "order": 10,
+        "name": "PMMVY 2.0",
+        "type": "Women & child",
+        "source_ids": [
+          "WEL-10"
+        ],
+        "ready_text": "Download guideline",
+        "active": true,
+        "purpose": "OR list + second child only if a girl."
+      },
+      {
+        "order": 11,
+        "name": "PM Shram Yogi Maan-dhan",
+        "type": "Workers",
+        "source_ids": [
+          "WEL-11"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Income cap + EPF/NPS/ESIC + tax-payer exclusions."
+      },
+      {
+        "order": 12,
+        "name": "National Means-cum-Merit Scholarship",
+        "type": "Education",
+        "source_ids": [
+          "WEL-12"
+        ],
+        "ready_text": "Ready",
+        "active": true,
+        "purpose": "Old ₹1.5 lakh vs current ₹3.5 lakh — stale-version test."
+      },
+      {
+        "order": 13,
+        "name": "Post Matric Scholarship (SC)",
+        "type": "Education",
+        "source_ids": [
+          "WEL-13"
+        ],
+        "ready_text": "Hold",
+        "active": true,
+        "purpose": "Period ended 2025-26; revision pending — version case."
+      },
+      {
+        "order": 14,
+        "name": "ADIP (disability aids)",
+        "type": "Disability",
+        "source_ids": [
+          "WEL-14"
+        ],
+        "ready_text": "Hold",
+        "active": true,
+        "purpose": "Income bands set subsidy level; continuation unverified."
+      },
+      {
+        "order": 15,
+        "name": "Scholarships for Students with Disabilities",
+        "type": "Education",
+        "source_ids": [
+          "WEL-15"
+        ],
+        "ready_text": "Download base guideline",
+        "active": true,
+        "purpose": "Base guideline + 2025 amending OM."
+      },
+      {
+        "order": 16,
+        "name": "Kanyashree / Kanyaratna (WB)",
+        "type": "State — girls",
+        "source_ids": [
+          "WEL-16"
+        ],
+        "ready_text": "Drop — West Bengal",
+        "active": false,
+        "purpose": "State residency + unmarried + age; reported rename."
+      },
+      {
+        "order": 17,
+        "name": "Lakshmir Bhandar (WB)",
+        "type": "State — women",
+        "source_ids": [
+          "WEL-17"
+        ],
+        "ready_text": "Drop — West Bengal",
+        "active": false,
+        "purpose": "Superseded scheme — must not be published as live."
+      },
+      {
+        "order": 18,
+        "name": "Annapurna (WB, 2026)",
+        "type": "State — women",
+        "source_ids": [
+          "WEL-18"
+        ],
+        "ready_text": "Drop — West Bengal",
+        "active": false,
+        "purpose": "Replacement for Lakshmir Bhandar — old vs new rules."
+      }
+    ]
+  }
+}
