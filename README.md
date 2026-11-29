@@ -1,9 +1,6 @@
-<<<<<<< HEAD
-# dishari-engine
-=======
-# Dishari backend
+# Dishari Engine
 
-Dishari is a government scheme eligibility project. It uses a shared fact registry and JSON rule envelopes to describe what a scheme requires and which applicant facts are needed to check eligibility.
+Dishari Engine evaluates eligibility for government schemes. The [team source corpus](sources/README.md) documents the official scheme materials. The backend uses a shared fact registry and JSON rule envelopes to represent eligibility conditions and evaluate applicant facts.
 
 Phase 1 provides the registry, rule schema, and examples. The shared contract awaits team approval. Phases 2–4 provide the FastAPI skeleton, development fixture evaluation, and Python registry access. Phases 5–6 complete eligibility evaluation. Phase 7 adds SQLite persistence. Phase 8 connects the API to persistence and defines the compiler, verifier, and source-index integration interfaces.
 
@@ -48,7 +45,7 @@ python -m uvicorn dishari.api:app --reload
 | `GET /schemes/{scheme_id}` | Returns `envelope`, `verification`, and `source_text` for the latest stored revision. An absent scheme returns 404. |
 | `POST /evaluate` | Uses the latest stored live revision, validates registered facts, calls the pure evaluator, and stores the privacy-safe result before returning `verdict`, `decided_by`, `missing`, and `info`. The latest quarantined revision returns 409. |
 
-Errors contain one plain-English `error` string. Validation errors can name a field and omit its supplied value. The skeleton keeps applicant facts in request memory and applies basic body validation.
+Errors contain one plain-English `error` string. Validation errors can name a field and omit its supplied value. The API validates applicant facts against the registry and keeps raw facts in request memory.
 
 ## Development evaluation
 
@@ -104,7 +101,7 @@ The utility resolves `holds.<document>` and `issued_on.<document>` by looking up
 
 Antariksha can use `load()` for compiler prompts and `is_registered()` to check generated field names. Arav can use the metadata lookups in verifier checks. Debalina can keep fetching the original JSON shape from `GET /registry`.
 
-Registry lookups describe fields, including derived fields. For example, `age` is registered and `load()["fields"]["age"]["applicant_supplied"]` is `False`. The core evaluator enforces that restriction. Age calculation is deferred.
+Registry lookups describe fields, including derived fields. For example, `age` is registered and `load()["fields"]["age"]["applicant_supplied"]` is `False`. The evaluator derives age from DOB using the applicable date.
 
 Run the registry and regression tests from the repository root after local setup.
 
@@ -115,7 +112,7 @@ python -m pytest -q
 
 ## Phase 6 complete eligibility evaluator
 
-Arav can import the evaluator directly for verifier checks. The module loads and validates the v1 registry once at import and binds an immutable snapshot to the three-argument function. Registry read failures surface as `RegistryLoadError` when the default evaluator is called. Restart the importing process to refresh its snapshot, or call `build_evaluator(registry.load())` to create an independent evaluator for a specific registry snapshot. FastAPI creates its snapshot outside evaluation for each development request. None of these calls requires a running server, database, or credentials.
+Arav can import the evaluator directly for verifier checks. The module loads and validates the v1 registry once at import and binds an immutable snapshot to the three-argument function. Registry read failures surface as `RegistryLoadError` when the default evaluator is called. Restart the importing process to refresh its snapshot, or call `build_evaluator(registry.load())` to create an independent evaluator for a specific registry snapshot. FastAPI creates its snapshot outside the evaluator for each evaluation request. The Python evaluator can run independently of the server and database.
 
 ```python
 from dishari.evaluate import evaluate
@@ -171,7 +168,7 @@ The evaluator walks every branch and rejects malformed rules and human-review no
 
 A failed AND uses the first failing child and a successful OR uses the first passing child. A successful AND surfaces winning OR evidence when present, following the scholarship example. Other successful ANDs and failed ORs combine child evidence in rule order. The successful agriculture example keeps the excerpt in the PDF fixture. For NOT, evidence preserves the leaf and its source, and `info` identifies evidence items under effective negation.
 
-The leap-day and month-end conventions, post-reference DOB handling, independent treatment of contradictory certificate facts, preference-only rules, closed-scheme evidence shape, and composite explanations are proposed for team review. The four handwritten team envelopes and their two applicant cases each were unavailable in this checkout. Synthetic engineering fixtures cover the new semantics. Compiler integration, source verification, and live-scheme API lookup are later deliverables.
+The leap-day and month-end conventions, post-reference DOB handling, independent treatment of contradictory certificate facts, preference-only rules, closed-scheme evidence shape, and composite explanations are proposed for team review. The four handwritten team envelopes and their two applicant cases each were unavailable in this checkout. Synthetic engineering fixtures cover the new semantics. SQLite-backed scheme lookup and evaluation are implemented. Production compilation and source verification await the team adapters.
 
 Use the existing virtual environment to run the core tests and development server.
 
@@ -270,9 +267,9 @@ The production app initializes SQLite during FastAPI startup. With no valid `DAT
 
 ### Team adapters and source approval
 
-This checkout does not include Antariksha's compiler, Arav's verifier, or the approved source index. To enable compilation, the deployment factory must pass all three real adapters through `dishari.api.create_app(compilation=CompilationAdapters(compiler, verifier, lookup_source))`. The intended signatures from the brief are `compile(source_text, scheme_id) -> dict` and `verify(envelope, source_text) -> dict`. Sync and async adapters are supported. The test suite injects clearly synthetic adapters into isolated temporary databases.
+The team corpus and `sources/index.csv` are checked in. Production compilation still needs Antariksha's compiler, Arav's verifier, and an adapter for the source index. To enable compilation, the deployment factory must pass all three adapters through `dishari.api.create_app(compilation=CompilationAdapters(compiler, verifier, lookup_source))`. Import `CompilationAdapters` from `dishari.compilation`. The intended signatures from the brief are `compile(source_text, scheme_id) -> dict` and `verify(envelope, source_text) -> dict`. Sync and async adapters are supported. Tests use synthetic adapters and isolated SQLite databases.
 
-`lookup_source(scheme_id)` returns `ApprovedSource(scheme_id, use, channel, text_sha256, normalized_sha256)` or `None`. Its deployment adapter must resolve this data from the approved source index and trusted source artifacts. Both digests are lowercase SHA-256 hex strings. The first is for the exact submitted Unicode text encoded as UTF-8. The second is for the source text after the team's normalization and must match the compiler's `sha256:` envelope digest. The exact text is checked before the compiler runs. Only `compile_now` is accepted. Unknown, held, draft, expired, or altered sources receive 409. The API does not infer these digests from untrusted submissions or assume the approved index contains both columns.
+`lookup_source(scheme_id)` returns `ApprovedSource(scheme_id, use, channel, text_sha256, normalized_sha256)` or `None`. Its deployment adapter must resolve these values from `sources/index.csv` and trusted source artifacts. The API expects lowercase SHA-256 hex digests for the exact submitted UTF-8 text and its normalized text. The normalized digest must match the compiler's `sha256:` envelope digest. The corpus index records a source-file hash. The team needs to agree how that hash maps to the adapter's two text digests before enabling publication. The API checks the submitted text before calling the compiler. Only `compile_now` is accepted. Unknown, held, draft, expired, or altered sources receive 409.
 
 When the request omits the scheme ID, the proposed convention is a lowercase slug derived from the name. Names with no ASCII slug use `scheme-` followed by a 16-character SHA-256 prefix. Either form still requires an approved source lookup. The API proposes the next revision as the latest stored revision plus one, starting at 1. It accepts the compiler's revision 1 placeholder or the proposed revision, then stamps the chosen revision before calling the verifier. A competing insert of the same verified revision returns 409. It never modifies a verified envelope to win a retry. `/schemes` lists all revisions, and detail and evaluation use the latest stored revision. An evaluation in flight is tied to the exact revision selected when it began.
 
@@ -323,7 +320,7 @@ python -c "from dishari.db import Database; Database().init_db()"
 python -m uvicorn dishari.api:app --host 127.0.0.1 --port 8000
 ```
 
-Open [Swagger](http://127.0.0.1:8000/docs). The production start command enables database-backed routes once configured. Switch to a team deployment factory with the real adapters when they are available. Keep `/compile` behind administrative ingress controls before enabling it. CORS only controls browser origins. Shared-contract approval, source-index access, team module wiring, and administrative authorization remain deployment blockers.
+Open [Swagger](http://127.0.0.1:8000/docs). The production start command enables database-backed routes once configured. Switch to a team deployment factory with the real adapters when they are available. Keep `/compile` behind administrative ingress controls before enabling it. CORS only controls browser origins. Shared-contract approval, source-index adapter wiring, team module wiring, and administrative authorization remain deployment blockers.
 
 Run the isolated integration demonstration with the current virtual environment. It uses a temporary file and synthetic test adapters.
 
@@ -359,5 +356,4 @@ python -m pytest -q
 
 Antariksha can install `requirements.txt`, retain `contracts/registry.json` alongside the app package, set the frontend origin, and use the Uvicorn entry point above with the deployment platform's bind address and port. Use `GET /health` for a liveness probe and `GET /registry` to check the contract file is readable. AWS deployment remains with Antariksha.
 
-Debalina can fetch `GET /registry` directly for form fields, units, enum ordering, and derived-field metadata. Configure the backend base URL through the frontend's `VITE_API_URL` and include the frontend's exact origin in `ALLOWED_ORIGINS`. Swagger UI documents the current payloads and temporary responses.
->>>>>>> 017a25c (Implement Dishari registry, eligibility evaluator, database and FastAPI integration)
+Debalina can fetch `GET /registry` directly for form fields, units, enum ordering, and derived-field metadata. Configure the backend base URL through the frontend's `VITE_API_URL` and include the frontend's exact origin in `ALLOWED_ORIGINS`. Swagger UI documents the shared payloads and status responses.
