@@ -1,0 +1,567 @@
+"""SQLite persistence for compiled schemes and privacy-safe evaluation records."""
+
+import hashlib
+import json
+import os
+import re
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from datetime import UTC, date, datetime
+from math import isfinite
+from pathlib import Path
+from time import monotonic
+from urllib.parse import unquote
+
+from . import registry
+
+
+class DatabaseError(Exception):
+    """Base class for controlled persistence errors."""
+
+
+class DatabaseConfigurationError(DatabaseError):
+    """Database or hash configuration is unavailable or unsupported."""
+
+
+class DatabaseInitializationError(DatabaseError):
+    """The database cannot be initialized or needs a migration."""
+
+
+class DatabaseOperationError(DatabaseError):
+    """SQLite could not complete the operation."""
+
+
+class DatabaseDeadlineError(DatabaseError):
+    """The write deadline elapsed before the transaction could commit."""
+
+
+class InvalidSchemeRecordError(DatabaseError):
+    """Scheme metadata or publication evidence is invalid."""
+
+
+class DuplicateSchemeVersionError(DatabaseError):
+    """The scheme revision already exists."""
+
+
+class SchemeNotFoundError(DatabaseError):
+    """The exact scheme revision is absent."""
+
+
+class InvalidEvaluationRecordError(DatabaseError):
+    """The returned evaluation or its inputs cannot be safely stored."""
+
+
+_SCHEMES_SQL = """
+CREATE TABLE IF NOT EXISTS schemes (
+    scheme_id TEXT NOT NULL CHECK (length(trim(scheme_id)) > 0),
+    name TEXT NOT NULL,
+    version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version > 0),
+    source_text TEXT NOT NULL,
+    source_hash TEXT NOT NULL,
+    envelope TEXT NOT NULL CHECK (json_valid(envelope) AND json_type(envelope) = 'object'),
+    verification TEXT NOT NULL CHECK (json_valid(verification) AND json_type(verification) = 'object'),
+    status TEXT NOT NULL CHECK (status IN ('live', 'quarantined') AND json_extract(verification, '$.status') IS status),
+    channel TEXT NOT NULL,
+    compiled_at TEXT NOT NULL,
+    PRIMARY KEY (scheme_id, version)
+)
+"""
+_EVALUATIONS_SQL = """
+CREATE TABLE IF NOT EXISTS evaluations (
+    id INTEGER PRIMARY KEY,
+    scheme_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    evaluation_date TEXT NOT NULL,
+    facts_hash TEXT NOT NULL CHECK (length(facts_hash) = 64 AND facts_hash NOT GLOB '*[^0-9a-f]*'),
+    verdict TEXT NOT NULL CHECK (verdict IN ('eligible', 'not_eligible', 'insufficient_data')),
+    decided_by TEXT NOT NULL CHECK (json_valid(decided_by) AND json_type(decided_by) = 'array'),
+    missing TEXT NOT NULL CHECK (json_valid(missing) AND json_type(missing) = 'array'),
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (scheme_id, version) REFERENCES schemes (scheme_id, version)
+)
+"""
+_EVALUATION_INDEX_SQL = """
+CREATE INDEX IF NOT EXISTS evaluations_scheme_version_idx ON evaluations (scheme_id, version)
+"""
+_SCHEMA = (_SCHEMES_SQL, _EVALUATIONS_SQL, _EVALUATION_INDEX_SQL)
+_CHECKS = frozenset({"schema", "number_grounding", "direction", "coverage", "structural_sanity"})
+_VERDICTS = frozenset({"eligible", "not_eligible", "insufficient_data"})
+_OPERATORS = frozenset({"eq", "in", "not_in", "lt", "lte", "gt", "gte", "between", "is_true", "issued_within"})
+_CLOSED_REASON = "Scheme is not open on the evaluation date."
+_BAD_SCHEME = "Scheme metadata is invalid."
+_BAD_EVALUATION = "Evaluation record is invalid."
+_BAD_EVIDENCE = "Evaluation evidence does not match the stored scheme."
+
+
+def _sqlite_path(database_url: str | None) -> Path:
+    message = "DATABASE_URL must point to an absolute SQLite file."
+    url = os.environ.get("DATABASE_URL") if database_url is None else database_url
+    if not isinstance(url, str) or not url.startswith("sqlite:///"):
+        raise DatabaseConfigurationError(message)
+    encoded_path = url.removeprefix("sqlite:///")
+    if "?" in encoded_path or "#" in encoded_path or re.search(r"%(?![0-9a-fA-F]{2})", encoded_path):
+        raise DatabaseConfigurationError(message)
+    try:
+        configured = unquote(encoded_path, errors="strict")
+    except UnicodeError:
+        raise DatabaseConfigurationError(message) from None
+    path = Path(configured)
+    if (
+        not configured or configured != configured.strip()
+        or configured.startswith("//") or configured.endswith("/")
+        or any(character in configured for character in ("\\", "\x00"))
+        or ":" in configured[len(path.drive):] or not path.is_absolute()
+        or ".." in path.parts or not path.name
+    ):
+        raise DatabaseConfigurationError(message)
+    try:
+        path.as_uri().encode("utf-8")
+    except UnicodeError:
+        raise DatabaseConfigurationError(message) from None
+    return path
+
+
+def _is_text(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeError:
+        return False
+    return True
+
+
+def _positive_int(value: object) -> bool:
+    return type(value) is int and 0 < value <= 2**63 - 1
+
+
+def _require_identity(scheme_id: str, version: int | None, error: type[DatabaseError], message: str) -> None:
+    if not _is_text(scheme_id) or (version is not None and not _positive_int(version)):
+        raise error(message)
+
+
+def _is_date(value: object) -> bool:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_timestamp(value: object) -> bool:
+    if not _is_text(value) or "T" not in value:
+        return False
+    try:
+        return datetime.fromisoformat(value).utcoffset() is not None
+    except ValueError:
+        return False
+
+
+def _check_json_types(value: object) -> None:
+    if type(value) is dict:
+        for key, child in value.items():
+            if type(key) is not str:
+                raise ValueError
+            _check_json_types(child)
+    elif type(value) is list:
+        for child in value:
+            _check_json_types(child)
+    elif type(value) not in {str, bool, int, float, type(None)}:
+        raise ValueError
+
+
+def _json_text(value: object, error: type[DatabaseError], message: str, *, canonical: bool = False) -> str:
+    try:
+        _check_json_types(value)
+        encoded = json.dumps(
+            value, sort_keys=canonical, separators=(",", ":"), ensure_ascii=False, allow_nan=False,
+        )
+        encoded.encode("utf-8")
+        return encoded
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        raise error(message) from None
+
+
+def hash_facts(facts: dict, salt: str | None = None) -> str:
+    """Hash compact, sorted UTF-8 JSON followed by the UTF-8 salt, as lowercase hex."""
+    configured = os.environ.get("FACTS_SALT") if salt is None else salt
+    if not _is_text(configured):
+        raise DatabaseConfigurationError("FACTS_SALT must contain a nonempty secret.")
+    if type(facts) is not dict:
+        raise InvalidEvaluationRecordError("Applicant facts must be a JSON object.")
+    canonical = _json_text(facts, InvalidEvaluationRecordError, "Applicant facts must be valid JSON.", canonical=True)
+    digest = hashlib.sha256(canonical.encode("utf-8"))
+    digest.update(configured.encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _registry_data() -> dict:
+    try:
+        return registry.load()
+    except registry.RegistryLoadError:
+        raise DatabaseConfigurationError("The fact registry is unavailable or invalid.") from None
+
+
+def _sql_signature(sql: str) -> str:
+    return " ".join(sql.replace("IF NOT EXISTS ", "").split())
+
+
+def _check_schema(connection: sqlite3.Connection, *, allow_missing: bool = False) -> None:
+    definitions = connection.execute(
+        """SELECT sql FROM sqlite_master
+           WHERE name IN ('schemes', 'evaluations', 'evaluations_scheme_version_idx')"""
+    )
+    observed = {_sql_signature(row[0]) for row in definitions if row[0] is not None}
+    expected = {_sql_signature(sql) for sql in _SCHEMA}
+    if not observed <= expected or (not allow_missing and observed != expected):
+        raise DatabaseInitializationError("Database schema is missing or incompatible. Initialize or migrate it explicitly.")
+
+
+def _decode_row(row: sqlite3.Row, *json_columns: str) -> dict:
+    record = dict(row)
+    try:
+        for name in json_columns:
+            record[name] = json.loads(record[name])
+    except (ValueError, TypeError, RecursionError):
+        raise DatabaseOperationError("Stored database JSON is invalid.") from None
+    return record
+
+
+def _pass_checks(verification: dict) -> bool:
+    checks = verification.get("checks")
+    if not isinstance(checks, list) or len(checks) != len(_CHECKS):
+        return False
+    names = set()
+    for check in checks:
+        if (
+            not isinstance(check, dict) or not isinstance(check.get("check"), str)
+            or check.get("passed") is not True or not isinstance(check.get("detail"), str)
+        ):
+            return False
+        names.add(check["check"])
+    return names == _CHECKS and verification.get("review_reasons") == []
+
+
+def _scalar(value: object) -> bool:
+    return type(value) in {str, bool, int} or (type(value) is float and isfinite(value))
+
+
+def _trusted_leaves(rule: dict) -> list[dict]:
+    leaves = []
+    nodes = [rule]
+    while nodes:
+        node = nodes.pop()
+        if not isinstance(node, dict) or "needs_human_review" in node:
+            raise InvalidSchemeRecordError("A live scheme must have a valid rule without human-review nodes.")
+        if node.keys() == {"not"}:
+            nodes.append(node["not"])
+        elif node.keys() in ({"all"}, {"any"}):
+            children = node.get("all", node.get("any"))
+            if not isinstance(children, list) or not children:
+                raise InvalidSchemeRecordError("A live scheme has an invalid rule tree.")
+            nodes.extend(reversed(children))
+        elif node.keys() in ({"preference", "source"}, {"discretion", "source"}):
+            if not all(_is_text(value) for value in node.values()):
+                raise InvalidSchemeRecordError("A live scheme has an invalid rule note.")
+        else:
+            op = node.get("op")
+            expected = {"field", "op", "source"} if op == "is_true" else {"field", "op", "source", "value"}
+            if (
+                node.keys() != expected or not _is_text(node.get("field")) or not _is_text(node.get("source"))
+                or not isinstance(op, str) or op not in _OPERATORS
+            ):
+                raise InvalidSchemeRecordError("A live scheme has an invalid rule leaf.")
+            if op != "is_true":
+                value = node["value"]
+                if op in {"in", "not_in", "between"}:
+                    valid = type(value) is list and all(_scalar(item) for item in value)
+                    if op == "between" and valid:
+                        valid = len(value) == 2
+                else:
+                    valid = _scalar(value)
+                if not valid:
+                    raise InvalidSchemeRecordError("A live scheme has an invalid rule operand.")
+            leaves.append(node)
+    return leaves
+
+
+def _closed_evidence(envelope: dict, evaluation_date: str) -> dict | None:
+    start, end = envelope.get("valid_from"), envelope.get("valid_to")
+    if (start is not None and evaluation_date < start) or (end is not None and evaluation_date > end):
+        return {"reason": _CLOSED_REASON, "evaluation_date": evaluation_date, "valid_from": start, "valid_to": end}
+    return None
+
+
+def _sanitize_evidence(envelope: dict, evaluation_date: str, verdict: str, decisions: list) -> list[dict]:
+    closed = _closed_evidence(envelope, evaluation_date)
+    if closed is not None:
+        if verdict != "not_eligible" or decisions != [closed]:
+            raise InvalidEvaluationRecordError(_BAD_EVIDENCE)
+        return [closed]
+
+    leaves = _trusted_leaves(envelope["rule"])
+    indexed: dict[tuple, list[dict]] = {}
+    for leaf in leaves:
+        key = (leaf["field"], leaf["op"], _json_text(leaf.get("value"), InvalidEvaluationRecordError, _BAD_EVIDENCE))
+        if leaf not in indexed.setdefault(key, []):
+            indexed[key].append(leaf)
+
+    safe = []
+    for decision in decisions:
+        if (
+            not isinstance(decision, dict) or not _is_text(decision.get("field"))
+            or not _is_text(decision.get("op")) or not _is_text(decision.get("source"))
+            or not _scalar(decision.get("fact"))
+        ):
+            raise InvalidEvaluationRecordError(_BAD_EVIDENCE)
+        keys = {"field", "op", "source", "fact"}
+        if decision["op"] != "is_true":
+            keys.add("value")
+        if decision.keys() != keys:
+            raise InvalidEvaluationRecordError(_BAD_EVIDENCE)
+
+        operand = _json_text(decision.get("value"), InvalidEvaluationRecordError, _BAD_EVIDENCE)
+        candidates = indexed.get((decision["field"], decision["op"], operand), [])
+        source = decision["source"]
+        matches = [leaf for leaf in candidates if leaf["source"] == source]
+        if not matches and source.endswith(" ...") and source[:-4].strip():
+            # The brief's scholarship response uses an excerpt. Store the full scheme source.
+            matches = [leaf for leaf in candidates if leaf["source"].startswith(source[:-4] + " ")]
+        if len(matches) != 1:
+            raise InvalidEvaluationRecordError(_BAD_EVIDENCE)
+        safe.append(matches[0])
+    return safe
+
+
+def _validate_evaluation(result: dict, facts: dict, contract: dict) -> tuple[str, list, list[str]]:
+    if (
+        not isinstance(result, dict) or result.keys() != {"verdict", "decided_by", "missing", "info"}
+        or not isinstance(result["verdict"], str) or result["verdict"] not in _VERDICTS
+        or not isinstance(result["decided_by"], list) or not isinstance(result["missing"], list)
+        or not isinstance(result["info"], list) or not all(isinstance(note, str) for note in result["info"])
+    ):
+        raise InvalidEvaluationRecordError(_BAD_EVALUATION)
+    verdict = result["verdict"]
+    decisions, missing = result["decided_by"].copy(), result["missing"].copy()
+    if verdict == "insufficient_data":
+        if decisions:
+            raise InvalidEvaluationRecordError(_BAD_EVALUATION)
+    elif missing or not decisions:
+        raise InvalidEvaluationRecordError(_BAD_EVALUATION)
+
+    applicant_fields = {
+        name for name, field in contract["fields"].items()
+        if "derived_from" not in field and field.get("applicant_supplied") is not False
+    }
+    applicant_fields.update(
+        f"{namespace}.{document}"
+        for namespace in contract["document_fields"] for document in contract["documents"]
+    )
+    if (
+        not all(isinstance(name, str) and name in applicant_fields and name not in facts for name in missing)
+        or len(missing) != len(set(missing))
+    ):
+        raise InvalidEvaluationRecordError("Evaluation contains invalid missing field names.")
+    return verdict, decisions, missing
+
+
+class Database:
+    """A SQLite file with short-lived connections and explicit initialization."""
+
+    def __init__(self, database_url: str | None = None, *, facts_salt: str | None = None) -> None:
+        self._path = _sqlite_path(database_url)
+        self._facts_salt = facts_salt
+
+    @contextmanager
+    def _connection(
+        self, *, write: bool = False, initialize: bool = False, deadline: float | None = None,
+    ) -> Iterator[sqlite3.Connection]:
+        uri = f"{self._path.as_uri()}?mode={'rwc' if initialize else 'rw'}"
+        try:
+            with closing(sqlite3.connect(uri, uri=True, timeout=_lock_timeout(deadline))) as connection:
+                connection.row_factory = sqlite3.Row
+                connection.execute("PRAGMA foreign_keys = ON")
+                with connection:
+                    if write:
+                        connection.execute("BEGIN IMMEDIATE")
+                    if not initialize:
+                        _check_schema(connection)
+                    yield connection
+                    if deadline is not None:
+                        milliseconds = int(_lock_timeout(deadline) * 1000)
+                        # SQLite PRAGMA syntax requires a literal, sourced only from our numeric budget.
+                        connection.execute(f"PRAGMA busy_timeout = {milliseconds}")
+        except sqlite3.Error:
+            _lock_timeout(deadline)
+            if initialize:
+                raise DatabaseInitializationError("SQLite initialization failed.") from None
+            raise DatabaseOperationError("SQLite could not complete the database operation.") from None
+
+    def init_db(self) -> None:
+        """Create or verify the schema atomically. Existing rows are preserved."""
+        with self._connection(write=True, initialize=True) as connection:
+            _check_schema(connection, allow_missing=True)
+            for statement in _SCHEMA:
+                connection.execute(statement)
+            _check_schema(connection)
+
+    def save_scheme(
+        self, *, scheme_id: str, name: str, version: int, source_text: str, source_hash: str,
+        envelope: dict, verification: dict, status: str, channel: str, compiled_at: str,
+        source_use: str | None = None, deadline: float | None = None,
+    ) -> dict:
+        """Insert an immutable revision. For live writes, supply trusted source-index use."""
+        if (
+            not all(_is_text(value) for value in (scheme_id, name, source_text, source_hash, channel))
+            or not _positive_int(version) or not _is_timestamp(compiled_at)
+            or status not in ("live", "quarantined")
+            or type(envelope) is not dict or type(verification) is not dict
+            or not re.fullmatch(r"sha256:.+", source_hash)
+        ):
+            raise InvalidSchemeRecordError(_BAD_SCHEME)
+        envelope_text = _json_text(envelope, InvalidSchemeRecordError, _BAD_SCHEME)
+        verification_text = _json_text(verification, InvalidSchemeRecordError, _BAD_SCHEME)
+        # Validate the exact JSON snapshots that will be inserted.
+        envelope, verification = json.loads(envelope_text), json.loads(verification_text)
+        if "rule" not in envelope or verification.get("status") != status:
+            raise InvalidSchemeRecordError(_BAD_SCHEME)
+        contract = _registry_data()
+        if (
+            envelope.get("scheme_id") != scheme_id or type(envelope.get("version")) is not int
+            or envelope["version"] != version or envelope.get("source_hash") != source_hash
+            or envelope.get("fact_schema_version") != contract["version"]
+        ):
+            raise InvalidSchemeRecordError("Scheme metadata does not match the envelope.")
+        if status == "live":
+            if (
+                source_use != "compile_now" or not _pass_checks(verification)
+                or not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", source_hash)
+            ):
+                raise InvalidSchemeRecordError("Live schemes require an eligible source and five passing verifier checks.")
+            _trusted_leaves(envelope["rule"])
+            # The verifier attests to provenance. This only makes sure its rule is executable.
+            from .evaluate import UnsupportedRuleError, build_evaluator
+
+            try:
+                evaluate = build_evaluator(contract)
+                evaluate({}, envelope, datetime.fromisoformat(compiled_at).date().isoformat())
+            except (UnsupportedRuleError, registry.RegistryLoadError):
+                raise InvalidSchemeRecordError("Live scheme contains an invalid evaluation rule.") from None
+
+        with self._connection(write=True, deadline=deadline) as connection:
+            try:
+                connection.execute(
+                    """INSERT INTO schemes (scheme_id, name, version, source_text, source_hash, envelope,
+                                            verification, status, channel, compiled_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (scheme_id, name, version, source_text, source_hash, envelope_text, verification_text,
+                     status, channel, compiled_at),
+                )
+            except sqlite3.IntegrityError as exc:
+                if exc.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY:
+                    raise DuplicateSchemeVersionError("Scheme version already exists.") from None
+                raise
+            row = connection.execute(
+                "SELECT * FROM schemes WHERE scheme_id = ? AND version = ?", (scheme_id, version),
+            ).fetchone()
+            return _decode_row(row, "envelope", "verification")
+
+    def get_scheme(self, scheme_id: str, version: int | None = None) -> dict | None:
+        """Return an exact or latest stored revision with decoded JSON, or None."""
+        _require_identity(scheme_id, version, InvalidSchemeRecordError, _BAD_SCHEME)
+        with self._connection() as connection:
+            if version is None:
+                row = connection.execute(
+                    "SELECT * FROM schemes WHERE scheme_id = ? ORDER BY version DESC LIMIT 1", (scheme_id,),
+                ).fetchone()
+            else:
+                row = connection.execute(
+                    "SELECT * FROM schemes WHERE scheme_id = ? AND version = ?", (scheme_id, version),
+                ).fetchone()
+            return None if row is None else _decode_row(row, "envelope", "verification")
+
+    def get_latest_version(self, scheme_id: str) -> int | None:
+        """Return the latest stored revision number, including quarantined revisions."""
+        scheme = self.get_scheme(scheme_id)
+        return None if scheme is None else scheme["version"]
+
+    def list_schemes(self) -> list[dict]:
+        """List all revisions by scheme ID ascending and version descending."""
+        with self._connection() as connection:
+            rows = connection.execute("SELECT * FROM schemes ORDER BY scheme_id, version DESC")
+            return [_decode_row(row, "envelope", "verification") for row in rows]
+
+    def save_evaluation(
+        self, scheme_id: str, version: int, evaluation_date: str, facts: dict, result: dict,
+        *, created_at: str | None = None,
+    ) -> int:
+        """Persist a trusted evaluator result for an exact live revision and return its ID."""
+        _require_identity(scheme_id, version, InvalidEvaluationRecordError, _BAD_EVALUATION)
+        if not _positive_int(version) or not _is_date(evaluation_date):
+            raise InvalidEvaluationRecordError(_BAD_EVALUATION)
+        timestamp = datetime.now(UTC).isoformat() if created_at is None else created_at
+        if not _is_timestamp(timestamp):
+            raise InvalidEvaluationRecordError("Evaluation creation timestamp is invalid.")
+        facts_hash = hash_facts(facts, self._facts_salt)
+        contract = _registry_data()
+        verdict, decisions, missing = _validate_evaluation(result, facts, contract)
+
+        with self._connection(write=True) as connection:
+            row = connection.execute(
+                "SELECT status, envelope FROM schemes WHERE scheme_id = ? AND version = ?", (scheme_id, version),
+            ).fetchone()
+            if row is None:
+                raise SchemeNotFoundError("Scheme version was not found.")
+            if row["status"] != "live":
+                raise InvalidEvaluationRecordError("Evaluations can only be stored for live scheme versions.")
+            envelope = _decode_row(row, "envelope")["envelope"]
+            if envelope.get("fact_schema_version") != contract["version"]:
+                raise InvalidEvaluationRecordError("Scheme fact schema does not match the active registry.")
+            evidence = _sanitize_evidence(envelope, evaluation_date, verdict, decisions)
+            cursor = connection.execute(
+                """INSERT INTO evaluations (scheme_id, version, evaluation_date, facts_hash, verdict,
+                                            decided_by, missing, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (scheme_id, version, evaluation_date, facts_hash, verdict,
+                 _json_text(evidence, InvalidEvaluationRecordError, _BAD_EVIDENCE),
+                 _json_text(missing, InvalidEvaluationRecordError, _BAD_EVALUATION), timestamp),
+            )
+            return cursor.lastrowid
+
+    def get_evaluation(self, evaluation_id: int) -> dict | None:
+        """Return a privacy-safe evaluation by ID, or None."""
+        if not _positive_int(evaluation_id):
+            raise InvalidEvaluationRecordError("Evaluation ID is invalid.")
+        with self._connection() as connection:
+            row = connection.execute("SELECT * FROM evaluations WHERE id = ?", (evaluation_id,)).fetchone()
+            return None if row is None else _decode_row(row, "decided_by", "missing")
+
+    def list_evaluations(self, scheme_id: str | None = None, version: int | None = None) -> list[dict]:
+        """List evaluations in ascending ID order, optionally filtered by scheme and revision."""
+        if scheme_id is None:
+            if version is not None:
+                raise InvalidEvaluationRecordError("A scheme ID is required to filter by version.")
+        else:
+            _require_identity(scheme_id, version, InvalidEvaluationRecordError, _BAD_EVALUATION)
+        with self._connection() as connection:
+            if scheme_id is None:
+                rows = connection.execute("SELECT * FROM evaluations ORDER BY id")
+            elif version is None:
+                rows = connection.execute("SELECT * FROM evaluations WHERE scheme_id = ? ORDER BY id", (scheme_id,))
+            else:
+                rows = connection.execute(
+                    "SELECT * FROM evaluations WHERE scheme_id = ? AND version = ? ORDER BY id", (scheme_id, version),
+                )
+            return [_decode_row(row, "decided_by", "missing") for row in rows]
+
+
+def _lock_timeout(deadline: float | None) -> float:
+    if deadline is None:
+        return 5.0
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise DatabaseDeadlineError("Scheme write deadline expired.")
+    return min(5.0, remaining)

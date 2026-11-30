@@ -1,1 +1,359 @@
-# dishari-engine
+# Dishari Engine
+
+Dishari Engine evaluates eligibility for government schemes. The [team source corpus](sources/README.md) documents the official scheme materials. The backend uses a shared fact registry and JSON rule envelopes to represent eligibility conditions and evaluate applicant facts.
+
+Phase 1 provides the registry, rule schema, and examples. The shared contract awaits team approval. Phases 2–4 provide the FastAPI skeleton, development fixture evaluation, and Python registry access. Phases 5–6 complete eligibility evaluation. Phase 7 adds SQLite persistence. Phase 8 connects the API to persistence and defines the compiler, verifier, and source-index integration interfaces.
+
+## Local setup
+
+From the repository root in Windows PowerShell, using Python 3.12:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt
+```
+
+Start the backend from the repository root.
+
+```powershell
+python -m uvicorn dishari.api:app --host 127.0.0.1 --port 8000
+```
+
+For local development with automatic reload:
+
+```powershell
+python -m uvicorn dishari.api:app --reload
+```
+
+| Resource | Local URL |
+| --- | --- |
+| Backend address | http://127.0.0.1:8000 |
+| Health | http://127.0.0.1:8000/health |
+| Registry | http://127.0.0.1:8000/registry |
+| Swagger UI | http://127.0.0.1:8000/docs |
+| OpenAPI JSON | http://127.0.0.1:8000/openapi.json |
+
+## Endpoints
+
+| Endpoint | Current behavior |
+| --- | --- |
+| `GET /health` | Returns HTTP 200 with `{"ok":true}` for process liveness. Dependency readiness is reported by the affected routes. |
+| `GET /registry` | Returns the entire Phase 1 registry as HTTP 200 JSON. |
+| `POST /compile` | Validates `name`, `source_text`, and optional `scheme_id`. When the trusted adapters are wired, compiles, verifies, and stores the revision before returning `envelope` and `verification`. The default app currently returns 503 because the team adapters are unavailable. |
+| `GET /schemes` | With SQLite configured, lists all revisions as `scheme_id`, `name`, `version`, and `status`. An empty catalog returns `[]`. |
+| `GET /schemes/{scheme_id}` | Returns `envelope`, `verification`, and `source_text` for the latest stored revision. An absent scheme returns 404. |
+| `POST /evaluate` | Uses the latest stored live revision, validates registered facts, calls the pure evaluator, and stores the privacy-safe result before returning `verdict`, `decided_by`, `missing`, and `info`. The latest quarantined revision returns 409. |
+
+Errors contain one plain-English `error` string. Validation errors can name a field and omit its supplied value. The API validates applicant facts against the registry and keeps raw facts in request memory.
+
+## Development evaluation
+
+**Use fictional applicants.** The bundled `wb-post-matric-sc` envelope is an unverified example. Start the explicit development factory on loopback to try it locally, independently of the production catalog.
+
+```powershell
+python -m uvicorn dishari.api:create_development_app --factory --host 127.0.0.1 --port 8000
+```
+
+FastAPI loads the bundled envelope by its package-relative path and matches the requested scheme ID. It loads the registry and builds a pure evaluator before evaluating the request. Applicant facts are held in request memory and omitted from logs.
+
+The development route uses the complete evaluator. Its verdicts are `eligible`, `not_eligible`, and `insufficient_data`. Supply the evaluation date explicitly as a calendar date.
+
+Open Swagger at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) and select a named example for `POST /evaluate`, or paste one of the following request bodies.
+
+**Eligible**
+
+```json
+{"scheme_id":"wb-post-matric-sc","facts":{"state_of_residence":"WB","social_category":"SC","annual_family_income":200000},"evaluation_date":"2026-11-29"}
+```
+
+**Not eligible**
+
+```json
+{"scheme_id":"wb-post-matric-sc","facts":{"state_of_residence":"WB","social_category":"OBC"},"evaluation_date":"2026-11-29"}
+```
+
+**Insufficient data**
+
+```json
+{"scheme_id":"wb-post-matric-sc","facts":{"state_of_residence":"WB","social_category":"SC"},"evaluation_date":"2026-11-29"}
+```
+
+Valid fixture requests return HTTP 200 for all three verdicts. The development route returns HTTP 404 for an unknown scheme, 422 for invalid input, and 500 for a missing, malformed, or unsupported rule fixture.
+
+## Phase 4 registry utility
+
+`contracts/registry.json` stores the field and document definitions. Import `dishari.registry` to query them. The loader resolves the file relative to the package and reads a fresh copy on each call. It raises `RegistryLoadError` for a missing, unreadable, or invalid registry.
+
+| Function | Purpose and return value | Usage example |
+| --- | --- | --- |
+| `load() -> dict` | Returns the complete registry, including units, constraints, and derived-field metadata. | `registry.load()["version"]` gives `"1"`. |
+| `is_registered(name: object) -> bool` | Checks exact base and dynamic field names. Unknown and non-string names return `False`. | `registry.is_registered("age")` gives `True`. |
+| `field_type(name: str) -> str` | Returns the field's registered type. | `registry.field_type("dob")` gives `"date"`. |
+| `allowed_values(name: str) -> list[str] \| None` | Returns the stored finite list in registry order, or `None` when the field has no finite list. | `registry.allowed_values("gender")` gives `["male", "female", "transgender"]`. |
+| `class_of(name: str) -> str` | Returns the stored classification. | `registry.class_of("dob")` gives `"immutable"`. |
+| `label(name: str) -> str` | Returns the stored base label or the rendered document template. | `registry.label("annual_family_income")` gives `"Annual family income"`. |
+| `documents() -> list[str]` | Returns the document identifiers in registry order. | `"ration_card" in registry.documents()` gives `True`. |
+
+The four metadata lookups raise `KeyError` for unknown or non-string names. `None` from `allowed_values()` means the field has no finite list. Other constraints can still apply and are available in `load()`. These return conventions are proposed for team review.
+
+The utility resolves `holds.<document>` and `issued_on.<document>` by looking up the exact namespace and complete document identifier. For example, `holds.income_certificate` is a boolean labelled “Holds income certificate”, and `issued_on.income_certificate` is a date labelled “Date income certificate was issued”. `holds.unknown_certificate` is unregistered. The proposed label convention substitutes the document identifier with underscores replaced by spaces.
+
+Antariksha can use `load()` for compiler prompts and `is_registered()` to check generated field names. Arav can use the metadata lookups in verifier checks. Debalina can keep fetching the original JSON shape from `GET /registry`.
+
+Registry lookups describe fields, including derived fields. For example, `age` is registered and `load()["fields"]["age"]["applicant_supplied"]` is `False`. The evaluator derives age from DOB using the applicable date.
+
+Run the registry and regression tests from the repository root after local setup.
+
+```powershell
+python -m pytest tests/test_registry.py -v
+python -m pytest -q
+```
+
+## Phase 6 complete eligibility evaluator
+
+Arav can import the evaluator directly for verifier checks. The module loads and validates the v1 registry once at import and binds an immutable snapshot to the three-argument function. Registry read failures surface as `RegistryLoadError` when the default evaluator is called. Restart the importing process to refresh its snapshot, or call `build_evaluator(registry.load())` to create an independent evaluator for a specific registry snapshot. FastAPI creates its snapshot outside the evaluator for each evaluation request. The Python evaluator can run independently of the server and database.
+
+```python
+from dishari.evaluate import evaluate
+
+result = evaluate(
+    facts=applicant_facts,
+    envelope=rule_envelope,
+    evaluation_date="2026-11-29",
+)
+```
+
+Compiled envelopes carry the registry version in `fact_schema_version`. `version` is the integer revision of the scheme. Use the shared schema for compiled envelopes before verification. In-memory tests may use a rule-only dictionary, which uses the bound registry's version.
+
+| Operators | Compatible fields | Behavior |
+| --- | --- | --- |
+| `eq`, `in`, `not_in` | Integer, decimal, enum, boolean, state code, date | Exact equality or membership. Date operands are parsed as calendar dates. Membership takes a list. |
+| `lt`, `lte`, `gt`, `gte` | Integer, decimal, ordered enum | Numeric order or registry enum order. `lte` and `gte` include equality. Derived age is an integer. |
+| `between` | Integer, decimal, ordered enum | Inclusive pair of bounds in increasing or equal order. Numeric bounds must be finite and respect any applicable registry limits. |
+| `is_true` | Boolean, including all five `holds.<document>` fields | Requires a boolean fact and takes no rule value. |
+| `issued_within` | Registered `issued_on.<document>` dates | Inclusive issuance window, measured in whole calendar months before `evaluation_date`. |
+
+Facts are validated against the snapshot before rule evaluation. Integer applicant fields require integers, numeric values must be finite, `null` is invalid, and derived `age` cannot be provided directly. Dates must be valid calendar dates in `YYYY-MM-DD` format. The shared schema permits numeric thresholds for integer fields and integral numeric operands for integer equality and membership. Date fields support only the operations in the table.
+
+### Dates and derived age
+
+- **Age** uses completed years on `reference_date` when supplied, or on `evaluation_date` otherwise. A birthday on that date counts. A 29 February birthday advances on 1 March in years without a leap day. Missing DOB is reported as `dob`. A DOB after the evaluation date is invalid. If the applicant was born after the reference date but by the evaluation date, the age condition is UNKNOWN and carries a note. Decisive age evidence contains the calculated age and the original rule source.
+- **Certificate validity** subtracts the specified number of calendar months from the evaluation date and clamps the cutoff to the last day of the target month when needed. The cutoff and evaluation date are included. For example, a one-month window ending on 31 March 2024 starts on 29 February. A zero-month window accepts same-day issuance only. Future issuance fails this condition. A month operand must be nonnegative and whole, including JSON numbers such as `6.0`. A window extending before year 1 starts at `0001-01-01`. Possession and issuance date are evaluated independently, including when the applicant says they lack a certificate and supplies its issuance date.
+- **Scheme validity** checks inclusive `valid_from` and `valid_to` dates. A null endpoint is open-ended. A reversed range is invalid. The evaluator validates the whole rule tree even when the scheme is closed. For a closed scheme it returns `not_eligible` with the reason, evaluation date, and bounds in `decided_by`. The date item does not use an applicant field. Rule notes are still collected.
+
+### Logic and explanations
+
+Each leaf or group returns true (T), false (F), or unknown (U).
+
+| Left | Right | AND | OR |
+| --- | --- | --- | --- |
+| T | T | T | T |
+| T | F | F | T |
+| T | U | U | T |
+| F | T | F | T |
+| F | F | F | F |
+| F | U | F | U |
+| U | T | U | T |
+| U | F | F | U |
+| U | U | U | U |
+
+| Child | NOT |
+| --- | --- |
+| T | F |
+| F | T |
+| U | U |
+
+The evaluator walks every branch and rejects malformed rules and human-review nodes even after a decisive result is found. Only unresolved branches contribute missing fields. Duplicate field names are removed in rule order. Preference nodes add their text and any distinct original source as a `Source: …` info entry. They are skipped by AND, OR, and NOT, including groups composed entirely of preferences. A rule with only preferences returns `insufficient_data` with no missing fields. Discretion contributes UNKNOWN and adds `decided by the issuing authority` without inventing a missing fact. Notes from preference and discretion are collected in rule traversal order even when another branch determines the result.
+
+A failed AND uses the first failing child and a successful OR uses the first passing child. A successful AND surfaces winning OR evidence when present, following the scholarship example. Other successful ANDs and failed ORs combine child evidence in rule order. The successful agriculture example keeps the excerpt in the PDF fixture. For NOT, evidence preserves the leaf and its source, and `info` identifies evidence items under effective negation.
+
+The leap-day and month-end conventions, post-reference DOB handling, independent treatment of contradictory certificate facts, preference-only rules, closed-scheme evidence shape, and composite explanations are proposed for team review. The four handwritten team envelopes and their two applicant cases each were unavailable in this checkout. Synthetic engineering fixtures cover the new semantics. SQLite-backed scheme lookup and evaluation are implemented. Production compilation and source verification await the team adapters.
+
+Use the existing virtual environment to run the core tests and development server.
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m pytest tests/test_evaluate.py -v
+python -m pytest -q
+python -m uvicorn dishari.api:create_development_app --factory --host 127.0.0.1 --port 8000
+```
+
+## Phase 7 database and applicant privacy
+
+`dishari.db.Database` uses Python's built-in SQLite driver and a local file, as specified in the brief. Initialize it explicitly with `Database().init_db()`. Importing the module and running either existing FastAPI app require no database file or credentials.
+
+| Table | Contents and keys |
+| --- | --- |
+| `schemes` | Original source and source hash, scheme name, revision, compiled envelope, verification result, status, channel, and compilation timestamp. The primary key is `(scheme_id, version)`. |
+| `evaluations` | Explicit evaluation date, salted facts hash, verdict, sanitized decisive evidence, registered missing fields, and creation timestamp. The integer row ID is the primary key. A composite foreign key and index on `(scheme_id, version)` preserve and efficiently retrieve the exact evaluated revision. |
+
+SQLite stores JSON as validated TEXT and reads it back as independent Python objects. Writes use bound parameters and `BEGIN IMMEDIATE`, commit on success, and roll back on failure. Each operation closes its connection and enables foreign keys. SQLite allows one writer at a time with a five-second timeout. The module uses SQLite's default journal configuration and does not enable WAL. Initialization checks the expected table and index definitions, preserves compatible records, and requires an explicit migration for incompatible definitions.
+
+Use an absolute local file URL of the form `sqlite:///C:/path/to/dishari.sqlite3` on Windows or `sqlite:////path/to/dishari.sqlite3` on POSIX. The parent directory must exist. Use forward slashes and percent-encode URL-reserved path characters, such as `%23` for a literal `#` and `%25` for a literal percent sign. The module rejects relative paths, nonlocal paths, query options, fragments, and in-memory databases. Only initialization may create the file. Tests can pass the database URL and facts salt directly.
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+# Choose an existing private local folder and set DATABASE_URL before initialization.
+python -c "from dishari.db import Database; Database().init_db()"
+python -m pytest tests/test_db.py -v
+python -m pytest -q
+```
+
+### Scheme revisions and publication
+
+Call `save_scheme(...)` with a positive integer revision and timezone-qualified ISO 8601 compilation timestamp. Scheme ID, revision, source hash, and fact schema version must agree with the stored envelope and active registry. Revisions are immutable and duplicate writes raise `DuplicateSchemeVersionError`. `get_scheme(id, version)` retrieves a specific revision and `get_scheme(id)` retrieves the latest stored revision. `get_latest_version(id)` returns its version number. These return `None` for a missing record. `list_schemes()` lists all revisions by ID then descending version.
+
+The persistence layer accepts `live` and `quarantined`, with status matching the verification object. Live insertion requires all five named checks to pass in the brief's verifier format, an empty review-reason list, an executable rule without human-review nodes, and explicit `source_use="compile_now"` from a trusted source-index caller. The database does not read the source index or establish provenance. The latest stored revision can be quarantined. Selection policy and channel values still need team agreement. The database stores a nonblank channel as supplied.
+
+### Evaluation records
+
+The production API loads the exact live revision, evaluates the facts in memory, and passes the trusted result to `save_evaluation(id, version, evaluation_date, facts, result)`. The function returns a row ID and uses a UTC creation timestamp unless one is supplied explicitly. `get_evaluation(row_id)` and `list_evaluations(scheme_id=None, version=None)` return privacy-safe records. Lists are ordered by row ID. An absent lookup returns `None`. A missing referenced revision or attempted quarantined evaluation raises a controlled exception. Evaluation history is available only through these internal Python operations.
+
+With the proposed hash convention, `hash_facts()` computes lowercase hex SHA-256 over compact, recursively key-sorted JSON encoded in UTF-8, immediately followed by the UTF-8 bytes of `FACTS_SALT`. JSON retains Unicode, list order, and distinctions such as `1` versus `1.0`. Empty salts, invalid JSON, NaN, and infinities are rejected. Use a strong secret supplied by the process or a secret manager. Salt rotation breaks hash comparability across the rotation. These hashes are pseudonymous and low-entropy facts remain vulnerable if the salt is compromised.
+
+Stored leaf evidence is reconstructed from matching leaves in the saved envelope. It retains the rule field, operator, operand where applicable, and stored source. Closed-window evidence is rebuilt from scheme dates. The raw `fact` property and `info` are omitted. Nested or unrecognized evidence properties are rejected. Missing names must be registered and absent from applicant inputs. SQLite receives only the digest and validated evaluation metadata. Application errors omit facts, secrets, SQL, and internal file paths.
+
+### Isolated manual demonstration
+
+Run this from the repository root with the existing environment. The Python process creates its own temporary file and random salt, and cleans up the temporary directory after connections close. The source and verifier records below are synthetic engineering fixtures.
+
+```powershell
+@'
+import hashlib
+import json
+import secrets
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import quote
+
+from dishari.db import Database
+from dishari.evaluate import evaluate
+
+source = "Synthetic engineering rule. Income must not exceed Rs. 2,50,000."
+source_hash = "sha256:" + hashlib.sha256(source.encode("utf-8")).hexdigest()
+scheme_id = "synthetic-db-demo"
+timestamp = "2026-11-29T08:00:00+00:00"
+checks = ("schema", "number_grounding", "direction", "coverage", "structural_sanity")
+rule = {"field": "annual_family_income", "op": "lte", "value": 250000, "source": source}
+envelope = {
+    "scheme_id": scheme_id, "version": 1, "source_hash": source_hash,
+    "fact_schema_version": "1", "compiled_with": {"model": "synthetic", "prompt_version": "demo"},
+    "reference_date": None, "valid_from": None, "valid_to": None, "conversions": [], "rule": rule,
+}
+with TemporaryDirectory(prefix="dishari-demo-") as directory:
+    path = quote((Path(directory) / "demo.sqlite3").as_posix(), safe="/:")
+    database = Database(f"sqlite:///{path}", facts_salt=secrets.token_hex(32))
+    database.init_db()
+    database.save_scheme(
+        scheme_id=scheme_id, name="Synthetic DB demo", version=1, source_text=source,
+        source_hash=source_hash, envelope=envelope, verification={
+            "status": "live",
+            "checks": [{"check": name, "passed": True, "detail": "Synthetic demonstration."} for name in checks],
+            "review_reasons": [],
+        }, status="live", channel="synthetic", compiled_at=timestamp, source_use="compile_now",
+    )
+    scheme = database.get_scheme(scheme_id, 1)
+    facts = {"state_of_residence": "WB", "social_category": "SC", "annual_family_income": 200000}
+    result = evaluate(facts, scheme["envelope"], "2026-11-29")
+    row_id = database.save_evaluation(scheme_id, 1, "2026-11-29", facts, result)
+    print(json.dumps(database.get_evaluation(row_id), indent=2))
+'@ | python -
+```
+
+## Phase 8 production API integration
+
+The production app initializes SQLite during FastAPI startup. With no valid `DATABASE_URL`, health, registry, and Swagger still work, and database-backed routes return 503. SQLite creates no file during module import. Configure a strong `FACTS_SALT` before evaluating a stored scheme. If storage fails, `POST /evaluate` returns an error and withholds the verdict. All evaluation responses carry `Cache-Control: no-store`. Applicant facts stay in request memory, are never sent to the compiler or verifier, and are omitted from application logs and error bodies. The API returns the caller's evidence as the shared contract specifies. SQLite receives only the hash and privacy-safe record.
+
+### Team adapters and source approval
+
+The team corpus and `sources/index.csv` are checked in. Production compilation still needs Antariksha's compiler, Arav's verifier, and an adapter for the source index. To enable compilation, the deployment factory must pass all three adapters through `dishari.api.create_app(compilation=CompilationAdapters(compiler, verifier, lookup_source))`. Import `CompilationAdapters` from `dishari.compilation`. The intended signatures from the brief are `compile(source_text, scheme_id) -> dict` and `verify(envelope, source_text) -> dict`. Sync and async adapters are supported. Tests use synthetic adapters and isolated SQLite databases.
+
+`lookup_source(scheme_id)` returns `ApprovedSource(scheme_id, use, channel, text_sha256, normalized_sha256)` or `None`. Its deployment adapter must resolve these values from `sources/index.csv` and trusted source artifacts. The API expects lowercase SHA-256 hex digests for the exact submitted UTF-8 text and its normalized text. The normalized digest must match the compiler's `sha256:` envelope digest. The corpus index records a source-file hash. The team needs to agree how that hash maps to the adapter's two text digests before enabling publication. The API checks the submitted text before calling the compiler. Only `compile_now` is accepted. Unknown, held, draft, expired, or altered sources receive 409.
+
+When the request omits the scheme ID, the proposed convention is a lowercase slug derived from the name. Names with no ASCII slug use `scheme-` followed by a 16-character SHA-256 prefix. Either form still requires an approved source lookup. The API proposes the next revision as the latest stored revision plus one, starting at 1. It accepts the compiler's revision 1 placeholder or the proposed revision, then stamps the chosen revision before calling the verifier. A competing insert of the same verified revision returns 409. It never modifies a verified envelope to win a retry. `/schemes` lists all revisions, and detail and evaluation use the latest stored revision. An evaluation in flight is tied to the exact revision selected when it began.
+
+The verifier must report all five checks from the brief in the agreed list format. A completed failed verification stores its quarantined result. A crashed verifier or contradictory live result returns 502 with no row. SQLite also refuses to store a live rule containing a human-review node or a rule the evaluator cannot execute. The API and database enforce these gates without performing the verifier's source-grounding checks themselves.
+
+The 60-second budget covers source lookup, revision lookup, compilation, verification, and the start of database commit. Blocking providers run in a worker thread. A provider can finish after the HTTP request times out, so adapter code must be side-effect-free with respect to SQLite and should set its own network timeouts. Preparation tasks hold no write capability. Before committing, SQLite checks the remaining deadline and rolls back if it has elapsed. Once an atomic commit starts, the API waits for its outcome so it does not return 504 for an already committed revision. An in-progress disk commit can extend response time past the deadline.
+
+### Frontend requests and responses
+
+Use `VITE_API_URL` for the deployment base URL. For a local session the base is `http://127.0.0.1:8000`. Fetch `GET /registry` for exact field definitions and enum order. Use `GET /schemes` for revision summaries and `GET /schemes/{scheme_id}` to inspect the latest rule and verification. Keep quarantined details visible and handle evaluation HTTP 409 for those schemes.
+
+A compilation request has the following shape. Submit official text through the approved administrative path.
+
+```json
+{"name":"Example Scheme","source_text":"Exact approved text from the source index.","scheme_id":"example-scheme"}
+```
+
+An evaluation request may omit unknown facts. Do not send `null`, a derived age, or an asserted verdict.
+
+```json
+{"scheme_id":"example-scheme","facts":{"state_of_residence":"WB","social_category":"SC"},"evaluation_date":"2026-11-29"}
+```
+
+```json
+{"verdict":"insufficient_data","decided_by":[],"missing":["annual_family_income","parent_occupation"],"info":[]}
+```
+
+| HTTP status | Meaning |
+| --- | --- |
+| 200 | Success, including all three verdicts and compilation with a completed quarantined verification. |
+| 404 | Unknown scheme. |
+| 409 | Latest revision is quarantined, compilation source is unapproved or mismatched, or the revision conflicts. |
+| 422 | Invalid request or applicant facts. For example, `{"error":"Invalid applicant fact: annual_family_income."}`. |
+| 500 | Unexpected, persistence, or stored-rule failure. |
+| 502 | Compiler, verifier, or source adapter failure or invalid upstream result. |
+| 503 | Required service or configuration unavailable. |
+| 504 | Compilation timed out. |
+
+### Deployment handoff
+
+Use Python 3.12 and the pinned runtime requirements. Put the SQLite file on a private, writable persistent local disk and set `DATABASE_URL` to that absolute file URL. Inject `FACTS_SALT` and the compiler's `GROQ_API_KEY` using the deployment secret manager. Set `ALLOWED_ORIGINS` to Debalina's exact deployed origins. The backend reads the process environment. It does not automatically load `.env`.
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt -r requirements-dev.txt
+# Set DATABASE_URL to the selected persistent local file URL before initialization.
+python -c "from dishari.db import Database; Database().init_db()"
+python -m uvicorn dishari.api:app --host 127.0.0.1 --port 8000
+```
+
+Open [Swagger](http://127.0.0.1:8000/docs). The production start command enables database-backed routes once configured. Switch to a team deployment factory with the real adapters when they are available. Keep `/compile` behind administrative ingress controls before enabling it. CORS only controls browser origins. Shared-contract approval, source-index adapter wiring, team module wiring, and administrative authorization remain deployment blockers.
+
+Run the isolated integration demonstration with the current virtual environment. It uses a temporary file and synthetic test adapters.
+
+```powershell
+python -m pytest tests/test_api_integration.py::test_full_workflow_lists_details_and_persists_the_three_verdicts -v
+python -m pytest -q
+```
+
+## Environment configuration
+
+Supply variables in the process environment before starting Uvicorn. The names are listed in `.env.example`. Local `.env` files are ignored by Git and are read only if separately loaded into the environment.
+
+| Variable | Use |
+| --- | --- |
+| `ALLOWED_ORIGINS` | Optional comma-separated list of exact frontend origins, including scheme and port. Whitespace is trimmed. An empty setting allows no cross-origin browser access. Wildcard entries are ignored. |
+| `DATABASE_URL` | Absolute SQLite file URL for the persistence utility. |
+| `FACTS_SALT` | Secret used by the persistence utility for applicant facts hashing. |
+| `GROQ_API_KEY` | Reserved for compiler integration. |
+
+For a local frontend served at `http://localhost:5173`, set the origin before running the start command.
+
+```powershell
+$env:ALLOWED_ORIGINS = "http://localhost:5173"
+```
+
+## Testing
+
+```powershell
+python -m pytest -q
+```
+
+## Team handover
+
+Antariksha can install `requirements.txt`, retain `contracts/registry.json` alongside the app package, set the frontend origin, and use the Uvicorn entry point above with the deployment platform's bind address and port. Use `GET /health` for a liveness probe and `GET /registry` to check the contract file is readable. AWS deployment remains with Antariksha.
+
+Debalina can fetch `GET /registry` directly for form fields, units, enum ordering, and derived-field metadata. Configure the backend base URL through the frontend's `VITE_API_URL` and include the frontend's exact origin in `ALLOWED_ORIGINS`. Swagger UI documents the shared payloads and status responses.

@@ -1,0 +1,146 @@
+{
+  "version": "2",
+  "missing_fact_behavior": "unknown",
+  "fields": {
+    "dob": {"type": "date", "classification": "immutable", "label": "Date of birth", "format": "date"},
+    "age": {
+      "type": "integer",
+      "classification": "immutable",
+      "label": "Age",
+      "unit": "years",
+      "derived_from": "dob",
+      "applicant_supplied": false,
+      "reference_date_priority": ["reference_date", "evaluation_date"]
+    },
+    "gender": {
+      "type": "enum",
+      "classification": "immutable",
+      "label": "Gender",
+      "allowed_values": ["male", "female", "transgender"]
+    },
+    "social_category": {
+      "type": "enum",
+      "classification": "immutable",
+      "label": "Social category",
+      "allowed_values": ["GEN", "EWS", "OBC", "SC", "ST"]
+    },
+    "disability_percent": {
+      "type": "integer",
+      "classification": "immutable",
+      "label": "Disability percentage",
+      "unit": "percent",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "state_of_residence": {
+      "type": "string",
+      "classification": "not_suggestible",
+      "label": "State of residence",
+      "pattern": "^[A-Z]{2}$",
+      "maxLength": 2
+    },
+    "area_type": {
+      "type": "enum",
+      "classification": "not_suggestible",
+      "label": "Area type",
+      "allowed_values": ["rural", "urban"]
+    },
+    "annual_family_income": {
+      "type": "integer",
+      "classification": "not_suggestible",
+      "label": "Annual family income",
+      "unit": "rupees_per_year"
+    },
+    "annual_individual_income": {
+      "type": "integer",
+      "classification": "not_suggestible",
+      "label": "Annual individual income",
+      "unit": "rupees_per_year"
+    },
+    "bpl": {"type": "boolean", "classification": "not_suggestible", "label": "Below poverty line"},
+    "indian_citizen": {"type": "boolean", "classification": "immutable", "label": "Indian citizen"},
+    "income_tax_payer_ever": {"type": "boolean", "classification": "not_suggestible", "label": "Is or has been an income-tax payer"},
+    "has_savings_bank_account": {"type": "boolean", "classification": "actionable", "label": "Has a savings bank or Post Office account"},
+    "education_level": {
+      "type": "enum",
+      "classification": "not_suggestible",
+      "label": "Education level",
+      "ordered": true,
+      "allowed_values": ["below_8", "class_8", "class_10", "class_12", "diploma", "ug", "pg", "phd"]
+    },
+    "marks_percent": {
+      "type": "decimal",
+      "classification": "not_suggestible",
+      "label": "Marks in latest qualifying exam",
+      "unit": "percent"
+    },
+    "occupation": {
+      "type": "enum",
+      "classification": "not_suggestible",
+      "label": "Occupation",
+      "allowed_values": ["agriculture", "labour", "self_employed", "salaried", "student", "unemployed", "other"]
+    },
+    "parent_occupation": {
+      "type": "enum",
+      "classification": "not_suggestible",
+      "label": "Parent's occupation",
+      "allowed_values": ["agriculture", "labour", "self_employed", "salaried", "student", "unemployed", "other"]
+    },
+    "land_holding_acres": {
+      "type": "decimal",
+      "classification": "not_suggestible",
+      "label": "Land holding",
+      "unit": "acres"
+    },
+    "enterprise_status": {
+      "type": "enum",
+      "classification": "not_suggestible",
+      "label": "Enterprise status",
+      "allowed_values": ["new", "existing"]
+    },
+    "project_cost": {
+      "type": "integer",
+      "classification": "not_suggestible",
+      "label": "Project cost",
+      "unit": "rupees"
+    },
+    "sector": {
+      "type": "enum",
+      "classification": "not_suggestible",
+      "label": "Sector",
+      "allowed_values": ["manufacturing", "service", "trading", "agri_allied"]
+    },
+    "prior_govt_subsidy": {
+      "type": "boolean",
+      "classification": "not_suggestible",
+      "label": "Previously received a government subsidy"
+    },
+    "family_member_benefited": {
+      "type": "boolean",
+      "classification": "not_suggestible",
+      "label": "Family member already benefited"
+    },
+    "loan_amount_requested": {
+      "type": "integer",
+      "classification": "not_suggestible",
+      "label": "Loan amount requested",
+      "unit": "rupees"
+    }
+  },
+  "documents": [
+    "income_certificate",
+    "caste_certificate",
+    "domicile_certificate",
+    "disability_certificate",
+    "ration_card"
+  ],
+  "document_fields": {
+    "holds": {"type": "boolean", "classification": "actionable", "label": "Holds {document}"},
+    "issued_on": {
+      "type": "date",
+      "format": "date",
+      "classification": "actionable",
+      "label": "Date {document} was issued"
+    }
+  }
+}
