@@ -221,3 +221,28 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Dishari virtual environments
+.venv-*/
+
+# Local credentials and environment overrides
+.env.*
+!.env.example
+.git-credentials
+.netrc
+_netrc
+/.aws/
+
+# Local SQLite files and sidecars
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm

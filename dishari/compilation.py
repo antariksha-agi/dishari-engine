@@ -1,0 +1,168 @@
+"""Trusted integration interfaces and pre-persistence compilation workflow."""
+
+import asyncio
+import hashlib
+import inspect
+import json
+import re
+import unicodedata
+from collections.abc import Awaitable, Callable
+from copy import deepcopy
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from .db import Database
+from .evaluate import parse_evaluation_date
+from .registry import load as load_registry
+
+
+class CompilationError(Exception):
+    """A public, sanitized failure from compilation orchestration."""
+
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+@dataclass(frozen=True)
+class ApprovedSource:
+    scheme_id: str
+    use: str
+    channel: str
+    text_sha256: str
+    normalized_sha256: str
+
+
+@dataclass(frozen=True)
+class CompilationAdapters:
+    compiler: Callable[[str, str], dict | Awaitable[dict]]
+    verifier: Callable[[dict, str], dict | Awaitable[dict]]
+    lookup_source: Callable[[str], ApprovedSource | None | Awaitable[ApprovedSource | None]]
+
+
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+_CHECKS = frozenset({"schema", "number_grounding", "direction", "coverage", "structural_sanity"})
+_ENVELOPE_KEYS = frozenset({
+    "scheme_id", "version", "source_hash", "fact_schema_version", "compiled_with",
+    "reference_date", "valid_from", "valid_to", "conversions", "rule",
+})
+
+
+def _scheme_id(name: str) -> str:
+    ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_name.lower()).strip("-")[:80].rstrip("-")
+    return slug or f"scheme-{hashlib.sha256(name.strip().encode('utf-8')).hexdigest()[:16]}"
+
+
+async def _call(adapter: Callable, *args, failure: str):
+    """Keep blocking providers off the event loop. Adapters receive no database or facts."""
+    try:
+        if inspect.iscoroutinefunction(adapter):
+            return await adapter(*args)
+        result = await asyncio.to_thread(adapter, *args)
+        return await result if inspect.isawaitable(result) else result
+    except TimeoutError:
+        raise
+    except Exception:
+        raise CompilationError(502, failure) from None
+
+
+def _json_fingerprint(value: object, message: str) -> str:
+    try:
+        return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError, RecursionError):
+        raise CompilationError(502, message) from None
+
+
+def _compile_envelope(
+    output: object, identifier: str, revision: int, source_hash: str, registry_version: str,
+) -> dict:
+    invalid = "Scheme compiler returned an invalid envelope."
+    if (
+        type(output) is not dict or output.keys() != _ENVELOPE_KEYS
+        or not isinstance(output["rule"], dict)
+        or not isinstance(output["compiled_with"], dict)
+        or output["compiled_with"].keys() != {"model", "prompt_version"}
+        or not all(isinstance(value, str) and value.strip() for value in output["compiled_with"].values())
+        or not isinstance(output["conversions"], list)
+    ):
+        raise CompilationError(502, invalid)
+    if (
+        output["scheme_id"] != identifier or type(output["version"]) is not int
+        or output["version"] not in (1, revision)
+        or output["source_hash"] != source_hash or output["fact_schema_version"] != registry_version
+    ):
+        raise CompilationError(502, "Compiled scheme metadata does not match the approved source or revision.")
+    for field in ("reference_date", "valid_from", "valid_to"):
+        if output[field] is not None:
+            try:
+                parse_evaluation_date(output[field])
+            except ValueError:
+                raise CompilationError(502, invalid) from None
+    _json_fingerprint(output, invalid)
+    envelope = deepcopy(output)
+    # The two-argument compiler can return revision 1 as a placeholder. Stamp before verification.
+    envelope["version"] = revision
+    return envelope
+
+
+def _verification_result(output: object) -> dict:
+    invalid = "Scheme verifier returned an invalid or inconsistent result."
+    if (
+        type(output) is not dict or output.get("status") not in ("live", "quarantined")
+        or not isinstance(output.get("checks"), list) or len(output["checks"]) != len(_CHECKS)
+        or not isinstance(output.get("review_reasons"), list)
+        or not all(isinstance(reason, str) for reason in output["review_reasons"])
+    ):
+        raise CompilationError(502, invalid)
+    checks = output["checks"]
+    if any(
+        not isinstance(check, dict) or not isinstance(check.get("check"), str)
+        or type(check.get("passed")) is not bool or not isinstance(check.get("detail"), str)
+        for check in checks
+    ) or {check["check"] for check in checks} != _CHECKS:
+        raise CompilationError(502, invalid)
+    if output["status"] == "live" and (output["review_reasons"] or not all(check["passed"] for check in checks)):
+        raise CompilationError(502, invalid)
+    _json_fingerprint(output, invalid)
+    return deepcopy(output)
+
+
+async def prepare_compilation(
+    database: Database, adapters: CompilationAdapters, *, name: str, source_text: str, scheme_id: str | None,
+) -> dict:
+    """Check trusted provenance, compile and verify. Do not write any database records."""
+    identifier = _scheme_id(name) if scheme_id is None else scheme_id
+    source = await _call(adapters.lookup_source, identifier, failure="Source approval could not be checked.")
+    if source is None:
+        raise CompilationError(409, "Source is not approved for compilation.")
+    if (
+        not isinstance(source, ApprovedSource) or source.scheme_id != identifier
+        or not isinstance(source.channel, str) or not source.channel.strip() or "\x00" in source.channel
+        or not isinstance(source.text_sha256, str) or not _DIGEST.fullmatch(source.text_sha256)
+        or not isinstance(source.normalized_sha256, str) or not _DIGEST.fullmatch(source.normalized_sha256)
+    ):
+        raise CompilationError(502, "Approved source metadata is invalid.")
+    if source.use != "compile_now":
+        raise CompilationError(409, "Source is not approved for compilation.")
+    if hashlib.sha256(source_text.encode("utf-8")).hexdigest() != source.text_sha256:
+        raise CompilationError(409, "Submitted source does not match the approved source.")
+
+    version = (await asyncio.to_thread(database.get_latest_version, identifier) or 0) + 1
+    registry_version = (await asyncio.to_thread(load_registry))["version"]
+    source_hash = f"sha256:{source.normalized_sha256}"
+    compiled = await _call(adapters.compiler, source_text, identifier, failure="Scheme compiler failed.")
+    envelope = _compile_envelope(compiled, identifier, version, source_hash, registry_version)
+    verifier_input = deepcopy(envelope)
+    output = await _call(adapters.verifier, verifier_input, source_text, failure="Scheme verifier failed.")
+    if _json_fingerprint(verifier_input, "Scheme verifier changed the rule envelope.") != _json_fingerprint(
+        envelope, "Scheme compiler returned an invalid envelope.",
+    ):
+        raise CompilationError(502, "Scheme verifier changed the rule envelope.")
+    verification = _verification_result(output)
+    return {
+        "scheme_id": identifier, "name": name, "version": version, "source_text": source_text,
+        "source_hash": source_hash, "envelope": envelope, "verification": verification,
+        "status": verification["status"], "channel": source.channel,
+        "compiled_at": datetime.now(UTC).isoformat(), "source_use": source.use,
+    }

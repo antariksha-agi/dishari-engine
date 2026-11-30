@@ -1,0 +1,433 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Dishari v1 rule envelope (proposed)",
+  "type": "object",
+  "properties": {
+    "scheme_id": {"$ref": "#/$defs/text"},
+    "version": {"type": "integer"},
+    "source_hash": {
+      "type": "string",
+      "pattern": "^sha256:.+",
+      "description": "SHA-256 of the normalised source text. The brief example uses a literal placeholder; verify the digest and source match before going live."
+    },
+    "fact_schema_version": {"const": "1"},
+    "compiled_with": {
+      "type": "object",
+      "properties": {"model": {"$ref": "#/$defs/text"}, "prompt_version": {"$ref": "#/$defs/text"}},
+      "required": ["model", "prompt_version"],
+      "additionalProperties": false
+    },
+    "reference_date": {"$ref": "#/$defs/nullableDate"},
+    "valid_from": {"$ref": "#/$defs/nullableDate"},
+    "valid_to": {"$ref": "#/$defs/nullableDate"},
+    "conversions": {"type": "array", "items": {"$ref": "#/$defs/conversion"}},
+    "rule": {"$ref": "#/$defs/node"}
+  },
+  "required": [
+    "scheme_id",
+    "version",
+    "source_hash",
+    "fact_schema_version",
+    "compiled_with",
+    "reference_date",
+    "valid_from",
+    "valid_to",
+    "conversions",
+    "rule"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "date": {"type": "string", "format": "date"},
+    "nullableDate": {"anyOf": [{"$ref": "#/$defs/date"}, {"type": "null"}]},
+    "conversion": {
+      "type": "object",
+      "properties": {"from": {"type": "number"}, "to": {"type": "number"}, "kind": {"$ref": "#/$defs/text"}},
+      "required": ["from", "to", "kind"],
+      "additionalProperties": false
+    },
+    "node": {
+      "oneOf": [
+        {"$ref": "#/$defs/all"},
+        {"$ref": "#/$defs/any"},
+        {"$ref": "#/$defs/not"},
+        {"$ref": "#/$defs/orderedComparison"},
+        {"$ref": "#/$defs/setComparison"},
+        {"$ref": "#/$defs/flag"},
+        {"$ref": "#/$defs/recentIssuance"},
+        {"$ref": "#/$defs/preference"},
+        {"$ref": "#/$defs/discretion"},
+        {"$ref": "#/$defs/humanReview"}
+      ]
+    },
+    "all": {
+      "type": "object",
+      "properties": {"all": {"$ref": "#/$defs/children"}},
+      "required": ["all"],
+      "additionalProperties": false
+    },
+    "any": {
+      "type": "object",
+      "properties": {"any": {"$ref": "#/$defs/children"}},
+      "required": ["any"],
+      "additionalProperties": false
+    },
+    "not": {
+      "type": "object",
+      "properties": {"not": {"$ref": "#/$defs/node"}},
+      "required": ["not"],
+      "additionalProperties": false
+    },
+    "children": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/node"},
+      "description": "Nonempty until the team agrees on empty combinator semantics."
+    },
+    "preference": {
+      "type": "object",
+      "properties": {"preference": {"$ref": "#/$defs/text"}, "source": {"$ref": "#/$defs/text"}},
+      "required": ["preference", "source"],
+      "additionalProperties": false
+    },
+    "discretion": {
+      "type": "object",
+      "properties": {"discretion": {"$ref": "#/$defs/text"}, "source": {"$ref": "#/$defs/text"}},
+      "required": ["discretion", "source"],
+      "additionalProperties": false
+    },
+    "humanReview": {
+      "type": "object",
+      "properties": {"needs_human_review": {"$ref": "#/$defs/text"}, "source": {"$ref": "#/$defs/text"}},
+      "required": ["needs_human_review", "source"],
+      "additionalProperties": false
+    },
+    "orderedComparison": {
+      "type": "object",
+      "properties": {
+        "field": {"anyOf": [{"$ref": "#/$defs/numericField"}, {"$ref": "#/$defs/educationField"}]},
+        "source": {"$ref": "#/$defs/text"},
+        "op": {"enum": ["lt", "lte", "gt", "gte", "between"]},
+        "value": {}
+      },
+      "required": ["field", "source", "op", "value"],
+      "additionalProperties": false,
+      "if": {"properties": {"field": {"$ref": "#/$defs/educationField"}}},
+      "then": {
+        "if": {"properties": {"op": {"const": "between"}}},
+        "then": {
+          "properties": {
+            "value": {
+              "type": "array",
+              "items": {"$ref": "#/$defs/educationLevel"},
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        },
+        "else": {"properties": {"value": {"$ref": "#/$defs/educationLevel"}}}
+      },
+      "else": {
+        "if": {"properties": {"op": {"const": "between"}}},
+        "then": {
+          "properties": {"value": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}}
+        },
+        "else": {"properties": {"value": {"type": "number"}}}
+      }
+    },
+    "setComparison": {
+      "type": "object",
+      "properties": {
+        "field": {"$ref": "#/$defs/field"},
+        "source": {"$ref": "#/$defs/text"},
+        "op": {"enum": ["eq", "in", "not_in"]},
+        "value": {}
+      },
+      "required": ["field", "source", "op", "value"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/integerField"}}},
+          "then": {
+            "properties": {
+              "value": {"anyOf": [{"type": "integer"}, {"type": "array", "items": {"type": "integer"}}]}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/decimalField"}}},
+          "then": {
+            "properties": {
+              "value": {"anyOf": [{"type": "number"}, {"type": "array", "items": {"type": "number"}}]}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/disabilityField"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [
+                  {"type": "integer", "minimum": 0, "maximum": 100},
+                  {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 100}}
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/booleanField"}}},
+          "then": {
+            "properties": {
+              "value": {"anyOf": [{"type": "boolean"}, {"type": "array", "items": {"type": "boolean"}}]}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/issuanceField"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [{"$ref": "#/$defs/date"}, {"type": "array", "items": {"$ref": "#/$defs/date"}}]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/birthDateField"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [{"$ref": "#/$defs/date"}, {"type": "array", "items": {"$ref": "#/$defs/date"}}]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/stateField"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [
+                  {"type": "string", "pattern": "^[A-Z]{2}$", "maxLength": 2},
+                  {
+                    "type": "array",
+                    "items": {"type": "string", "pattern": "^[A-Z]{2}$", "maxLength": 2}
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/genderField"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [
+                  {"enum": ["male", "female", "transgender"]},
+                  {"type": "array", "items": {"enum": ["male", "female", "transgender"]}}
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/socialCategoryField"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [
+                  {"enum": ["GEN", "EWS", "OBC", "SC", "ST"]},
+                  {"type": "array", "items": {"enum": ["GEN", "EWS", "OBC", "SC", "ST"]}}
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/areaTypeField"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [
+                  {"enum": ["rural", "urban"]},
+                  {"type": "array", "items": {"enum": ["rural", "urban"]}}
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/educationField"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [
+                  {"$ref": "#/$defs/educationLevel"},
+                  {"type": "array", "items": {"$ref": "#/$defs/educationLevel"}}
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/occupationField"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "agriculture",
+                      "labour",
+                      "self_employed",
+                      "salaried",
+                      "student",
+                      "unemployed",
+                      "other"
+                    ]
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "enum": [
+                        "agriculture",
+                        "labour",
+                        "self_employed",
+                        "salaried",
+                        "student",
+                        "unemployed",
+                        "other"
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/enterpriseStatusField"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [
+                  {"enum": ["new", "existing"]},
+                  {"type": "array", "items": {"enum": ["new", "existing"]}}
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/sectorField"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [
+                  {"enum": ["manufacturing", "service", "trading", "agri_allied"]},
+                  {
+                    "type": "array",
+                    "items": {"enum": ["manufacturing", "service", "trading", "agri_allied"]}
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "if": {"properties": {"op": {"const": "eq"}}},
+      "then": {"properties": {"value": {"not": {"type": "array"}}}},
+      "else": {"properties": {"value": {"type": "array"}}}
+    },
+    "flag": {
+      "type": "object",
+      "properties": {
+        "field": {"$ref": "#/$defs/booleanField"},
+        "source": {"$ref": "#/$defs/text"},
+        "op": {"const": "is_true"}
+      },
+      "required": ["field", "source", "op"],
+      "additionalProperties": false
+    },
+    "recentIssuance": {
+      "type": "object",
+      "properties": {
+        "field": {"$ref": "#/$defs/issuanceField"},
+        "source": {"$ref": "#/$defs/text"},
+        "op": {"const": "issued_within"},
+        "value": {"type": "integer", "minimum": 0}
+      },
+      "required": ["field", "source", "op", "value"],
+      "additionalProperties": false
+    },
+    "field": {
+      "anyOf": [
+        {"$ref": "#/$defs/integerField"},
+        {"$ref": "#/$defs/decimalField"},
+        {"$ref": "#/$defs/disabilityField"},
+        {"$ref": "#/$defs/booleanField"},
+        {"$ref": "#/$defs/issuanceField"},
+        {"$ref": "#/$defs/birthDateField"},
+        {"$ref": "#/$defs/stateField"},
+        {"$ref": "#/$defs/genderField"},
+        {"$ref": "#/$defs/socialCategoryField"},
+        {"$ref": "#/$defs/areaTypeField"},
+        {"$ref": "#/$defs/educationField"},
+        {"$ref": "#/$defs/occupationField"},
+        {"$ref": "#/$defs/enterpriseStatusField"},
+        {"$ref": "#/$defs/sectorField"}
+      ]
+    },
+    "numericField": {
+      "anyOf": [
+        {"$ref": "#/$defs/integerField"},
+        {"$ref": "#/$defs/decimalField"},
+        {"$ref": "#/$defs/disabilityField"}
+      ]
+    },
+    "integerField": {
+      "enum": [
+        "age",
+        "annual_family_income",
+        "annual_individual_income",
+        "project_cost",
+        "loan_amount_requested"
+      ]
+    },
+    "decimalField": {"enum": ["marks_percent", "land_holding_acres"]},
+    "disabilityField": {"enum": ["disability_percent"]},
+    "booleanField": {
+      "enum": [
+        "bpl",
+        "prior_govt_subsidy",
+        "family_member_benefited",
+        "holds.income_certificate",
+        "holds.caste_certificate",
+        "holds.domicile_certificate",
+        "holds.disability_certificate",
+        "holds.ration_card"
+      ]
+    },
+    "issuanceField": {
+      "enum": [
+        "issued_on.income_certificate",
+        "issued_on.caste_certificate",
+        "issued_on.domicile_certificate",
+        "issued_on.disability_certificate",
+        "issued_on.ration_card"
+      ]
+    },
+    "birthDateField": {"enum": ["dob"]},
+    "stateField": {"enum": ["state_of_residence"]},
+    "genderField": {"enum": ["gender"]},
+    "socialCategoryField": {"enum": ["social_category"]},
+    "areaTypeField": {"enum": ["area_type"]},
+    "educationField": {"enum": ["education_level"]},
+    "occupationField": {"enum": ["occupation", "parent_occupation"]},
+    "enterpriseStatusField": {"enum": ["enterprise_status"]},
+    "sectorField": {"enum": ["sector"]},
+    "educationLevel": {"enum": ["below_8", "class_8", "class_10", "class_12", "diploma", "ug", "pg", "phd"]}
+  }
+}

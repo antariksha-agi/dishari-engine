@@ -1,0 +1,151 @@
+"""Read the shared fact registry and resolve its field metadata."""
+
+import json
+from math import isfinite
+from pathlib import Path
+from typing import Any
+
+
+_REGISTRY_PATH = Path(__file__).resolve().parents[1] / "contracts" / "registry.json"
+
+
+class RegistryLoadError(ValueError):
+    """The registry file is missing, unreadable, or invalid."""
+
+
+def _object_from_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate registry key.")
+    return result
+
+
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if not isfinite(value):
+        raise ValueError("Non-finite registry number.")
+    return value
+
+
+def _is_nonblank_string(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _is_identifier(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(value)
+        and "." not in value
+        and not any(character.isspace() for character in value)
+    )
+
+
+def _validate_field_definitions(definitions: dict, *, document_templates: bool = False) -> None:
+    for name, metadata in definitions.items():
+        if not _is_identifier(name) or not isinstance(metadata, dict):
+            raise ValueError("Invalid field definition.")
+        if not all(_is_nonblank_string(metadata.get(key)) for key in ("type", "classification", "label")):
+            raise ValueError("Incomplete field metadata.")
+        if document_templates and "{document}" not in metadata["label"]:
+            raise ValueError("Invalid document label template.")
+        if metadata["type"] == "enum" or "allowed_values" in metadata:
+            values = metadata.get("allowed_values")
+            if (
+                not isinstance(values, list)
+                or not all(_is_nonblank_string(value) for value in values)
+                or len(set(values)) != len(values)
+                or (metadata["type"] == "enum" and not values)
+            ):
+                raise ValueError("Invalid allowed values.")
+
+
+def _validate_structure(data: object) -> None:
+    if not isinstance(data, dict) or not _is_nonblank_string(data.get("version")):
+        raise ValueError("Invalid registry version or root object.")
+    fields = data.get("fields")
+    templates = data.get("document_fields")
+    document_names = data.get("documents")
+    if not isinstance(fields, dict) or not isinstance(templates, dict):
+        raise ValueError("Invalid field metadata maps.")
+    if (
+        not isinstance(document_names, list)
+        or not all(_is_identifier(name) for name in document_names)
+        or len(set(document_names)) != len(document_names)
+    ):
+        raise ValueError("Invalid document list.")
+    _validate_field_definitions(fields)
+    _validate_field_definitions(templates, document_templates=True)
+
+
+def load() -> dict[str, Any]:
+    """Return a fresh parsed registry. Raise RegistryLoadError on read or format failure."""
+    try:
+        data = json.loads(
+            _REGISTRY_PATH.read_text(encoding="utf-8"),
+            object_pairs_hook=_object_from_pairs,
+            parse_float=_finite_float,
+            parse_constant=_finite_float,
+        )
+        _validate_structure(data)
+        return data
+    except FileNotFoundError:
+        raise RegistryLoadError("Fact registry file is missing.") from None
+    except OSError:
+        raise RegistryLoadError("Fact registry file could not be read.") from None
+    except (ValueError, RecursionError):
+        raise RegistryLoadError("Fact registry file is invalid.") from None
+
+
+def _resolve(name: object) -> tuple[dict[str, Any], str | None] | None:
+    if not isinstance(name, str):
+        return None
+    data = load()
+    if name in data["fields"]:
+        return data["fields"][name], None
+    namespace, separator, document = name.partition(".")
+    if separator and namespace in data["document_fields"] and document in data["documents"]:
+        return data["document_fields"][namespace], document
+    return None
+
+
+def _require_field(name: str) -> tuple[dict[str, Any], str | None]:
+    resolved = _resolve(name)
+    if resolved is None:
+        raise KeyError(name)
+    return resolved
+
+
+def is_registered(name: object) -> bool:
+    """Return whether name is an exact base or document field. Non-strings return False."""
+    return _resolve(name) is not None
+
+
+def field_type(name: str) -> str:
+    """Return the registered type. Raise KeyError for an unknown or non-string name."""
+    metadata, _ = _require_field(name)
+    return metadata["type"]
+
+
+def allowed_values(name: str) -> list[str] | None:
+    """Return the stored list in registry order or None if absent. Unknown names raise KeyError."""
+    metadata, _ = _require_field(name)
+    return metadata.get("allowed_values")
+
+
+def class_of(name: str) -> str:
+    """Return the classification. Raise KeyError for an unknown or non-string name."""
+    metadata, _ = _require_field(name)
+    return metadata["classification"]
+
+
+def label(name: str) -> str:
+    """Return the stored label or render a document template. Unknown names raise KeyError."""
+    metadata, document = _require_field(name)
+    if document is None:
+        return metadata["label"]
+    return metadata["label"].replace("{document}", document.replace("_", " "))
+
+
+def documents() -> list[str]:
+    """Return the registered document identifiers in registry order."""
+    return load()["documents"]

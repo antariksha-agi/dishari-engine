@@ -1,0 +1,6 @@
+{
+  "verdict": "insufficient_data",
+  "decided_by": [],
+  "info": [],
+  "missing": ["annual_family_income", "parent_occupation"]
+}

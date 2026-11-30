@@ -1,0 +1,14 @@
+{
+  "verdict": "eligible",
+  "missing": [],
+  "info": [],
+  "decided_by": [
+    {
+      "field": "parent_occupation",
+      "op": "eq",
+      "value": "agriculture",
+      "fact": "agriculture",
+      "source": "Students whose parents are engaged in agriculture ..."
+    }
+  ]
+}
