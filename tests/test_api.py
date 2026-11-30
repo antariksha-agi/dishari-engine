@@ -37,8 +37,8 @@ def test_registry_serves_complete_contract_independently_of_cwd(client, monkeypa
     assert response.status_code == 200
     registry = response.json()
     assert registry == json.loads(REGISTRY.read_text(encoding="utf-8"))
-    assert registry["version"] == "1"
-    assert len(registry["fields"]) == 21
+    assert registry["version"] == "2"
+    assert len(registry["fields"]) == 24
     assert len(registry["documents"]) == 5
     assert set(registry["document_fields"]) == {"holds", "issued_on"}
     assert registry["fields"]["age"]["derived_from"] == "dob"

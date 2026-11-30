@@ -1,5 +1,5 @@
 {
-  "version": "1",
+  "version": "2",
   "missing_fact_behavior": "unknown",
   "fields": {
     "dob": {"type": "date", "classification": "immutable", "label": "Date of birth", "format": "date"},
@@ -58,6 +58,9 @@
       "unit": "rupees_per_year"
     },
     "bpl": {"type": "boolean", "classification": "not_suggestible", "label": "Below poverty line"},
+    "indian_citizen": {"type": "boolean", "classification": "immutable", "label": "Indian citizen"},
+    "income_tax_payer_ever": {"type": "boolean", "classification": "not_suggestible", "label": "Is or has been an income-tax payer"},
+    "has_savings_bank_account": {"type": "boolean", "classification": "actionable", "label": "Has a savings bank or Post Office account"},
     "education_level": {
       "type": "enum",
       "classification": "not_suggestible",

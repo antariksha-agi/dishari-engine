@@ -37,7 +37,7 @@ def scheme_record(scheme_id=SCHEME, version=1, *, status="live", rule=None):
         "source_text": SOURCE, "source_hash": SOURCE_HASH,
         "envelope": {
             "scheme_id": scheme_id, "version": version, "source_hash": SOURCE_HASH,
-            "fact_schema_version": "1", "compiled_with": {"model": "synthetic", "prompt_version": "p3"},
+            "fact_schema_version": "2", "compiled_with": {"model": "synthetic", "prompt_version": "p3"},
             "reference_date": None, "valid_from": None, "valid_to": None, "conversions": [],
             "rule": deepcopy(INCOME_RULE if rule is None else rule),
         },
@@ -189,7 +189,7 @@ def test_invalid_scheme_metadata(database, key, value):
 @pytest.mark.parametrize(
     ("key", "value"),
     [("scheme_id", "other"), ("version", 2), ("version", True),
-     ("source_hash", "sha256:other"), ("fact_schema_version", "2")],
+     ("source_hash", "sha256:other"), ("fact_schema_version", "1")],
 )
 def test_record_must_match_envelope_identity(database, key, value):
     record = scheme_record()
