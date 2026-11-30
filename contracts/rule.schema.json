@@ -10,7 +10,7 @@
       "pattern": "^sha256:.+",
       "description": "SHA-256 of the normalised source text. The brief example uses a literal placeholder; verify the digest and source match before going live."
     },
-    "fact_schema_version": {"const": "1"},
+    "fact_schema_version": {"const": "2"},
     "compiled_with": {
       "type": "object",
       "properties": {"model": {"$ref": "#/$defs/text"}, "prompt_version": {"$ref": "#/$defs/text"}},
@@ -401,6 +401,9 @@
     "booleanField": {
       "enum": [
         "bpl",
+        "indian_citizen",
+        "income_tax_payer_ever",
+        "has_savings_bank_account",
         "prior_govt_subsidy",
         "family_member_benefited",
         "holds.income_certificate",

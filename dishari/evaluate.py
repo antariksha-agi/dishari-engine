@@ -448,9 +448,9 @@ def _evaluate(facts: dict, envelope: dict, evaluation_date: str, version: str,
 
 
 def build_evaluator(registry: dict) -> Callable[[dict, dict, str], dict]:
-    """Bind a loaded v1 registry to a pure three-argument evaluator."""
+    """Bind a loaded v1 or v2 registry to a pure three-argument evaluator."""
     try:
-        if registry["version"] != "1":
+        if registry["version"] not in ("1", "2"):
             raise RegistryLoadError("Evaluator does not support this registry version.")
         fields = {name: _Field.from_metadata(metadata) for name, metadata in registry["fields"].items()}
         for namespace, metadata in registry["document_fields"].items():

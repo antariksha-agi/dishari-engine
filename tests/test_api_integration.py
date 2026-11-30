@@ -206,7 +206,7 @@ def test_publication_controls_cannot_be_supplied_in_request(configured_app, data
     [
         ({"rule": []}, "Scheme compiler returned an invalid envelope."),
         ({"source_hash": "sha256:" + "0" * 64}, "Compiled scheme metadata does not match the approved source or revision."),
-        ({"fact_schema_version": "2"}, "Compiled scheme metadata does not match the approved source or revision."),
+        ({"fact_schema_version": "1"}, "Compiled scheme metadata does not match the approved source or revision."),
         ({"scheme_id": "other"}, "Compiled scheme metadata does not match the approved source or revision."),
         ({"version": 4}, "Compiled scheme metadata does not match the approved source or revision."),
         ({"reference_date": "2026-02-30"}, "Scheme compiler returned an invalid envelope."),

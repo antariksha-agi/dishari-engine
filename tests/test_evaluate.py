@@ -174,7 +174,7 @@ def test_invalid_envelope_calendar_date_is_rejected(field):
 
 def test_future_fact_schema_version_is_unsupported():
     with pytest.raises(UnsupportedRuleError, match="schema version"):
-        evaluate(SAMPLE_FACTS, {**ENVELOPE, "fact_schema_version": "2"}, DATE)
+        evaluate(SAMPLE_FACTS, {**ENVELOPE, "fact_schema_version": "3"}, DATE)
 
 
 @pytest.mark.parametrize(
@@ -436,7 +436,15 @@ def test_explicit_snapshot_is_isolated_from_mutation_and_uses_registry_order(mon
 
 def test_registry_version_must_be_supported():
     with pytest.raises(RegistryLoadError, match="registry version"):
-        build_evaluator({**load(), "version": "2"})
+        build_evaluator({**load(), "version": "3"})
+
+
+@pytest.mark.parametrize("name", ("indian_citizen", "income_tax_payer_ever", "has_savings_bank_account"))
+def test_v2_boolean_fields_are_evaluated(name):
+    rule = {"rule": {"field": name, "op": "is_true", "source": "Synthetic v2 condition"}}
+    assert evaluate({name: True}, rule, DATE)["verdict"] == "eligible"
+    assert evaluate({name: False}, rule, DATE)["verdict"] == "not_eligible"
+    assert evaluate({}, rule, DATE)["missing"] == [name]
 
 
 ISSUANCE = "issued_on.income_certificate"

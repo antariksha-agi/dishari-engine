@@ -2,7 +2,7 @@
   "scheme_id": "wb-post-matric-sc",
   "version": 1,
   "source_hash": "sha256:<hash of the normalised source text>",
-  "fact_schema_version": "1",
+  "fact_schema_version": "2",
   "compiled_with": {
     "model": "<model name>",
     "prompt_version": "p3"

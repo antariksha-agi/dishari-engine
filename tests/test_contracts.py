@@ -20,14 +20,15 @@ VALIDATOR = Draft202012Validator(
     SCHEMA, format_checker=Draft202012Validator.FORMAT_CHECKER
 )
 ENVELOPE = read_json(EXAMPLES / f"{SCHEME}.envelope.json")
-IMMUTABLE = {"dob", "age", "gender", "social_category", "disability_percent"}
+IMMUTABLE = {"dob", "age", "gender", "social_category", "disability_percent", "indian_citizen"}
 NOT_SUGGESTIBLE = {
     "state_of_residence", "area_type", "annual_family_income",
     "annual_individual_income", "bpl", "education_level", "marks_percent",
     "occupation", "parent_occupation", "land_holding_acres", "enterprise_status",
     "project_cost", "sector", "prior_govt_subsidy", "family_member_benefited",
-    "loan_amount_requested",
+    "loan_amount_requested", "income_tax_payer_ever",
 }
+ACTIONABLE = {"has_savings_bank_account"}
 OCCUPATIONS = [
     "agriculture", "labour", "self_employed", "salaried", "student", "unemployed",
     "other",
@@ -77,10 +78,12 @@ def rule_is_valid(rule):
 
 
 def test_registry_version_classifications_and_no_defaults():
-    assert REGISTRY["version"] == SCHEMA["properties"]["fact_schema_version"]["const"] == "1"
+    assert REGISTRY["version"] == SCHEMA["properties"]["fact_schema_version"]["const"] == "2"
     assert REGISTRY["missing_fact_behavior"] == "unknown"
-    assert set(REGISTRY["fields"]) == IMMUTABLE | NOT_SUGGESTIBLE
-    assert PROPOSED_V2.isdisjoint(FIELDS)
+    assert set(REGISTRY["fields"]) == IMMUTABLE | NOT_SUGGESTIBLE | ACTIONABLE
+    assert PROPOSED_V2 <= set(REGISTRY["fields"])
+    for name in PROPOSED_V2:
+        assert REGISTRY["fields"][name]["type"] == "boolean"
     for name, metadata in FIELDS.items():
         assert metadata["label"].strip()
         assert "default" not in metadata
@@ -102,6 +105,7 @@ def test_registry_types_units_and_bounds():
         "marks_percent": "decimal", "land_holding_acres": "decimal",
         "project_cost": "integer", "prior_govt_subsidy": "boolean",
         "family_member_benefited": "boolean", "loan_amount_requested": "integer",
+        **dict.fromkeys(PROPOSED_V2, "boolean"),
         **dict.fromkeys(ENUMS, "enum"),
     }
     assert {name: item["unit"] for name, item in FIELDS.items() if "unit" in item} == {
@@ -171,7 +175,7 @@ def test_scholarship_envelope_matches_brief():
         "scheme_id": SCHEME,
         "version": 1,
         "source_hash": "sha256:<hash of the normalised source text>",
-        "fact_schema_version": "1",
+        "fact_schema_version": "2",
         "compiled_with": {"model": "<model name>", "prompt_version": "p3"},
         "reference_date": None,
         "valid_from": None,
@@ -319,7 +323,7 @@ def test_registered_field_values_follow_registry(field):
 
 @pytest.mark.parametrize(
     "field",
-    sorted(PROPOSED_V2 | {"monthly_income", "holds.unknown", "issued_on.unknown"}),
+    sorted({"monthly_income", "holds.unknown", "issued_on.unknown"}),
 )
 def test_unknown_fields_rejected(field):
     assert field not in FIELDS
@@ -351,8 +355,9 @@ def test_documented_envelope_metadata_is_required(field):
 
 
 def test_envelope_rejects_wrong_fact_schema_version_and_unknown_metadata():
-    assert not VALIDATOR.is_valid({**ENVELOPE, "fact_schema_version": "2"})
-    assert not VALIDATOR.is_valid({**ENVELOPE, "fact_schema_version": 1})
+    assert not VALIDATOR.is_valid({**ENVELOPE, "fact_schema_version": "1"})
+    assert not VALIDATOR.is_valid({**ENVELOPE, "fact_schema_version": "3"})
+    assert not VALIDATOR.is_valid({**ENVELOPE, "fact_schema_version": 2})
     assert not VALIDATOR.is_valid({**ENVELOPE, "extra": True})
     assert not VALIDATOR.is_valid({**ENVELOPE, "compiled_with": {"model": "<model name>"}})
     assert not VALIDATOR.is_valid({**ENVELOPE, "source_hash": "unprefixed"})

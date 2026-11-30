@@ -23,13 +23,13 @@ def test_load_returns_the_entire_source_independently_of_cwd(monkeypatch, tmp_pa
     monkeypatch.chdir(tmp_path)
     data = registry.load()
     assert data == SOURCE
-    assert data["version"] == "1"
-    assert len(data["fields"]) == 21
+    assert data["version"] == "2"
+    assert len(data["fields"]) == 24
     assert registry.documents() == list(DOCUMENT_LABELS)
     dynamic_fields = {
         f"{prefix}.{document}" for prefix in data["document_fields"] for document in registry.documents()
     }
-    assert len(set(data["fields"]) | dynamic_fields) == 31
+    assert len(set(data["fields"]) | dynamic_fields) == 34
 
 
 def test_each_call_returns_independent_data():
@@ -100,15 +100,28 @@ def test_age_remains_registered_with_derived_metadata():
 
 
 @pytest.mark.parametrize(
+    ("name", "classification", "label"),
+    [
+        ("indian_citizen", "immutable", "Indian citizen"),
+        ("income_tax_payer_ever", "not_suggestible", "Is or has been an income-tax payer"),
+        ("has_savings_bank_account", "actionable", "Has a savings bank or Post Office account"),
+    ],
+)
+def test_v2_boolean_fields_are_registered(name, classification, label):
+    assert registry.is_registered(name)
+    assert registry.field_type(name) == "boolean"
+    assert registry.class_of(name) == classification
+    assert registry.label(name) == label
+    assert registry.allowed_values(name) is None
+
+
+@pytest.mark.parametrize(
     "name",
     [
         "unknown_field",
         "Annual_Family_Income",
         "annual_family_income ",
         "",
-        "indian_citizen",
-        "income_tax_payer_ever",
-        "has_savings_bank_account",
         "holds.unknown_certificate",
         "issued_on.passport",
         "holds.",
