@@ -1,0 +1,48 @@
+{
+  "scheme_id": "kcc_2026",
+  "version": 1,
+  "source_hash": "sha256:711399084ed33e4cf2088a9b401f07f378daf407631a1779c6aaa6d43f3b09df",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": "2027-01-01",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "field": "occupation",
+        "op": "eq",
+        "value": "agriculture",
+        "source": "(1) Farmers (individual / joint borrowers), who are owner cultivators;"
+      },
+      {
+        "field": "occupation",
+        "op": "eq",
+        "value": "agriculture",
+        "source": "(2) Tenant farmers, oral lessees, and sharecroppers;"
+      },
+      {
+        "needs_human_review": "Eligibility of Self‑Help Groups (SHGs) and Joint Liability Groups (JLGs) of farmers / cultivators including tenant farmers, oral lessees, and sharecroppers.",
+        "source": "(3) Self-Help Groups (SHGs) and Joint Liability Groups (JLGs) of farmers / cultivators including tenant farmers, oral lessees, and sharecroppers."
+      },
+      {
+        "field": "occupation",
+        "op": "eq",
+        "value": "agriculture",
+        "source": "(1) Animal husbandry farmers, fishers, fish farmers and farmers (including tenant farmers and sharecroppers), undertaking allied activities as per para 7(2) as individual / joint borrowers;"
+      },
+      {
+        "needs_human_review": "Eligibility of SHGs / JLGs of individuals as above.",
+        "source": "(2) SHGs / JLGs of individuals as above."
+      },
+      {
+        "needs_human_review": "Marginal farmers shall also be eligible for a flexible credit limit of ₹10,000 to ₹50,000 (as Flexi KCC) as per assessment of the bank without relating it to the value of the land.",
+        "source": "Marginal farmers shall also be eligible for a flexible credit limit of ₹10,000 to ₹50,000 (as Flexi KCC) as per assessment of the bank without relating it to the value of the land."
+      }
+    ]
+  }
+}

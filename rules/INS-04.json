@@ -1,0 +1,31 @@
+{
+  "scheme_id": "arogya_sanjeevani",
+  "version": 1,
+  "source_hash": "sha256:1525d9a711731713d369da0189fbafd8a098804394a92e99e889f807fd9f71ca",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          65
+        ],
+        "source": "Any person aged between 18 and 65 years can avail this policy."
+      },
+      {
+        "needs_human_review": "Dependent children aged 3 months to 25 years",
+        "source": "dependent children aged 3 months to 25 years"
+      }
+    ]
+  }
+}

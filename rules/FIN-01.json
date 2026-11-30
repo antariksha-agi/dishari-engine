@@ -1,0 +1,69 @@
+{
+  "scheme_id": "pmay_u2_iss",
+  "version": 1,
+  "source_hash": "sha256:204c6e180843cf5e73fab1e2695b178618f7783c023260416ae16f394e176bb9",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": "2024-09-01",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "social_category",
+        "op": "in",
+        "value": [
+          "EWS",
+          "LIG",
+          "MIG"
+        ],
+        "source": "Families belonging to EWS/LIG/MIG category, living in urban areas, having no pucca house anywhere in the country, are eligible to purchase or construct a house under PMAY-U 2.0."
+      },
+      {
+        "field": "area_type",
+        "op": "eq",
+        "value": "urban",
+        "source": "Families belonging to EWS/LIG/MIG category, living in urban areas, having no pucca house anywhere in the country, are eligible to purchase or construct a house under PMAY-U 2.0."
+      },
+      {
+        "needs_human_review": "no pucca house anywhere in the country",
+        "source": "Families belonging to EWS/LIG/MIG category, living in urban areas, having no pucca house anywhere in the country, are eligible to purchase or construct a house under PMAY-U 2.0."
+      },
+      {
+        "not": {
+          "field": "prior_govt_subsidy",
+          "op": "is_true",
+          "source": "The beneficiary who has been allotted house under any of the housing scheme of Central Government, State/UT Government and Local Self Government in last 20 years in urban or rural areas, shall not be eligible to seek benefit under PMAY-U 2.0."
+        }
+      },
+      {
+        "field": "annual_family_income",
+        "op": "lte",
+        "value": 900000,
+        "source": "Households having an annual income from ₹6 lakh up to ₹9 lakh."
+      },
+      {
+        "field": "loan_amount_requested",
+        "op": "lte",
+        "value": 2500000,
+        "source": "Only loan up to ₹25 lakh with the house value up to ₹35 lakh will be eligible for subsidy under this vertical."
+      },
+      {
+        "needs_human_review": "property value up to ₹35 lakh",
+        "source": "Only loan up to ₹25 lakh with the house value up to ₹35 lakh will be eligible for subsidy under this vertical."
+      },
+      {
+        "needs_human_review": "loan tenure more than five years",
+        "source": "A maximum release of interest subsidy of ₹1.80 lakh having maximum NPV of ₹1.50 lakh (at Discount Rate of 8.5%) shall be provided to eligible beneficiaries having a loan tenure of more than five years."
+      },
+      {
+        "needs_human_review": "carpet area up to 120 sqm",
+        "source": "The carpet area of houses under this component shall be up to 120 sqm."
+      }
+    ]
+  }
+}

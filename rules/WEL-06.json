@@ -1,0 +1,29 @@
+{
+  "scheme_id": "nsap_ignoaps",
+  "version": 1,
+  "source_hash": "sha256:728b3a5536456add46b1f5c22e58b5d6a4718f6ccca626d31d62129d8c29dbfe",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "gte",
+        "value": 60,
+        "source": "The eligible age for IGNOAPS is 60 years."
+      },
+      {
+        "field": "bpl",
+        "op": "is_true",
+        "source": "From the year 2007, the scheme was expanded to cover all eligible persons Below Poverty Line (BPL)."
+      }
+    ]
+  }
+}

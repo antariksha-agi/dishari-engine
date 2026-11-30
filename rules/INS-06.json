@@ -1,0 +1,76 @@
+{
+  "scheme_id": "arogya_sanjeevani",
+  "version": 1,
+  "source_hash": "sha256:36c09294619b85b0eb1a00935692a7845ff2fe9ebf8c6d5daa6c5540b757f8c0",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          65
+        ],
+        "source": "Policy can be availed by persons between the age of 18 years and 65years, as Proposer."
+      },
+      {
+        "needs_human_review": "Proposer over 65 can obtain policy for family without covering self",
+        "source": "Proposer with higher age can obtain policy for family, without covering self."
+      },
+      {
+        "any": [
+          {
+            "needs_human_review": "legally wedded spouse eligibility",
+            "source": "i. legally wedded spouse."
+          },
+          {
+            "needs_human_review": "Parents and Parents-in-law eligibility",
+            "source": "ii. Parents and Parents-in-law."
+          },
+          {
+            "all": [
+              {
+                "field": "age",
+                "op": "between",
+                "value": [
+                  0.25,
+                  25
+                ],
+                "source": "Dependent Children (i.e. natural or legally adopted) between the age 3 months to 25 years."
+              },
+              {
+                "not": {
+                  "needs_human_review": "financially independent child ineligible",
+                  "source": "If the child above 18 years of age is financially independent, he or she shall be ineligible for coverage in the subsequent renewals."
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "all": [
+          {
+            "field": "age",
+            "op": "gte",
+            "value": 18,
+            "source": "The member has to be 18 years of age or older and"
+          },
+          {
+            "needs_human_review": "BMI criteria for obesity surgery (BMI >=40 or BMI >=35 with severe co‑morbidities)",
+            "source": "Body Mass Index (BMI); a) greater than or equal to 40 or b) greater than or equal to 35 in conjunction with any of the following severe co‑morbidities following failure of less invasive methods of weight loss:"
+          }
+        ]
+      }
+    ]
+  }
+}

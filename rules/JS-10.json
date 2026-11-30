@@ -1,0 +1,26 @@
+{
+  "scheme_id": "pm_svanidhi",
+  "version": 1,
+  "source_hash": "sha256:405aa6eb341ca96d9a5c3c73683ba9dd22f2a3bf28dcab004d1a935316873b2a",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "needs_human_review": "condition not represented in registry",
+        "source": "Who have availed loan under PM SVANidhi Scheme."
+      },
+      {
+        "needs_human_review": "condition not represented in registry",
+        "source": "Who are actively conducting UPI based digital transactions."
+      }
+    ]
+  }
+}

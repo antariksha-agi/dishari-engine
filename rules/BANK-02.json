@@ -1,0 +1,45 @@
+{
+  "scheme_id": "pm_surya_ghar",
+  "version": 1,
+  "source_hash": "sha256:0b9d68bd07ef46022f19ae1a824f04c91fc5961935336936eaa2f817ca9e32bb",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "field": "indian_citizen",
+        "op": "is_true",
+        "source": "Resident citizens of India only can open an account."
+      },
+      {
+        "field": "age",
+        "op": "gte",
+        "value": 60,
+        "source": "Senior Citizens (60 years of age and above) and Super Senior Citizen (80 years and above age) are eligible for additional interest rate over card rate for general public."
+      },
+      {
+        "field": "age",
+        "op": "gte",
+        "value": 80,
+        "source": "Senior Citizens (60 years of age and above) and Super Senior Citizen (80 years and above age) are eligible for additional interest rate over card rate for general public."
+      },
+      {
+        "field": "age",
+        "op": "lt",
+        "value": 10,
+        "source": "The account may be opened by the Guardian in the name of a girl child before she attains the age of ten years."
+      },
+      {
+        "needs_human_review": "Guardian opening on behalf of minor or person of unsound mind",
+        "source": "A Guardian may also open only one account on behalf of each minor or a person of unsound mind and operated by Guardian."
+      }
+    ]
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "scheme_id": "arogya_sanjeevani",
+  "version": 1,
+  "source_hash": "sha256:d160d97e01379cde2bab45687e7c4753852a90bbcdd1e84a58fbf029de559fed",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          65
+        ],
+        "source": "Eligibility Policy can be availed by persons between the age of 18 years and 65 years, as Proposer."
+      },
+      {
+        "all": [
+          {
+            "needs_human_review": "age between 3 months and 25 years for dependent children",
+            "source": "dependent Children (i.e. natural or legally adopted) between the age 3 months to 25 years."
+          },
+          {
+            "not": {
+              "needs_human_review": "child above 18 financially independent",
+              "source": "If the child above 18 years of age is financially independent, he or she shall be ineligible for coverage in the subsequent renewals."
+            }
+          }
+        ]
+      },
+      {
+        "all": [
+          {
+            "field": "age",
+            "op": "gte",
+            "value": 18,
+            "source": "The member has to be 18 years of age or older"
+          },
+          {
+            "needs_human_review": "BMI greater than or equal to 40 or BMI >=35 with severe comorbidities",
+            "source": "Body Mass Index (BMI); greater than or equal to 40 or greater than or equal to 35 in conjunction with any of the following severe comorbidities"
+          }
+        ]
+      }
+    ]
+  }
+}

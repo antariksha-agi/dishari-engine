@@ -1,0 +1,30 @@
+{
+  "scheme_id": "pm_svanidhi",
+  "version": 1,
+  "source_hash": "sha256:753e59209bdceb29d46d6365d3046e358623422c0ddb4403048936639972cf1e",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "needs_human_review": "Eligibility based on being a street vendor",
+        "source": "The target beneficiaries of the scheme are street vendors vending in various city-regions."
+      },
+      {
+        "needs_human_review": "Eligibility based on being a vendor availing loan",
+        "source": "The vendors, availing loan under the scheme, are eligible to get an interest subsidy at 7% per annum."
+      },
+      {
+        "needs_human_review": "Eligibility based on repayment of 2nd tranche and eligibility for 3rd tranche",
+        "source": "A UPI linked RuPay Credit Card will be available as an additional facility for PM SVANidhi beneficiaries who have successfully repaid their 2nd tranche loan and are eligible for 3rd tranche loan under the PM SVANidhi Scheme."
+      }
+    ]
+  }
+}
