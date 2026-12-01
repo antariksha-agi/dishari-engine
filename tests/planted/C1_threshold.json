@@ -1,0 +1,44 @@
+{
+  "scheme_id": "apy",
+  "version": 1,
+  "source_hash": "sha256:766853327cb1f13a012fb3ebc751c117404ca4c6655f0166afc148bfb736a954",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "indian_citizen",
+        "op": "is_true",
+        "source": "APY is available to all Indian citizens with savings bank account in banks or Department of Posts."
+      },
+      {
+        "field": "has_savings_bank_account",
+        "op": "is_true",
+        "source": "APY is available to all Indian citizens with savings bank account in banks or Department of Posts."
+      },
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          45
+        ],
+        "source": "The minimum age of joining APY is 18 years and maximum age is 40 years."
+      },
+      {
+        "not": {
+          "field": "income_tax_payer_ever",
+          "op": "is_true",
+          "source": "Provided that from 1st October,2022, any citizen who is or has been an income-tax payer, is not eligible to join APY."
+        }
+      }
+    ]
+  }
+}
