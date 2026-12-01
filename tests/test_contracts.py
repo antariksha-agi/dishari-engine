@@ -215,7 +215,8 @@ def test_applicant_example_matches_brief():
             {
                 "field": "parent_occupation", "op": "eq", "value": "agriculture",
                 "fact": "agriculture",
-                "source": "Students whose parents are engaged in agriculture ...",
+                "source": "Students whose parents are engaged in agriculture "
+                          "may be considered irrespective of the income limit",
             },
         ]),
         ("not_eligible", [], [

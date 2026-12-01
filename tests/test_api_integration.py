@@ -525,7 +525,7 @@ def test_valid_boolean_and_date_evidence_is_returned_but_values_are_not_stored(d
         assert response.json() == {
             "verdict": "eligible",
             "decided_by": [
-                {**date_condition, "fact": facts["dob"]}, {**boolean_condition, "fact": False},
+                {**date_condition, "fact": facts["dob"]}, {**boolean_condition, "fact": False, "negated": True},
             ],
             "missing": [],
             "info": ["Evidence item 2 comes from a negated rule branch."],
