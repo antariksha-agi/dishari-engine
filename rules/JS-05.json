@@ -1,0 +1,71 @@
+{
+  "scheme_id": "acabc",
+  "version": 1,
+  "source_hash": "sha256:a1cd8b51d81dd7ec2878110d08d5bf092a1a3ae87416340f30b45af6b75880f9",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          21,
+          60
+        ],
+        "source": "The scheme is open to following categories of candidates of age group of 21 to 60 years."
+      },
+      {
+        "field": "age",
+        "op": "lte",
+        "value": 62,
+        "source": "Upper age limit for getting credit facility after training is 62 years."
+      },
+      {
+        "any": [
+          {
+            "all": [
+              {
+                "field": "education_level",
+                "op": "eq",
+                "value": "diploma",
+                "source": "Diploma 3 years after +2 with at least 50% marks/ Post Graduate Diploma holders"
+              },
+              {
+                "field": "marks_percent",
+                "op": "gte",
+                "value": 50,
+                "source": "Diploma 3 years after +2 with at least 50% marks/ Post Graduate Diploma holders"
+              }
+            ]
+          },
+          {
+            "field": "education_level",
+            "op": "eq",
+            "value": "pg",
+            "source": "Diploma 3 years after +2 with at least 50% marks/ Post Graduate Diploma holders"
+          }
+        ]
+      },
+      {
+        "needs_human_review": "Excludes serving persons and retired servants getting pensionary benefits",
+        "source": "Serving persons and retired servants getting pensionary benefits are not eligible for subsidy benefits."
+      },
+      {
+        "needs_human_review": "Eligibility based on graduation in Agriculture and allied subjects etc.",
+        "source": "Graduates in Agriculture and allied subjects like Horticulture, Sericulture, Dairy, Animal Husbandry, Fisheries, Home/ Community Sciences, Biotechnology, Agricultural Engineering, Forestry, Food Technology, Food Nutrition and Dietetics etc., from SAUs/ Central Agricultural Universities/ Universities and graduates in Environmental Science, Botany, Zoology and Chemistry recognized by ICAR/ UGC. Degree in Agriculture and allied subjects offered by other agencies are also considered subject to approval of Department of Agriculture & Farmers Welfare, Government of India on recommendation of the State Government."
+      },
+      {
+        "needs_human_review": "NTI eligibility criteria (Active NTI, courses, portal onboarding, success rate, etc.)",
+        "source": "i.    Should be an Active NTI for the last 3 years must have completed at least 3 courses ( in each of the last 3 years )\nii. Should have been onboarded on AC&ABC MIS Portal and Krishi Mapper.\niii. Should have updated the data on training, venture establishment and loan & subsidy disbursals regularly on AC&ABC MIS Portal.\niv. Should have onboarded all established agriventures on Krishi Mapper.\nv. Should have trained at least 250 candidates during last 3 years\nvi. Should have minimum 35% overall success rate in the last 3 years. This success rate will be reviewed regularly by MOA & FW, GOI.\nvii. Should be able to demonstrate qualitative success in terms of business excellence and extension services provided by documenting 25 highly successful cases of ventures established during the last 3 years.\nviii. The success rate reflected on AC&ABC MIS Portal and Krishi MApper may be considered for short listing the NTIs for awards."
+      }
+    ]
+  }
+}

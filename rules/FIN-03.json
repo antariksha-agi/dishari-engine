@@ -1,0 +1,65 @@
+{
+  "scheme_id": "pm_vishwakarma",
+  "version": 1,
+  "source_hash": "sha256:0e1c80e6c7cdb9e06f7a6b5cb0fd0279e18a54132de9a59d208a2e5699ed34d1",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": "2028-03-31",
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "occupation",
+        "op": "eq",
+        "value": "self_employed",
+        "source": "An artisan or craftsperson working with hands and tools and engaged in one of the family-based traditional trades specified in Para 2.3, in the unorganized or informal sector, on self-employment basis, shall be eligible for registration under PM Vishwakarma."
+      },
+      {
+        "field": "age",
+        "op": "gte",
+        "value": 18,
+        "source": "The minimum age of the beneficiary should be 18 years on the date of registration."
+      },
+      {
+        "needs_human_review": "must not have availed loans under similar credit‑based schemes in the past 5 years unless fully repaid",
+        "source": "The beneficiary should be engaged in the trades concerned on the date of registration and should not have availed loans under similar credit-based schemes of Central Government or State Government for self-employment/ business development, e.g. PMEGP, PM SVANidhi, MUDRA, in the past 5 years. However, the beneficiaries of MUDRA and SVANidhi who have fully repaid their loan, will be eligible under PM Vishwakarma."
+      },
+      {
+        "not": {
+          "field": "family_member_benefited",
+          "op": "is_true",
+          "source": "The registration and benefits under the Scheme shall be restricted to one member of the family."
+        }
+      },
+      {
+        "needs_human_review": "person in government service and his/her family members are excluded",
+        "source": "A person in government service and his/her family members shall not be eligible under the Scheme."
+      },
+      {
+        "needs_human_review": "must not be covered under e‑Shram database",
+        "source": "any eligible person, not covered under e-Shram database shall also be eligible to enrol in the Scheme by making an online application through CSCs or online self-application on the PM Vishwakarma Portal."
+      },
+      {
+        "needs_human_review": "must have undergone Skill Assessment and completed Basic Training to avail first loan tranche",
+        "source": "The beneficiary must have undergone Skill Assessment and completed Basic Training to be eligible to avail first tranche of credit support of upto Rs 1 lakh under the Scheme."
+      },
+      {
+        "needs_human_review": "must complete 5‑7 days Basic Training to be eligible for first loan tranche",
+        "source": "The beneficiary will be eligible for first loan tranche on completion of 5-7 days Basis Training providing by MSDE."
+      },
+      {
+        "needs_human_review": "must complete Basic Training before Advanced Training",
+        "source": "A beneficiary will be eligible for availing Advanced Training only after successful completion of Basic Training."
+      },
+      {
+        "needs_human_review": "must have undergone Skill Assessment under Skill Upgradation component to receive toolkit incentive",
+        "source": "The beneficiaries who have undergone Skill Assessment under the ‘Skill Upgradation’ component of the Scheme, will be eligible for toolkit incentive of upto Rs. 15,000 through e-RUPI/e-vouchers for purchase, from designated centres, of improved tools suitable for the occupation practiced by the Vishwakarma."
+      }
+    ]
+  }
+}

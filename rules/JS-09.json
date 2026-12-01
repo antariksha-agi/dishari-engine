@@ -1,0 +1,45 @@
+{
+  "scheme_id": "pm_svanidhi",
+  "version": 1,
+  "source_hash": "sha256:727cf53936cb4c8cbbe1ca015ee52c7d5a3bb305c74de961811f4b743de803ab",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "any": [
+          {
+            "needs_human_review": "street vendor eligibility condition",
+            "source": "All street vendors who have successfully repaid their 2nd tranche loan and are eligible for the 3rd tranche under the PM SVANidhi Scheme."
+          },
+          {
+            "needs_human_review": "street vendor eligibility condition",
+            "source": "Street vendors who have already availed the 3rd tranche loan—whether the loan is currently active or has been fully repaid—are also eligible for the credit card facility."
+          }
+        ]
+      },
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          21,
+          65
+        ],
+        "source": "The age of the applicant must be between 21 and 65 years at the time of application."
+      },
+      {
+        "not": {
+          "needs_human_review": "no NPA or written‑off accounts condition",
+          "source": "The applicant should not have any Non-Performing Asset (NPA) or written-off accounts with any lender."
+        }
+      }
+    ]
+  }
+}

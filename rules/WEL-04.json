@@ -1,0 +1,81 @@
+{
+  "scheme_id": "pmay_g",
+  "version": 1,
+  "source_hash": "sha256:70d1c4e04d96c3e47db775c8df6e1ef93583a2924d1ac56d4a4f9a01b7465913",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": "2029-03-31",
+  "conversions": [
+    {
+      "from": 15000,
+      "to": 180000,
+      "kind": "monthly_to_annual"
+    }
+  ],
+  "rule": {
+    "all": [
+      {
+        "any": [
+          {
+            "needs_human_review": "Eligibility requires human review",
+            "source": "Houseless Households: All households without any shelter."
+          },
+          {
+            "needs_human_review": "Eligibility requires human review",
+            "source": "Households with Kuccha Houses: Households living in homes with kuccha walls and kuccha roofs or houses with zero, one, or two rooms as per the Socio Economic and Caste Census (SECC) 2011."
+          },
+          {
+            "needs_human_review": "Eligibility requires human review",
+            "source": "Destitute households or those living on alms."
+          },
+          {
+            "needs_human_review": "Eligibility requires human review",
+            "source": "Manual scavengers"
+          },
+          {
+            "needs_human_review": "Eligibility requires human review",
+            "source": "Primitive Tribal Groups."
+          },
+          {
+            "needs_human_review": "Eligibility requires human review",
+            "source": "Legally released bonded laborers."
+          }
+        ]
+      },
+      {
+        "not": {
+          "any": [
+            {
+              "needs_human_review": "Eligibility requires human review",
+              "source": "Households with a Kisan Credit Card having a credit limit of ₹50,000 or above."
+            },
+            {
+              "needs_human_review": "Eligibility requires human review",
+              "source": "Government employees or those with non-agricultural enterprises."
+            },
+            {
+              "field": "annual_family_income",
+              "op": "gt",
+              "value": 180000,
+              "source": "Households with monthly income over ₹15,000 or those paying income tax."
+            },
+            {
+              "field": "income_tax_payer_ever",
+              "op": "is_true",
+              "source": "Households with monthly income over ₹15,000 or those paying income tax."
+            },
+            {
+              "needs_human_review": "Eligibility requires human review",
+              "source": "Households owning assets such as refrigerators, landline phones, or irrigated land (more than 2.5 acres)."
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "scheme_id": "pmsby",
+  "version": 1,
+  "source_hash": "sha256:0e90ed6558a802ca6532ee853a3c8848ff3b28ab9611f930f2ba49659698522a",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": "2022-06-01",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "needs_human_review": "Eligibility criteria not provided in text",
+    "source": "Who will be eligible to subscribe?"
+  }
+}

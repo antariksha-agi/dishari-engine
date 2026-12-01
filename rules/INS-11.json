@@ -1,0 +1,43 @@
+{
+  "scheme_id": "arogya_sanjeevani",
+  "version": 1,
+  "source_hash": "sha256:8af4910cf2bde04441367e4bae698aa624bffb1bc081e4aaef76baeb04638083",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          65
+        ],
+        "source": "Eligibility Policy can be availed by persons between the age of 18 years and 65 years, as Proposer."
+      },
+      {
+        "needs_human_review": "Eligibility of spouse, parents, parents-in-law as family members",
+        "source": "Policy can be availed for Self and the following family members i. legally wedded spouse. ii. Parents and Parents-in-law"
+      },
+      {
+        "needs_human_review": "Eligibility of dependent children between 3 months to 25 years",
+        "source": "Dependent Children (i.e. natural or legally adopted) between the age 3 months to 25 years."
+      },
+      {
+        "needs_human_review": "Ineligibility of financially independent child above 18 years in subsequent renewals",
+        "source": "If the child above 18 years of age is financially independent, he or she shall be ineligible for coverage in the subsequent renewals"
+      },
+      {
+        "needs_human_review": "Proposer with higher age can obtain policy for family without covering self",
+        "source": "Proposer with higher age can obtain policy for family, without covering self."
+      }
+    ]
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "scheme_id": "pm_kisan",
+  "version": 1,
+  "source_hash": "sha256:88c19b0c19bc351374288eba76ffee47996f44b1b8beddbcd3ca9730d50f971b",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": "2019-02-01",
+  "valid_from": null,
+  "valid_to": "2031-03-31",
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "needs_human_review": "must be a land‑holding farmer family whose name is entered in the land records",
+        "source": "The benefit shall be paid to only those farmers’ families whose names are entered into the land records."
+      },
+      {
+        "not": {
+          "field": "income_tax_payer_ever",
+          "op": "is_true",
+          "source": "All Persons who paid Income Tax in last assessment year."
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "is a professional such as Doctor, Engineer, Lawyer, Chartered Accountant or Architect registered with a professional body and practising",
+          "source": "Professionals like Doctors, Engineers, Lawyers, Chartered Accountants, and Architects registered with Professional bodies and carrying out profession by undertaking practices."
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "is a Non‑resident Indian (NRI) as defined in the Income Tax Act, 1961",
+          "source": "In case of new beneficiaries being uploaded on the PM-KISAN Portal, all land holding farmers’ families who are Non-resident Indians (NRIs) in terms of the provisions of the Income Tax Act, 1961 shall be excluded from any benefit under the Scheme."
+        }
+      }
+    ]
+  }
+}
