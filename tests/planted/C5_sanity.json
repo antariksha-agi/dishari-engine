@@ -41,8 +41,8 @@
       },
       {
         "field": "age",
-        "op": "lte",
-        "value": 17,
+        "op": "lt",
+        "value": 18,
         "source": "The minimum age of joining APY is 18 years and maximum age is 40 years."
       }
     ]
