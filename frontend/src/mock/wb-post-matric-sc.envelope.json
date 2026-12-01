@@ -1,0 +1,46 @@
+{
+  "scheme_id": "wb-post-matric-sc",
+  "version": 1,
+  "source_hash": "sha256:<hash of the normalised source text>",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "<model name>",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "state_of_residence",
+        "op": "eq",
+        "value": "WB",
+        "source": "Applicant must be a permanent resident of West Bengal"
+      },
+      {
+        "field": "social_category",
+        "op": "in",
+        "value": ["SC", "ST"],
+        "source": "belonging to SC/ST category"
+      },
+      {
+        "any": [
+          {
+            "field": "annual_family_income",
+            "op": "lte",
+            "value": 250000,
+            "source": "annual family income not exceeding Rs. 2,50,000"
+          },
+          {
+            "field": "parent_occupation",
+            "op": "eq",
+            "value": "agriculture",
+            "source": "Students whose parents are engaged in agriculture may be considered irrespective of the income limit"
+          }
+        ]
+      }
+    ]
+  }
+}
