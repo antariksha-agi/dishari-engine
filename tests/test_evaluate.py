@@ -301,7 +301,8 @@ def test_complete_and_or_truth_tables(left, right, and_verdict, or_verdict, grou
 def test_not_truth_table_and_evidence(facts, verdict, missing, info):
     condition = {"field": "bpl", "op": "is_true", "source": "Synthetic flag condition"}
     assert evaluate(facts, {"rule": {"not": condition}}, DATE) == {
-        "verdict": verdict, "decided_by": [{**condition, "fact": facts["bpl"]}] if facts else [],
+        "verdict": verdict,
+        "decided_by": [{**condition, "fact": facts["bpl"], "negated": True}] if facts else [],
         "missing": missing, "info": info,
     }
     assert evaluate(facts, {"rule": {"not": {"not": condition}}}, DATE) == evaluate(
@@ -316,9 +317,23 @@ def test_nested_not_keeps_only_relevant_missing_and_explains_decisive_branch():
     assert evaluate({STATE: "WB", "bpl": False}, {"rule": rule}, DATE)["missing"] == [CATEGORY]
     result = evaluate({STATE: "WB", "bpl": True}, {"rule": rule}, DATE)
     assert result == {
-        "verdict": "not_eligible", "decided_by": [{**flag, "fact": True}], "missing": [],
+        "verdict": "not_eligible", "decided_by": [{**flag, "fact": True, "negated": True}], "missing": [],
         "info": ["Evidence item 1 comes from a negated rule branch."],
     }
+
+
+def test_fin04_income_tax_payer_is_rejected_by_negated_branch():
+    envelope = json.loads(
+        (Path(__file__).resolve().parents[1] / "rules" / "FIN-04.json").read_text(encoding="utf-8")
+    )
+    facts = {
+        "indian_citizen": True, "has_savings_bank_account": True, "dob": "1995-05-05",
+        "income_tax_payer_ever": True,
+    }
+    result = evaluate(facts, envelope, DATE)
+    assert result["verdict"] == "not_eligible"
+    assert result["decided_by"][0]["field"] == "income_tax_payer_ever"
+    assert result["decided_by"][0]["negated"] is True
 
 
 @pytest.mark.parametrize("document", load()["documents"])

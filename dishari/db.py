@@ -320,6 +320,10 @@ def _sanitize_evidence(envelope: dict, evaluation_date: str, verdict: str, decis
         keys = {"field", "op", "source", "fact"}
         if decision["op"] != "is_true":
             keys.add("value")
+        if "negated" in decision:
+            if decision["negated"] is not True:
+                raise InvalidEvaluationRecordError(_BAD_EVIDENCE)
+            keys.add("negated")
         if decision.keys() != keys:
             raise InvalidEvaluationRecordError(_BAD_EVIDENCE)
 

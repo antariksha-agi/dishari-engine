@@ -105,6 +105,7 @@ class DecisionLeaf(BaseModel):
     value: str | int | float | bool | list[str | int | float | bool] | None = None
     fact: str | int | float | bool
     source: str
+    negated: Literal[True] | None = None
 
 
 class SchemeValidityEvidence(BaseModel):

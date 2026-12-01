@@ -430,7 +430,7 @@ def test_development_returns_negated_boolean_evidence_without_value(
     assert response.status_code == 200
     result = response.json()
     assert result == {
-        "verdict": "eligible", "decided_by": [{**condition, "fact": False}], "missing": [],
+        "verdict": "eligible", "decided_by": [{**condition, "fact": False, "negated": True}], "missing": [],
         "info": ["Evidence item 1 comes from a negated rule branch."],
     }
     assert result["decided_by"][0]["fact"] is False

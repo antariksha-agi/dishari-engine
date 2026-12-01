@@ -93,7 +93,6 @@ _SET_OPS = frozenset({"eq", "in", "not_in"})
 _ORDER_OPS = MappingProxyType({"lt": operator.lt, "lte": operator.le, "gt": operator.gt, "gte": operator.ge})
 _FIELD_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}(?:\.[a-z][a-z0-9_]{0,63})?")
 _DATE_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-_AGRICULTURE_SOURCE = "Students whose parents are engaged in agriculture"
 _DATE_KEYS = frozenset({"reference_date", "valid_from", "valid_to"})
 
 
@@ -422,19 +421,7 @@ def _evaluate(facts: dict, envelope: dict, evaluation_date: str, version: str,
 
     if result is None:
         result = _Result(_Truth.UNKNOWN)
-    decided_by = [item.leaf for item in result.evidence]
-    if result.truth is _Truth.TRUE and envelope.get("scheme_id") == "wb-post-matric-sc":
-        # Preserve the excerpt in the shared eligible example for this exact source.
-        for item in result.evidence:
-            evidence = item.leaf
-            if (
-                not item.negated
-                and evidence["field"] == "parent_occupation"
-                and evidence["op"] == "eq"
-                and evidence["fact"] == evidence["value"] == "agriculture"
-                and evidence["source"] == f"{_AGRICULTURE_SOURCE} may be considered irrespective of the income limit"
-            ):
-                evidence["source"] = f"{_AGRICULTURE_SOURCE} ..."
+    decided_by = [{**item.leaf, "negated": True} if item.negated else item.leaf for item in result.evidence]
 
     return {
         "verdict": result.truth.value,
