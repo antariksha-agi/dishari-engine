@@ -2,7 +2,7 @@ import { useState } from 'react'
 import './App.css'
 function App() {
   const[schemeName,setSchemeName] = useState('')
-  const[sourceText,setSouceText]=useState('')
+  const[sourceText,setSourceText]=useState('')
   const[result, setResult]=useState(null)
   const[loading,setLoading]=useState(false)
   const[error, setError]=useState('')
