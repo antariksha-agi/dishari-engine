@@ -1,0 +1,43 @@
+{
+  "scheme_id": "nsap_igndps",
+  "version": 1,
+  "source_hash": "sha256:728b3a5536456add46b1f5c22e58b5d6a4718f6ccca626d31d62129d8c29dbfe",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "all": [
+          {
+            "field": "age",
+            "op": "gte",
+            "value": 18,
+            "source": "The eligible age for the pensioner is 18 years and above and the disability level has to be 80%."
+          },
+          {
+            "field": "disability_percent",
+            "op": "gte",
+            "value": 80,
+            "source": "The eligible age for the pensioner is 18 years and above and the disability level has to be 80%."
+          },
+          {
+            "field": "bpl",
+            "op": "is_true",
+            "source": "In February 2009, Government of India approved pension to persons suffering from severe or multiple disabilities in the age group of 18-64 years. This scheme was named Indira Gandhi National Disability Pension Scheme (IGNDPS)."
+          }
+        ]
+      },
+      {
+        "needs_human_review": "Eligibility of dwarfs not expressible with existing registry fields",
+        "source": "Dwarfs will also be an eligible category for this pension."
+      }
+    ]
+  }
+}

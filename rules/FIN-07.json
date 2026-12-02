@@ -1,0 +1,42 @@
+{
+  "scheme_id": "scss",
+  "version": 1,
+  "source_hash": "sha256:3ee569112d755667686e3369cab258ff22dab2d327f924595c0565f8b8be1e99",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "any": [
+          {
+            "field": "age",
+            "op": "gte",
+            "value": 60,
+            "source": "who has attained the age of sixty years on the date of opening of the account;"
+          },
+          {
+            "needs_human_review": "Retired status required for persons aged fifty‑five years or more but less than sixty years",
+            "source": "who has attained the age of fifty‑five years or more but less than sixty years, and who has retired on superannuation or otherwise on the date of opening of an account under this Scheme"
+          },
+          {
+            "needs_human_review": "Defence personnel eligible on attaining the age of fifty years, subject to other conditions",
+            "source": "Provided that the retired personnel of Defence Services (excluding Civilian Defence employees) shall be eligible to open an account under this Scheme on attaining the age of fifty years subject to the fulfilment of other specified conditions"
+          }
+        ]
+      },
+      {
+        "not": {
+          "needs_human_review": "Successor or legal heir of a deceased serving personnel shall not be eligible to deposit the terminal benefits",
+          "source": "The successor or legal heir of a deceased serving personnel shall not be eligible to deposit the terminal benefits of such deceased personnel under this Scheme."
+        }
+      }
+    ]
+  }
+}

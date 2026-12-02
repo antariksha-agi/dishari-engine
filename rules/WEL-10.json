@@ -1,0 +1,81 @@
+{
+  "scheme_id": "pmmvy_2",
+  "version": 1,
+  "source_hash": "sha256:79675d82bbb79a3d20261cec2ffcacef1eae9509bc1389208604cc9e8cc94454",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": "2022-04-01",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "any": [
+          {
+            "field": "social_category",
+            "op": "eq",
+            "value": "SC",
+            "source": "Women belonging to scheduled castes and scheduled tribes;"
+          },
+          {
+            "field": "social_category",
+            "op": "eq",
+            "value": "ST",
+            "source": "Women belonging to scheduled castes and scheduled tribes;"
+          },
+          {
+            "field": "disability_percent",
+            "op": "gte",
+            "value": 40,
+            "source": "Women who are partially (40%) or fully disabled (Divyang Jan)"
+          },
+          {
+            "field": "bpl",
+            "op": "is_true",
+            "source": "Women holder of BPL ration Card"
+          },
+          {
+            "field": "annual_family_income",
+            "op": "lt",
+            "value": 800000,
+            "source": "Women whose net family income is less than Rs. 8 Lakh per annum"
+          },
+          {
+            "needs_human_review": "E‑shram card holder",
+            "source": "Women holding E-shram card"
+          },
+          {
+            "needs_human_review": "Beneficiary under Kishan Samman Nidhi",
+            "source": "Women farmers who are beneficiaries under Kishan Samman Nidhi"
+          },
+          {
+            "needs_human_review": "MGNREGA Job Card holder",
+            "source": "Women holding MGNREGA Job Card"
+          },
+          {
+            "needs_human_review": "PMJAY beneficiary",
+            "source": "Women Beneficiaries under Pradhan Mantri Jan AarogyaYojana (PMJAY) under Ayushman Bharat."
+          },
+          {
+            "needs_human_review": "Pregnant or lactating AWW/ AWH/ ASHA",
+            "source": "Pregnant and Lactating AWWs/ AWHs/ ASHAs"
+          },
+          {
+            "needs_human_review": "Other category prescribed by Central Government",
+            "source": "Any other category as may be prescribed by the Central Government"
+          }
+        ]
+      },
+      {
+        "not": {
+          "needs_human_review": "Employed with Central/State Govt or PSU or receiving similar benefits",
+          "source": "all pregnant women and lactating mothers in regular employment with the central Government or State Government or public Sector Undertaking or those who are in receipt of similar benefits under any law for the time being in force shall not be entitled to benefits under PMMVY."
+        }
+      }
+    ]
+  }
+}

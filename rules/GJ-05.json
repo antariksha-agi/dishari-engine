@@ -1,0 +1,38 @@
+{
+  "scheme_id": "gj_ganga_swarupa",
+  "version": 1,
+  "source_hash": "sha256:17a518a457e376ea1f733ff80860fecbfd71554536ae9c8cf1636d7c2a52be3d",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "needs_human_review": "Eligibility requires the beneficiary to be a widow woman as stated in the scheme description.",
+        "source": "The scheme is started since 1979, the financial aid is increased from 01/04/2019 and 1250/-Rs. is provided to widow women."
+      },
+      {
+        "any": [
+          {
+            "field": "annual_family_income",
+            "op": "lte",
+            "value": 120000,
+            "source": "To get the aid, the annual family income of the beneficiary of rural areas should be Rs. 1, 20,000/-"
+          },
+          {
+            "field": "annual_family_income",
+            "op": "lte",
+            "value": 150000,
+            "source": "... and for urban areas Rs. 1, 50,000/-."
+          }
+        ]
+      }
+    ]
+  }
+}

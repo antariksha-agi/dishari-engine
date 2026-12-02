@@ -1,0 +1,40 @@
+{
+  "scheme_id": "nsap_nfbs",
+  "version": 1,
+  "source_hash": "sha256:728b3a5536456add46b1f5c22e58b5d6a4718f6ccca626d31d62129d8c29dbfe",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          60
+        ],
+        "source": "The death of such a bread-winner should have occurred whilst he/she is more than 18 years of age and less than 60 years of age."
+      },
+      {
+        "field": "bpl",
+        "op": "is_true",
+        "source": "From the year 2007, the scheme was expanded to cover all eligible persons Below Poverty Line (BPL)."
+      },
+      {
+        "needs_human_review": "Definition of \"bread-winner\" includes a homemaker woman and other possible occupations not captured in the registry",
+        "source": "A woman in the family, who is a home maker, is also considered as a ‘bread-winner’ for this purpose."
+      },
+      {
+        "needs_human_review": "Beneficiary must be the head of the household as identified after local inquiry",
+        "source": "The family benefit will be paid to such surviving member of the household of the deceased poor, who after local inquiry, is found to be the head of the household."
+      }
+    ]
+  }
+}

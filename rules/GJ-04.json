@@ -1,0 +1,38 @@
+{
+  "scheme_id": "gj_vahli_dikri",
+  "version": 1,
+  "source_hash": "sha256:39eb99aa3da6eb79404b41b34404abec25dddca93293a68e1e7fadb4dec1757c",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": "2019-08-02",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "gte",
+        "value": 18,
+        "source": "At the time of birth of the daughter, the age of the mother should be 18 years or more than that."
+      },
+      {
+        "field": "annual_family_income",
+        "op": "lte",
+        "value": 200000,
+        "source": "The annual income of a couple of rural and urban areas should be Rs. 2,00, 000/- or less than that."
+      },
+      {
+        "needs_human_review": "daughter must be born on 02/08/2019 (After 11:59 at night on 01/08/2019)",
+        "source": "The daughter born on 02/08/2019 (After 11:59 at night on 01/08/2019) will be entitled to the benefit."
+      },
+      {
+        "needs_human_review": "daughter must be among the first 3 children of the couple",
+        "source": "All the daughters out of the first 3 children of the couple will get the benefit of the scheme."
+      }
+    ]
+  }
+}
