@@ -1,0 +1,64 @@
+{
+  "scheme_id": "pm_kmy",
+  "version": 1,
+  "source_hash": "sha256:bcc1920ac8e446a769079eeab75082ad0edf64469861e0a62bb1255e78bd17d4",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "land_holding_acres",
+        "op": "lte",
+        "value": 2,
+        "source": "“Small and Marginal Farmer” or “SMF” means a farmer who owns cultivable land upto 2 hectare as per land records of the concerned State/UT\""
+      },
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          40
+        ],
+        "source": "who are of the age of 18 years and above and upto the age of 40 years"
+      },
+      {
+        "not": {
+          "field": "income_tax_payer_ever",
+          "op": "is_true",
+          "source": "(e) All Persons who paid Income Tax in last assessment year."
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "Institutional land holders are excluded",
+          "source": "(a) All Institutional Land holders;"
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "Former and present holders of constitutional posts, ministers, legislators, mayors, chairpersons are excluded",
+          "source": "(b) Former and present holders of constitutional posts (c) Former and present Ministers/ State Ministers and former/present Members of Lok Sabha/ Rajya Sabha/ State Legislative Assemblies/ State Legislative Councils,former and present Mayors of Municipal Corporations, former and present Chairpersons of District Panchayats."
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "All serving or retired officers and employees of Central/State Government ministries, PSEs, attached offices, autonomous institutions and regular employees of local bodies are excluded",
+          "source": "(d) All serving or retired officers and employees of Central/ State Government Ministries/ Offices/Departments and their field units, Central or State PSEs and Attached offices/ Autonomous Institutions under Government as well as regular employees of the Local Bodies (Excluding Multi Tasking Staff / Class IV/Group D employees)"
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "Professionals like Doctors, Engineers, Lawyers, Chartered Accountants, and Architects registered with professional bodies are excluded",
+          "source": "(f) Professionals like Doctors, Engineers, Lawyers, Chartered Accountants, and Architects registered with Professional bodies and carrying out profession by undertaking practice."
+        }
+      }
+    ]
+  }
+}

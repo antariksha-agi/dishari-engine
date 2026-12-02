@@ -1,0 +1,78 @@
+rule_id,mutation_type,change,genuine_failed_checks,mutant_status,mutant_failed_checks,caught,caught_by
+BANK-02,number,rule.any[2]: age gte 80 -> age gte 118,coverage,quarantined,number_grounding;coverage,yes,number_grounding
+BANK-02,direction,rule.any[1]: age gte 60 -> age gt 60,coverage,quarantined,direction;coverage,yes,direction
+BANK-02,schema,rule.any[0]: field indian_citizen -> indian_citizen_unregistered,coverage,quarantined,schema;coverage,yes,schema
+FIN-01,number,rule.all[4]: annual_family_income lte 900000 -> annual_family_income lte 1121648,coverage,quarantined,number_grounding;coverage,yes,number_grounding
+FIN-01,direction,rule.all[4]: annual_family_income lte 900000 -> annual_family_income lt 900000,coverage,quarantined,direction;coverage,yes,direction
+FIN-01,schema,rule.all[0]: field social_category -> social_category_unregistered,coverage,quarantined,schema;coverage,yes,schema
+FIN-01,sanity,rule.all: added annual_family_income gt 900000 beside annual_family_income lte 900000,coverage,quarantined,coverage;structural_sanity,yes,structural_sanity
+FIN-01,invert,rule.all[3]: removed not around prior_govt_subsidy is_true,coverage,quarantined,coverage,no,
+FIN-03,number,rule.all[1]: age gte 18 -> age gte 20,coverage,quarantined,number_grounding;coverage,yes,number_grounding
+FIN-03,direction,rule.all[1]: age gte 18 -> age gt 18,coverage,quarantined,coverage,no,
+FIN-03,schema,rule.all[0]: field occupation -> occupation_unregistered,coverage,quarantined,schema;coverage,yes,schema
+FIN-03,sanity,rule.all: added age lt 18 beside age gte 18,coverage,quarantined,coverage;structural_sanity,yes,structural_sanity
+FIN-03,invert,rule.all[3]: removed not around family_member_benefited is_true,coverage,quarantined,coverage,no,
+FIN-04,number,"rule.all[2]: age between [18, 40] -> age between [24, 40]",,quarantined,number_grounding,yes,number_grounding
+FIN-04,schema,rule.all[1]: field has_savings_bank_account -> has_savings_bank_account_unregistered,,quarantined,schema,yes,schema
+FIN-04,coverage,rule.all[3]: deleted income_tax_payer_ever is_true (with its not wrapper),,quarantined,coverage,yes,coverage
+FIN-04,sanity,"rule.all: added age gt 40 beside age between [18, 40]",,quarantined,structural_sanity,yes,structural_sanity
+FIN-04,invert,rule.all[3]: removed not around income_tax_payer_ever is_true,,quarantined,coverage,yes,coverage
+INS-03,number,"rule.any[0]: age between [18, 65] -> age between [18, 75]",coverage,quarantined,number_grounding;coverage,yes,number_grounding
+INS-03,schema,rule.any[0]: field age -> age_unregistered,coverage,quarantined,schema;coverage,yes,schema
+INS-04,number,"rule.any[0]: age between [18, 65] -> age between [15, 65]",,quarantined,number_grounding,yes,number_grounding
+INS-04,schema,rule.any[0]: field age -> age_unregistered,,quarantined,schema,yes,schema
+INS-05,number,"rule.any[0]: age between [18, 65] -> age between [18, 56]",coverage,quarantined,number_grounding;coverage,yes,number_grounding
+INS-05,direction,rule.any[2].all[0]: age gte 18 -> age gt 18,coverage,quarantined,coverage,no,
+INS-05,schema,rule.any[0]: field age -> age_unregistered,coverage,quarantined,schema;coverage,yes,schema
+INS-05,sanity,rule.any[2].all: added age lt 18 beside age gte 18,coverage,quarantined,coverage;structural_sanity,yes,structural_sanity
+INS-05,invert,rule.any[1].all[1]: removed not around subtree,coverage,quarantined,coverage,no,
+INS-06,number,"rule.any[2].any[2].all[0]: age between [0.25, 25] -> age between [0, 25]",number_grounding;coverage,quarantined,number_grounding;coverage,no,
+INS-06,direction,rule.any[3].all[0]: age gte 18 -> age gt 18,number_grounding;coverage,quarantined,number_grounding;coverage,no,
+INS-06,schema,rule.any[2].any[2].all[0]: field age -> age_unregistered,number_grounding;coverage,quarantined,schema;number_grounding;coverage,yes,schema
+INS-06,sanity,"rule.any[2].any[2].all: added age gt 25 beside age between [0.25, 25]",number_grounding;coverage,quarantined,number_grounding;coverage;structural_sanity,yes,structural_sanity
+INS-06,invert,rule.any[2].any[2].all[1]: removed not around subtree,number_grounding;coverage,quarantined,number_grounding;coverage,no,
+INS-07,number,"rule.any[0]: age between [18, 65] -> age between [18, 74]",number_grounding;coverage,quarantined,number_grounding;coverage,no,
+INS-07,direction,rule.any[2]: age gte 18 -> age gt 18,number_grounding;coverage,quarantined,number_grounding;coverage,no,
+INS-07,schema,rule.any[1].any[2]: field age -> age_unregistered,number_grounding;coverage,quarantined,schema;number_grounding;coverage,yes,schema
+INS-10,number,"rule.any[0]: age between [18, 65] -> age between [18, 51]",coverage,quarantined,number_grounding;coverage,yes,number_grounding
+INS-10,schema,rule.any[0]: field age -> age_unregistered,coverage,quarantined,schema;coverage,yes,schema
+INS-11,number,"rule.any[0]: age between [18, 65] -> age between [18, 76]",coverage,quarantined,number_grounding;coverage,yes,number_grounding
+INS-11,schema,rule.any[0]: field age -> age_unregistered,coverage,quarantined,schema;coverage,yes,schema
+JS-05,number,rule.all[2].any[0].all[1]: marks_percent gte 50 -> marks_percent gte 44,coverage,quarantined,number_grounding;coverage,yes,number_grounding
+JS-05,direction,rule.all[2].any[0].all[1]: marks_percent gte 50 -> marks_percent gt 50,coverage,quarantined,direction;coverage,yes,direction
+JS-05,schema,rule.all[2].any[0].all[0]: field education_level -> education_level_unregistered,coverage,quarantined,schema;coverage,yes,schema
+JS-05,sanity,rule.all[2].any[0].all: added marks_percent lt 50 beside marks_percent gte 50,coverage,quarantined,coverage;structural_sanity,yes,structural_sanity
+JS-08,number,rule.all[0]: age gte 18 -> age gte 12,coverage,quarantined,number_grounding;coverage,yes,number_grounding
+JS-08,direction,rule.all[0]: age gte 18 -> age gt 18,coverage,quarantined,direction;coverage,yes,direction
+JS-08,schema,rule.all[0]: field age -> age_unregistered,coverage,quarantined,schema;coverage,yes,schema
+JS-08,sanity,rule.all: added age lt 18 beside age gte 18,coverage,quarantined,coverage;structural_sanity,yes,structural_sanity
+JS-09,number,"rule.all[1]: age between [21, 65] -> age between [21, 46]",,quarantined,number_grounding,yes,number_grounding
+JS-09,schema,rule.all[1]: field age -> age_unregistered,,quarantined,schema,yes,schema
+JS-09,sanity,"rule.all: added age gt 65 beside age between [21, 65]",,quarantined,structural_sanity,yes,structural_sanity
+JS-09,invert,rule.all[2]: removed not around subtree,,quarantined,,no,
+JS-18,number,rule.all[0]: age gt 18 -> age gt 11,,quarantined,number_grounding,yes,number_grounding
+JS-18,direction,rule.all[0]: age gt 18 -> age gte 18,,live,,no,
+JS-18,schema,rule.all[0]: field age -> age_unregistered,,quarantined,schema,yes,schema
+JS-18,sanity,rule.all: added age lte 18 beside age gt 18,,quarantined,structural_sanity,yes,structural_sanity
+RBI-01,invert,rule.any[2]: removed not around subtree,coverage,quarantined,coverage,no,
+RBI-07,schema,rule.any[0]: field occupation -> occupation_unregistered,,quarantined,schema,yes,schema
+RBI-09,schema,rule.any[3]: field occupation -> occupation_unregistered,,quarantined,schema,yes,schema
+WEL-01,schema,rule.all[1].not: field income_tax_payer_ever -> income_tax_payer_ever_unregistered,coverage,quarantined,schema;coverage,yes,schema
+WEL-01,invert,rule.all[2]: removed not around subtree,coverage,quarantined,coverage,no,
+WEL-02,number,rule.all[0]: land_holding_acres lte 2 -> land_holding_acres lte 3,coverage,quarantined,number_grounding;coverage,yes,number_grounding
+WEL-02,direction,rule.all[0]: land_holding_acres lte 2 -> land_holding_acres lt 2,coverage,quarantined,direction;coverage,yes,direction
+WEL-02,schema,rule.all[0]: field land_holding_acres -> land_holding_acres_unregistered,coverage,quarantined,schema;coverage,yes,schema
+WEL-02,sanity,rule.all: added land_holding_acres gt 2 beside land_holding_acres lte 2,coverage,quarantined,coverage;structural_sanity,yes,structural_sanity
+WEL-02,invert,rule.all[5]: removed not around subtree,coverage,quarantined,coverage,no,
+WEL-03,number,rule.all[4].not: land_holding_acres gte 7.5 -> land_holding_acres gte 5,number_grounding,quarantined,number_grounding,no,
+WEL-03,direction,rule.all[4].not: land_holding_acres gte 7.5 -> land_holding_acres gt 7.5,number_grounding,quarantined,number_grounding;direction,yes,direction
+WEL-03,schema,rule.all[4].not: field land_holding_acres -> land_holding_acres_unregistered,number_grounding,quarantined,schema;number_grounding,yes,schema
+WEL-03,invert,rule.all[2]: removed not around land_holding_acres gte 5,number_grounding,quarantined,number_grounding,no,
+WEL-04,number,rule.all[1].not.any[2]: annual_family_income gt 180000 -> annual_family_income gt 90974,number_grounding;coverage,quarantined,number_grounding;coverage,no,
+WEL-04,direction,rule.all[1].not.any[2]: annual_family_income gt 180000 -> annual_family_income gte 180000,number_grounding;coverage,quarantined,number_grounding;coverage,no,
+WEL-04,schema,rule.all[1].not.any[2]: field annual_family_income -> annual_family_income_unregistered,number_grounding;coverage,quarantined,schema;number_grounding;coverage,yes,schema
+WEL-04,invert,rule.all[1]: removed not around subtree,number_grounding;coverage,quarantined,number_grounding;coverage,no,
+WEL-06,number,rule.all[0]: age gte 60 -> age gte 70,,quarantined,number_grounding,yes,number_grounding
+WEL-06,direction,rule.all[0]: age gte 60 -> age gt 60,,live,,no,
+WEL-06,schema,rule.all[0]: field age -> age_unregistered,,quarantined,schema,yes,schema
+WEL-06,sanity,rule.all: added age lt 60 beside age gte 60,,quarantined,structural_sanity,yes,structural_sanity

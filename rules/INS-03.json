@@ -1,0 +1,43 @@
+{
+  "scheme_id": "arogya_sanjeevani",
+  "version": 1,
+  "source_hash": "sha256:0a126c7efd57331f9fa0392ee9eeec91759154a9529d258cab90af2184ba5eae",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          65
+        ],
+        "source": "All the persons proposed for this Insurance should be between the age of 18 years and 65 years."
+      },
+      {
+        "needs_human_review": "Eligibility for children 3 months to 18 years requires parent coverage",
+        "source": "Children between the age of 3 months and 18 years are covered provided one or both parents are covered concurrently."
+      },
+      {
+        "needs_human_review": "Eligibility for children 18 to 25 years requires financial dependency and parent coverage",
+        "source": "Children between 18 years to 25 years can be covered provided they are financially dependent on the parents and one or both parents are covered simultaneously."
+      },
+      {
+        "needs_human_review": "Mentally challenged children and unmarried dependent daughters are exempt from upper age limit",
+        "source": "The upper age limit will not apply to mentally challenged children and an unmarried dependent daughter(s)."
+      },
+      {
+        "needs_human_review": "Persons beyond 65 can continue if already insured without break",
+        "source": "The persons beyond 65 years can continue their insurance provided they are Insured under the Policy with us without any break."
+      }
+    ]
+  }
+}

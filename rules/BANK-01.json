@@ -1,0 +1,18 @@
+{
+  "scheme_id": "pm_mudra",
+  "version": 1,
+  "source_hash": "sha256:0832023d6ed3810aa2d1e0c399185caeb4e5f45b3b94cda652e194e9fb5f997b",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "needs_human_review": "previous Mudra Tarun Category loan repaid",
+    "source": "The entrepreneurs who have availed and successfully repaid previous loans under Tarun Category (Mudra loans above Rs 5 lakhs to Rs 10 lakhs) from time to time to be complied."
+  }
+}

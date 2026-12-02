@@ -1,0 +1,44 @@
+{
+  "scheme_id": "rbi_psl",
+  "version": 1,
+  "source_hash": "sha256:98282aafbd11f15f096e580910a96d4c273e45a95087c26c6c02f86e600ceae2",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "needs_human_review": "Eligibility for Non-Corporate Farmers (NCF) as defined",
+        "source": "(ii) Non-Corporate Farmers (NCF) shall include individual farmers including Small and Marginal Farmers1 (SMFs), proprietorship firms of farmers directly engaged in agriculture and allied activities, and Self-Help Groups (SHGs) or Joint Liability Groups (JLGs) i.e., group of individual farmers, provided banks maintain disaggregated data of such loans."
+      },
+      {
+        "not": {
+          "needs_human_review": "Housing loan to bank's own employee",
+          "source": "ii. Housing loans to banks’ own employees will not be eligible for classification under the priority sector."
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "Housing loan backed by long term bonds",
+          "source": "iii. Housing loans which are backed by long term bonds shall not be classified under priority sector, as they are exempted from inclusion in ANBC."
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "Investment by UCBs in bonds issued by NHB/HUDCO on or after April 1, 2007",
+          "source": "Investments made by UCBs in bonds issued by NHB/HUDCO on or after April 1, 2007 shall not be eligible for classification under priority sector."
+        }
+      },
+      {
+        "needs_human_review": "Loans by banks other than SFBs to registered NBFC-MFIs ... for on-lending to individuals and SHG/JLG members",
+        "source": "(i) Loans by banks other than SFBs to registered NBFC-MFIs and other MFIs (Societies, Trusts, etc.) which are members of RBI recognised Self-Regulatory Organisation (SRO) for the sector, for on-lending to individuals and also to members of SHGs/JLGs"
+      }
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "scheme_id": "agri_infra_fund",
+  "version": 1,
+  "source_hash": "sha256:d6570c7c5f239a51e8d37ee886714f18cb329d1c5edbbc76bdfa9a214cc48eaf",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": "2024-08-29",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "needs_human_review": "entity is a private sector entity such as farmer, agri entrepreneur, start-up",
+        "source": "However, for a private sector entity, such as farmer, agri entrepreneur, start-up there will be a limit of maximum of 25 such projects."
+      },
+      {
+        "needs_human_review": "entity is a state agency, cooperative, national or state federation of cooperatives, FPO, federation of FPOs, SHG or federation of SHGs (exempt from 25 project limit)",
+        "source": "This limitation of 25 projects will not be applicable to state agencies, cooperatives, national and state federations of cooperatives, FPOs, federations of FPOs, SHGs and federation of SHGs."
+      }
+    ]
+  }
+}

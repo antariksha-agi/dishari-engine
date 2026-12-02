@@ -1,0 +1,14 @@
+{
+  "verdict": "not_eligible",
+  "missing": [],
+  "info": [],
+  "decided_by": [
+    {
+      "field": "social_category",
+      "op": "in",
+      "value": ["SC", "ST"],
+      "fact": "OBC",
+      "source": "belonging to SC/ST category"
+    }
+  ]
+}

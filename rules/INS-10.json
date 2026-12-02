@@ -1,0 +1,43 @@
+{
+  "scheme_id": "arogya_sanjeevani",
+  "version": 1,
+  "source_hash": "sha256:d98ef4bbeba9e6f4322ee8e2fc94e60a55ae7f009c1088d32cd38ec61e5c39da",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": "2024-09-12",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          65
+        ],
+        "source": "Policy can be availed by persons between the age of 18 years and 65years, as Proposer."
+      },
+      {
+        "needs_human_review": "Eligibility of legally wedded spouse as a covered family member",
+        "source": "Legally wedded spouse."
+      },
+      {
+        "needs_human_review": "Eligibility of parents and parents-in-law as covered family members",
+        "source": "Parents and Parents-in-law."
+      },
+      {
+        "needs_human_review": "Eligibility of dependent children (natural or legally adopted) between the age 3months to 25 years",
+        "source": "Dependent Children (i.e. natural or legally adopted) between the age 3months to 25 years."
+      },
+      {
+        "needs_human_review": "Ineligibility of children above 18 years who are financially independent for subsequent renewals",
+        "source": "If the child above 18 years of age is financially in dependent, he or she shall be ineligible for coverage in the subsequent renewals"
+      }
+    ]
+  }
+}

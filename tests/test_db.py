@@ -430,7 +430,7 @@ def test_closed_scheme_evidence_is_rebuilt_from_trusted_window(database):
     assert len(database.list_evaluations()) == 1
 
 
-def test_scholarship_excerpt_resolves_to_the_full_stored_source(database):
+def test_scholarship_evidence_keeps_the_full_stored_source(database):
     path = Path(__file__).resolve().parents[1] / "contracts" / "examples"
     example = json.loads((path / "wb-post-matric-sc.envelope.json").read_text(encoding="utf-8"))
     facts = json.loads((path / "wb-post-matric-sc.facts.json").read_text(encoding="utf-8"))
@@ -438,9 +438,9 @@ def test_scholarship_excerpt_resolves_to_the_full_stored_source(database):
     record["envelope"] = {**example, "source_hash": SOURCE_HASH}
     store(database, record)
     result = evaluate(facts, record["envelope"], DATE)
-    assert result["decided_by"][0]["source"].endswith(" ...")
-    identifier = database.save_evaluation(example["scheme_id"], 1, DATE, facts, result)
     full_leaf = example["rule"]["all"][2]["any"][1]
+    assert result["decided_by"][0]["source"] == full_leaf["source"]
+    identifier = database.save_evaluation(example["scheme_id"], 1, DATE, facts, result)
     assert database.get_evaluation(identifier)["decided_by"] == [full_leaf]
 
 

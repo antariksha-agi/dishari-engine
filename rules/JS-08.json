@@ -1,0 +1,40 @@
+{
+  "scheme_id": "pm_svanidhi",
+  "version": 1,
+  "source_hash": "sha256:7f4397a69aa1e13294e66691da8f5da5ec22b3908263c73870b4f527b845caa4",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "gte",
+        "value": 18,
+        "source": "Age of Street Vendor      Must be an adult (minimum 18 years); no upper age limit."
+      },
+      {
+        "any": [
+          {
+            "needs_human_review": "SV must hold a valid CoV or ID Card issued by ULB/TVC",
+            "source": "SVs holding a valid CoV or ID Card issued by the Urban Local Body (ULB)/ Town Vending Committees (TVC) are eligible to directly apply for a loan with their preferred LI through the PMS Portal and LoR is not required by them."
+          },
+          {
+            "needs_human_review": "SV must have a digital LoR issued on PMS Portal",
+            "source": "If an SV has a digital LoR issued on PMS Portal, he/ she is also eligible to apply for the loan on the PMS Portal."
+          }
+        ]
+      },
+      {
+        "needs_human_review": "Submission of a valid and unique UPI ID, linked to the SV’s bank account, is mandatory",
+        "source": "Submission of a valid and unique UPI ID, linked to the SV’s bank account, is mandatory."
+      }
+    ]
+  }
+}

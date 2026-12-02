@@ -1,0 +1,18 @@
+{
+  "scheme_id": "pmjjby",
+  "version": 1,
+  "source_hash": "sha256:073e91c88214a1f218b956ab519159181fff108e3a75a1d80f6679b3984a4967",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": "2022-06-01",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "needs_human_review": "Eligibility criteria not specified in the provided text",
+    "source": "Who will be eligible to subscribe?"
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "scheme_id": "standup_india",
+  "version": 1,
+  "source_hash": "sha256:8e632b2d5f561c92bc9f4985744378760d25e6436c9313da2c537432ea23ae75",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": "2031-03-31",
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "gt",
+        "value": 18,
+        "source": "Composite Loan between Rs.10 lakh and Rs.1 crore to entrepreneurs above 18 years of age, through Scheduled Commercial Banks (SCBs);"
+      },
+      {
+        "field": "sector",
+        "op": "in",
+        "value": [
+          "manufacturing",
+          "service",
+          "trading",
+          "agri_allied"
+        ],
+        "source": "For setting up greenfield projects in manufacturing, services or trading sector and activities allied to agriculture;"
+      },
+      {
+        "any": [
+          {
+            "field": "social_category",
+            "op": "in",
+            "value": [
+              "SC",
+              "ST"
+            ],
+            "source": "The Stand-up India Scheme was launched on 5th April, 2016 to promote entrepreneurship among the Scheduled Castes/ Scheduled Tribes and Women."
+          },
+          {
+            "field": "gender",
+            "op": "eq",
+            "value": "female",
+            "source": "The Stand-up India Scheme was launched on 5th April, 2016 to promote entrepreneurship among the Scheduled Castes/ Scheduled Tribes and Women."
+          }
+        ]
+      }
+    ]
+  }
+}

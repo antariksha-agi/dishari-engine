@@ -1,0 +1,34 @@
+{
+  "scheme_id": "pm_surya_ghar",
+  "version": 1,
+  "source_hash": "sha256:cd6c40d5c3b97772bb12d5c261a41e2f116837c75eceedc43b6ebcd55b0d4c6e",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p3"
+  },
+  "reference_date": null,
+  "valid_from": "2024-02-13",
+  "valid_to": "2027-03-31",
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "needs_human_review": "Any interested consumer with a valid Consumer Account Number (or its equivalent consumer ID) for a Distribution Utility (Distribution Companies, or in some cases Power/Energy Department of the state wherever applicable) shall apply on the National Portal.",
+        "source": "Any interested consumer with a valid Consumer Account Number (or its equivalent consumer ID) for a Distribution Utility (Distribution Companies, or in some cases Power/Energy Department of the state wherever applicable) shall apply on the National Portal."
+      },
+      {
+        "any": [
+          {
+            "needs_human_review": "All applications submitted under the Phase II rooftop solar programme will be admissible for CFA if the claim is received till October 2024.",
+            "source": "All applications submitted under the Phase II rooftop solar programme will be admissible for CFA if the claim is received till October 2024."
+          },
+          {
+            "needs_human_review": "All applications made on and after 13th Feb 2024 ... (as approved under PM-Surya Ghar: Muft Bijli Yojana)",
+            "source": "All applications made on and after 13th Feb 2024 ... (as approved under PM-Surya Ghar: Muft Bijli Yojana)"
+          }
+        ]
+      }
+    ]
+  }
+}
