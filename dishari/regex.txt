@@ -1,0 +1,16 @@
+Government policy document
+      |
+Unstructured natural language
+      |
+Regex / lexical analysis
+      |
+Identify numbers, units, percentages, clause IDs
+      |
+Semantic extraction
+      |
+Understand what the extracted values represent
+Normalizer
+Convert extracted rules into a standard schema
+Verifier
+Validate rules against source evidence and constraints
+Executable rule
