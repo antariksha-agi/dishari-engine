@@ -17,6 +17,7 @@ PLANTED = {
     "C3_coverage": "coverage",
     "C4_schema": "schema",
     "C5_sanity": "structural_sanity",
+    "C6_inverted": "coverage",
 }
 
 
@@ -351,4 +352,5 @@ def test_run_planted_script_output(capsys):
         "C3_coverage: coverage",
         "C4_schema: schema",
         "C5_sanity: structural_sanity",
+        "C6_inverted: coverage",
     ]
