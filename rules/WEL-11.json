@@ -1,0 +1,68 @@
+{
+  "scheme_id": "pm_sym",
+  "version": 1,
+  "source_hash": "sha256:c78e98f836a3536f194faa47e4bf1457063005ca85b92c9fa73cee6fd9441684",
+  "fact_schema_version": "2",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          40
+        ],
+        "source": "Age Requirement: 18 to 40 years."
+      },
+      {
+        "needs_human_review": "monthly income should be ₹15,000 or less",
+        "source": "Income Limit: Monthly income should be ₹15,000 or less."
+      },
+      {
+        "field": "occupation",
+        "op": "in",
+        "value": [
+          "street vendor",
+          "rag picker",
+          "rickshaw puller",
+          "construction worker",
+          "daily wage labourer",
+          "agricultural worker",
+          "beedi worker",
+          "domestic worker",
+          "weaver",
+          "artisan",
+          "fisherman",
+          "leather worker"
+        ],
+        "source": "Unorganised Sector Employment: Workers engaged in professions such as: o Street vendors, rag pickers, rickshaw pullers o Construction workers, daily wage labourers o Agricultural workers, beedi workers o Domestic workers, weavers, artisans, fishermen, leather workers, etc."
+      },
+      {
+        "not": {
+          "needs_human_review": "should be covered under the Employees’ Provident Fund (EPF), Employees’ State Insurance Corporation (ESIC), or National Pension Scheme (NPS)",
+          "source": "Exclusion Criteria: Should not be covered under the Employees’ Provident Fund (EPF), Employees’ State Insurance Corporation (ESIC), or National Pension Scheme (NPS)."
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "should be an income taxpayer",
+          "source": "Exclusion Criteria: Should not be an income taxpayer."
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "should be receiving benefits from any other government pension scheme",
+          "source": "Exclusion Criteria: Should not be receiving benefits from any other government pension scheme."
+        }
+      }
+    ]
+  }
+}
