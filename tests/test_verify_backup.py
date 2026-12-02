@@ -321,15 +321,71 @@ def test_coverage_passes_if_any_citing_leaf_is_negated():
     assert failed(verify({"rule": rule}, text)) == []
 
 
-@pytest.mark.parametrize("node", [
-    {"needs_human_review": "No field for pensioner status.", "source": EXCLUSION},
-    {"not": {"needs_human_review": "No field for pensioner status.", "source": EXCLUSION}},
-])
-def test_coverage_accepts_a_review_node_citing_the_exclusion(node):
-    result = verify({"rule": {"all": [node]}}, EXCLUSION)
+REVIEW = {"needs_human_review": "No field for pensioner status.", "source": EXCLUSION}
+
+
+def test_coverage_accepts_a_negated_review_node_citing_the_exclusion():
+    result = verify({"rule": {"all": [{"not": REVIEW}]}}, EXCLUSION)
     assert failed(result) == []
     assert result["status"] == "quarantined"
     assert result["review_reasons"] == ["needs_human_review: No field for pensioner status."]
+
+
+def test_coverage_judges_review_node_polarity_like_a_leaf():
+    # A review node is resolved by a person later; if it sits where the exclusion would
+    # become a requirement, the tree has the wrong polarity and the gate says so.
+    result = verify({"rule": {"all": [REVIEW]}}, EXCLUSION)
+    assert failed(result) == ["coverage"]
+    assert "non-negated leaves or review nodes" in result["checks"][3]["detail"]
+
+
+# --- coverage: exclusion lists, where the "not" lives in the lead-in ----------
+
+LIST_DOC = """Eligibility
+Applicants must be Indian citizens.
+
+Exclusion Criteria:-
+   1. Own a refrigerator.
+   2. Own more than 2.5 acres of irrigated land.
+"""
+CITIZEN = {"field": "indian_citizen", "op": "is_true", "source": "Applicants must be Indian citizens."}
+LAND = {"field": "land_holding_acres", "op": "gt", "value": 2.5, "source": "Own more than 2.5 acres of irrigated land."}
+FRIDGE = {"needs_human_review": "No field for refrigerator.", "source": "Own a refrigerator."}
+
+
+def test_list_items_under_an_exclusion_lead_in_must_be_negated():
+    good = {"all": [CITIZEN, {"not": LAND}, {"not": FRIDGE}]}
+    assert failed(verify({"rule": good}, LIST_DOC)) == []
+    inverted = {"all": [CITIZEN, LAND, {"not": FRIDGE}]}
+    result = verify({"rule": inverted}, LIST_DOC)
+    assert failed(result) == ["coverage"]
+    assert "exclusion-list item cited without negation" in result["checks"][3]["detail"]
+
+
+def test_exclusion_list_lead_in_needs_no_leaf_of_its_own():
+    doc = ("The following households will be automatically excluded:\n"
+           "   (a) Households paying income tax.\n")
+    leaf = {"field": "income_tax_payer_ever", "op": "is_true", "source": "Households paying income tax."}
+    assert failed(verify({"rule": {"not": leaf}}, doc)) == []
+
+
+def test_uncited_list_items_are_not_flagged():
+    # Polarity only: a list item no node cites is a completeness question for the reviewer.
+    assert failed(verify({"rule": {"all": [CITIZEN, {"not": LAND}]}}, LIST_DOC)) == []
+
+
+# --- quotes must come from the document ----------------------------------------
+
+def test_a_made_up_quote_quarantines_the_rule():
+    text = "The minimum age of joining APY is 18 years and maximum age is 40 years."
+    made_up = {"field": "age", "op": "between", "value": [18, 45],
+               "source": "The minimum age of joining APY is 18 years and maximum age is 45 years."}
+    result = verify({"rule": made_up}, text)
+    assert failed(result) == []          # the five checks read the quote, which is self-consistent
+    assert result["status"] == "quarantined"
+    assert any(r.startswith("quote_in_source:") for r in result["review_reasons"])
+    genuine = dict(made_up, value=[18, 40], source=text)
+    assert verify({"rule": genuine}, text)["status"] == "live"
 
 
 def test_coverage_review_node_must_cite_the_sentence():
