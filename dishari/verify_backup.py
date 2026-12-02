@@ -25,11 +25,21 @@ direction          for each number in a bound leaf (lt, lte, gt, gte, between),
                    as worded or as its exact negation (gte<->lt, gt<->lte),
                    because negation is polarity, which coverage and
                    structural_sanity judge. No clear wording means no opinion.
-coverage           every source sentence with exclusion wording is cited by a
-                   leaf that is negated (under an odd number of not nodes, or
-                   using not_in under an even number), or by a
-                   needs_human_review node.
+coverage           judged on the eligibility sections the compiler read
+                   (dishari/cut.py). Every sentence with exclusion wording is
+                   cited by a negated leaf (under an odd number of not nodes,
+                   or using not_in under an even number) or a negated
+                   needs_human_review node, unless it only opens an exclusion
+                   list. Every item of a list under an exclusion lead-in
+                   ("Exclusion Criteria:", "the following ... excluded:") that
+                   a node cites must be cited under negation, because the
+                   "not" lives in the lead-in, not the item.
 structural_sanity  no two bounds on one field contradict within an all list.
+
+Outside the five checks, a quoted sentence (leaf or needs_human_review) that
+does not appear in the document adds a quote_in_source review reason, which
+quarantines the rule: grounding and direction read the quote, so a made-up
+quote would otherwise ground its own numbers.
 """
 
 import re
@@ -37,6 +47,7 @@ from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
 from . import registry
+from .cut import find_eligibility
 
 
 CHECK_ORDER = ("schema", "number_grounding", "direction", "coverage", "structural_sanity")
@@ -118,6 +129,7 @@ def _walk(node: object, depth: int, found: dict) -> None:
         return
     if "needs_human_review" in node:
         found["reviews"].append(node)
+        found.setdefault("review_depths", []).append((node, depth))
         return
     if node.keys() == {"not"}:
         _walk(node["not"], depth + 1, found)
@@ -162,6 +174,20 @@ def _declared_conversions(envelope: object) -> list[tuple[Decimal, Decimal]]:
         return []
     return [(Decimal(str(item["from"])), Decimal(str(item["to"]))) for item in items
             if isinstance(item, dict) and _is_number(item.get("from")) and _is_number(item.get("to"))]
+
+
+def _quote_in_source(nodes: list, full_source: str) -> dict:
+    """Every quoted sentence (leaf or needs_human_review) must appear in the document.
+
+    Grounding and direction read the quote, so a quote the model made up would
+    otherwise ground its own numbers."""
+    failures = []
+    for node in nodes:
+        quote = _collapse(node.get("source"))
+        if not quote or quote not in full_source:
+            name = node.get("field") or "needs_human_review"
+            failures.append(f"{name}: quoted sentence does not appear in the document: {quote[:80]!r}")
+    return _check("quote_in_source", failures, f"all {len(nodes)} quotes appear in the document")
 
 
 def _number_grounding(leaves: list, conversions: list) -> dict:
@@ -296,24 +322,102 @@ def _negated(leaf: dict, depth: int) -> bool:
     return (depth % 2 == 1) != (leaf.get("op") == "not_in")
 
 
-def _coverage(leaves_with_depth: list, reviews: list, source: str) -> dict:
-    """A sentence is covered by a negated leaf, or by a needs_human_review node citing it.
+_LEAD_CUE = re.compile(r"\bexclu\w*|\bnot (?:be )?eligible\b|\bineligible\b|\bdisqualif\w*|\bshall not\b"
+                       r"|\bwill not\b|\bnot (?:be )?entitled\b", re.IGNORECASE)
+_ENUM = re.compile(r"^\s*(?:\(?(?:\d{1,2}|[ivxlc]{1,5}|[a-z])[.)]|[-\u2022*\u2013\u25cf\u25aa])\s+", re.IGNORECASE)
+_SUBSECTION = re.compile(r"^\s*\d+\.\d+\s|^\s*\d+\s{2,}\S")
+_MAX_ITEMS_LINES = 60
 
-    A review node has no operator, so it has no polarity to check; it already
-    quarantines the rule and hands the sentence to a person.
+
+def _is_lead_in(line: str, previous: str) -> bool:
+    """A line that opens an exclusion list: ends in ':' with exclusion wording on it or the line before,
+    or a short heading naming exclusions."""
+    text = line.strip()
+    if not text:
+        return False
+    if text.endswith((":", ":-")) and _LEAD_CUE.search(previous + " " + text):
+        return True
+    return len(text.split()) <= 6 and re.search(r"\bexclusions?\b", text, re.IGNORECASE) is not None
+
+
+def _exclusion_lists(source_text: str) -> tuple[list, list]:
+    """(lead-in texts, item texts) for lists that sit under an exclusion lead-in. The negation of such
+    an item lives in its lead-in, not in the item's own wording."""
+    lines = source_text.replace("\x0c", "\n").split("\n")
+    lead_ins, items = [], []
+    i, previous = 0, ""
+    while i < len(lines):
+        line = lines[i]
+        if not _is_lead_in(line, previous):
+            if line.strip():
+                previous = line
+            i += 1
+            continue
+        lead_ins.append(_collapse(previous + " " + line))
+        lead_ins.append(_collapse(line))
+        j, current, found_items = i + 1, None, []
+        while j < len(lines) and j - i <= _MAX_ITEMS_LINES:
+            text = lines[j]
+            if not text.strip():
+                j += 1
+                continue
+            if _SUBSECTION.match(text) or (j > i + 1 and _is_lead_in(text, lines[j - 1])):
+                break
+            if _ENUM.match(text):
+                if current:
+                    found_items.append(current)
+                current = _ENUM.sub("", text, count=1)
+            elif current is not None:
+                current += " " + text
+            else:
+                current = text
+                found_items.append(current)
+                current = None
+            j += 1
+        if current:
+            found_items.append(current)
+        items += [_collapse(t) for t in found_items if len(_collapse(t)) >= 12]
+        previous, i = line, j
+    return lead_ins, items
+
+
+def _cites(quote: str, text: str) -> bool:
+    if not quote or not text:
+        return False
+    return text in quote or (len(quote) >= 12 and quote in text)
+
+
+def _coverage(leaves_with_depth: list, reviews_with_depth: list, source: str, source_text: str = "") -> dict:
+    """Exclusion polarity.
+
+    1. Every sentence with exclusion wording is cited by a negated leaf or a negated
+       needs_human_review node (under an odd number of not nodes), unless it is only the
+       lead-in of an exclusion list, whose items carry the content.
+    2. Every item of a list under an exclusion lead-in that a node cites must be cited
+       under negation: the "not" lives in the lead-in, not the item.
     """
     cited = [(_collapse(leaf.get("source")), _negated(leaf, depth)) for leaf, depth in leaves_with_depth]
-    cited += [(_collapse(node.get("source")), True) for node in reviews]
+    cited += [(_collapse(node.get("source")), depth % 2 == 1) for node, depth in reviews_with_depth]
+    lead_ins, items = _exclusion_lists(source_text) if source_text else ([], [])
     sentences = [s for s in _SENTENCE_END.split(source) if _EXCLUSION.search(s)]
     failures = []
     for sentence in sentences:
-        citing = [negated for leaf_source, negated in cited if sentence in leaf_source]
+        bare = _ENUM.sub("", sentence, count=1)  # quotes usually omit list numbering like "(v)"
+        citing = [negated for quote, negated in cited if sentence in quote or (len(bare) >= 12 and bare in quote)]
         if not citing:
+            if any(lead and (lead in sentence or sentence in lead) for lead in lead_ins):
+                continue
+            if items and any(item in sentence for item in items):
+                continue
             failures.append(f"no leaf or review node covers: {sentence!r}")
         elif not any(citing):
-            failures.append(f"exclusion cited only by non-negated leaves: {sentence!r}")
+            failures.append(f"exclusion cited only by non-negated leaves or review nodes: {sentence!r}")
+    for item in items:
+        citing = [negated for quote, negated in cited if _cites(quote, item)]
+        if citing and not any(citing):
+            failures.append(f"exclusion-list item cited without negation: {item!r}")
     return _check("coverage", failures,
-                  f"all {len(sentences)} exclusion sentences are covered by negated leaves or review nodes")
+                  f"{len(sentences)} exclusion sentences and {len(items)} exclusion-list items have correct polarity")
 
 
 # --- structural sanity ------------------------------------------------------
@@ -359,8 +463,15 @@ def _structural_sanity(all_lists: list) -> dict:
 
 
 def verify(envelope: dict, source_text: str) -> dict:
-    """Run the five checks on envelope["rule"] against source_text."""
-    source = _collapse(source_text)
+    """Run the five checks on envelope["rule"] against source_text.
+
+    Quotes are matched against the whole document. Coverage reads only the
+    eligibility sections the compiler read (the same deterministic cut in
+    dishari/cut.py), so it judges the compiler on the text it was given.
+    """
+    full_source = _collapse(source_text)
+    read_text = find_eligibility(source_text) or source_text
+    source = _collapse(read_text)
     found = {"leaves": [], "reviews": [], "malformed": [], "all_lists": []}
     rule = envelope.get("rule") if isinstance(envelope, dict) else None
     _walk(rule, 0, found)
@@ -370,10 +481,13 @@ def verify(envelope: dict, source_text: str) -> dict:
         _schema(leaves, found["malformed"]),
         _number_grounding(leaves, _declared_conversions(envelope)),
         _direction(leaves),
-        _coverage(found["leaves"], found["reviews"], source),
+        _coverage(found["leaves"], found.get("review_depths", []), source, read_text),
         _structural_sanity(found["all_lists"]),
     ]
     review_reasons = [check["check"] for check in checks if not check["passed"]]
+    quotes = _quote_in_source(leaves + found["reviews"], full_source)
+    if not quotes["passed"]:
+        review_reasons.append(f"quote_in_source: {quotes['detail']}")
     review_reasons += [f"needs_human_review: {_collapse(node['needs_human_review'])}" for node in found["reviews"]]
     return {
         "status": "live" if not review_reasons else "quarantined",
