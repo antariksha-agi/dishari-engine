@@ -63,8 +63,9 @@ def test_needs_human_review_quarantines_even_when_checks_pass():
 
 
 def test_document_fields_are_registered():
-    leaf = {"field": "issued_on.income_certificate", "op": "issued_within", "value": 6, "source": "s"}
-    result = verify(envelope(leaf), "Issued within 6 months.")
+    text = "Issued within 6 months."
+    leaf = {"field": "issued_on.income_certificate", "op": "issued_within", "value": 6, "source": text}
+    result = verify(envelope(leaf), text)
     assert failed(result) == []
 
 
@@ -74,8 +75,9 @@ def test_number_grounding_ignores_digits_inside_other_numbers():
 
 
 def test_number_grounding_accepts_indian_comma_grouping():
-    leaf = {"field": "annual_family_income", "op": "lte", "value": 250000, "source": "s"}
-    assert failed(verify(envelope(leaf), "Income up to Rs. 2,50,000 per year.")) == []
+    text = "Income up to Rs. 2,50,000 per year."
+    leaf = {"field": "annual_family_income", "op": "lte", "value": 250000, "source": text}
+    assert failed(verify(envelope(leaf), text)) == []
 
 
 @pytest.mark.parametrize("op, ok", [("lte", True), ("lt", False), ("gte", False)])
@@ -112,6 +114,230 @@ def test_structural_sanity_only_compares_within_one_all_list():
         {"field": "age", "op": "lte", "value": 17, "source": text},
     ]}}
     assert failed(verify(rule, text)) == []
+
+
+# --- number_grounding: own sentence, Indian formats ---------------------------
+
+def test_number_grounding_requires_the_leafs_own_sentence():
+    text = "Age up to 40 years. Income up to Rs. 60,000."
+    leaf = {"field": "age", "op": "lte", "value": 60000, "source": "Age up to 40 years."}
+    result = verify(envelope(leaf), text)
+    assert failed(result) == ["number_grounding"]
+    assert "own source sentence" in result["checks"][1]["detail"]
+
+
+@pytest.mark.parametrize("sentence, value", [
+    ("Income up to Rs. 1,20,000 per year.", 120000),
+    ("Income up to Rs.1,20,000 per year.", 120000),
+    ("Income up to ₹1.2 lakh per year.", 120000),
+    ("Income up to Rs.1.20 lakh per year.", 120000),
+    ("Loan up to ₹25 lakh.", 2500000),
+    ("Turnover up to 10 lakhs.", 1000000),
+    ("Project cost up to 2 crore.", 20000000),
+    ("Income up to INR 50 thousand.", 50000),
+    ("Before she attains the age of ten years.", 10),
+    ("Within forty five days.", 45),
+    ("Within forty-five days.", 45),
+    ("Income up to 7.5 lakh.", 750000),
+])
+def test_number_grounding_normalises_indian_formats(sentence, value):
+    leaf = {"field": "annual_family_income", "op": "eq", "value": value, "source": sentence}
+    assert failed(verify(envelope(leaf), sentence)) == []
+
+
+def test_number_grounding_does_not_accept_unscaled_lakh_figure():
+    text = "Loan up to ₹25 lakh."
+    leaf = {"field": "loan_amount_requested", "op": "lte", "value": 25, "source": text}
+    assert failed(verify(envelope(leaf), text)) == ["number_grounding"]
+
+
+def test_number_grounding_checks_both_ends_of_between():
+    text = "Persons aged 18 to 60 years."
+    leaf = {"field": "age", "op": "between", "value": [18, 65], "source": text}
+    assert failed(verify(envelope(leaf), text)) == ["number_grounding"]
+
+
+MONTHLY = "Households earning more than Rs. 10,000 per month are not eligible."
+MONTHLY_TO_ANNUAL = [{"from": 10000, "to": 120000, "kind": "monthly_to_annual"}]
+
+
+def income_rule(value, conversions, source=MONTHLY):
+    leaf = {"field": "annual_family_income", "op": "gt", "value": value, "source": source}
+    return {"conversions": conversions, "rule": {"not": leaf}}
+
+
+def test_number_grounding_accepts_a_declared_conversion():
+    assert failed(verify(income_rule(120000, MONTHLY_TO_ANNUAL), MONTHLY)) == []
+
+
+def test_number_grounding_rejects_an_undeclared_conversion():
+    assert failed(verify(income_rule(120000, []), MONTHLY)) == ["number_grounding"]
+
+
+def test_number_grounding_rejects_a_value_that_differs_from_the_conversion():
+    assert failed(verify(income_rule(150000, MONTHLY_TO_ANNUAL), MONTHLY)) == ["number_grounding"]
+
+
+def test_number_grounding_conversion_needs_its_from_value_in_the_leafs_sentence():
+    other = "Households owning a car are not eligible."
+    rule = income_rule(120000, MONTHLY_TO_ANNUAL, source=other)
+    assert failed(verify(rule, f"{MONTHLY} {other}")) == ["number_grounding", "coverage"]
+
+
+@pytest.mark.parametrize("conversions", [None, "x", [{"from": "10000", "to": 120000}], [{"to": 120000}], [7]])
+def test_number_grounding_ignores_malformed_conversions(conversions):
+    assert failed(verify(income_rule(120000, conversions), MONTHLY)) == ["number_grounding"]
+
+
+# --- direction: boundary wording next to the number ---------------------------
+
+NEGATION = {"gte": "lt", "lt": "gte", "gt": "lte", "lte": "gt"}
+
+
+def direction_of(sentence, op, value):
+    leaf = {"field": "age", "op": op, "value": value, "source": sentence}
+    return next(c for c in verify(envelope(leaf), sentence)["checks"] if c["check"] == "direction")
+
+
+@pytest.mark.parametrize("sentence, expected", [
+    ("Minimum age is 18 years.", "gte"),
+    ("Applicants must be at least 18 years old.", "gte"),
+    ("Age not less than 18 years.", "gte"),
+    ("Persons aged 18 years and above.", "gte"),
+    ("Persons aged 18 years or more.", "gte"),
+    ("Persons aged more than 18 years.", "gt"),
+    ("Persons with age exceeding 18 years.", "gt"),
+    ("Maximum age is 18 years.", "lte"),
+    ("Persons aged up to 18 years.", "lte"),
+    ("Persons aged upto 18 years.", "lte"),
+    ("Age not more than 18 years.", "lte"),
+    ("Age not exceeding 18 years.", "lte"),
+    ("Persons aged 18 years or less.", "lte"),
+    ("Persons aged less than 18 years.", "lt"),
+    ("Persons aged below 18 years.", "lt"),
+    ("Persons under 18 years.", "lt"),
+])
+@pytest.mark.parametrize("op", ["lt", "lte", "gt", "gte"])
+def test_direction_follows_boundary_wording(sentence, expected, op):
+    result = direction_of(sentence, op, 18)
+    assert result["passed"] == (op in (expected, NEGATION[expected])), result["detail"]
+
+
+def test_direction_accepts_the_negated_bound():
+    # "minimum 18" may be written as gte 18 or as its negation lt 18 (e.g. inside an exclusion).
+    assert direction_of("Minimum age is 18 years.", "lt", 18)["passed"]
+    assert not direction_of("Minimum age is 18 years.", "gt", 18)["passed"]
+
+
+@pytest.mark.parametrize("sentence", [
+    "Persons aged above 18 years.",
+    "Persons aged over 18 years.",
+    "Persons aged 18 years.",
+    "Minimum age 18 or more than 18 depending on the state.",  # conflicting cues
+    "Persons above 18 years or less.",  # conflicting cues around one number
+])
+@pytest.mark.parametrize("op", ["lt", "lte", "gt", "gte"])
+def test_direction_has_no_opinion_without_clear_wording(sentence, op):
+    result = direction_of(sentence, op, 18)
+    assert result["passed"]
+    assert result["detail"] == "no clear boundary wording"
+
+
+def test_direction_accepts_between_wording():
+    assert direction_of("Persons between 18 and 40 years of age.", "between", [18, 40])["passed"]
+    assert direction_of("Persons aged between 18 years to 40 years.", "between", [18, 40])["passed"]
+
+
+@pytest.mark.parametrize("sentence, ok", [
+    ("Minimum age is 18 years and maximum age is 40 years.", True),
+    ("Persons aged 18 years and above and upto the age of 40 years.", True),
+    ("Persons aged more than 18 years and up to 40 years.", False),
+    ("Persons aged at least 18 years and less than 40 years.", False),
+])
+def test_direction_checks_each_end_of_between(sentence, ok):
+    assert direction_of(sentence, "between", [18, 40])["passed"] == ok
+
+
+def test_direction_between_wording_on_separate_bounds():
+    sentence = "Persons between 18 and 40 years of age."
+    assert direction_of(sentence, "gte", 18)["passed"]
+    assert direction_of(sentence, "lte", 40)["passed"]
+    assert not direction_of(sentence, "gt", 18)["passed"]
+    assert not direction_of(sentence, "lt", 40)["passed"]
+
+
+def test_direction_cue_after_one_number_is_not_used_for_the_next():
+    sentence = "Senior Citizens (60 years of age and above) and Super Senior Citizen (80 years and above age)."
+    assert direction_of(sentence, "gte", 80)["passed"]
+    assert not direction_of(sentence, "gt", 80)["passed"]
+
+
+def test_direction_reads_indian_amounts():
+    sentence = "Households earning more than Rs. 1,20,000 per year are not eligible."
+    leaf = {"field": "annual_family_income", "op": "gte", "value": 120000, "source": sentence}
+    assert failed(verify({"rule": {"not": leaf}}, sentence)) == ["direction"]
+
+
+# --- coverage: exclusion wording and polarity ---------------------------------
+
+@pytest.mark.parametrize("wording", [
+    "are not eligible", "are ineligible", "shall not be eligible", "shall not be entitled to benefits",
+    "are excluded", "are disqualified",
+])
+def test_coverage_finds_each_exclusion_wording(wording):
+    text = f"Income tax payers {wording}."
+    assert failed(verify(envelope(), text)) == ["coverage"]
+    leaf = {"field": "income_tax_payer_ever", "op": "is_true", "source": text}
+    assert failed(verify({"rule": {"not": leaf}}, text)) == []
+
+
+EXCLUSION = "BPL families and salaried persons are not eligible."
+BPL = {"field": "bpl", "op": "is_true", "source": EXCLUSION}
+NOT_SALARIED = {"field": "occupation", "op": "not_in", "value": ["salaried"], "source": EXCLUSION}
+
+
+@pytest.mark.parametrize("rule, ok", [
+    ({"not": BPL}, True),
+    ({"all": [{"not": {"any": [BPL]}}]}, True),
+    (NOT_SALARIED, True),
+    (BPL, False),
+    ({"not": {"not": BPL}}, False),
+    ({"not": NOT_SALARIED}, False),
+])
+def test_coverage_requires_negated_polarity(rule, ok):
+    result = verify({"rule": rule}, EXCLUSION)
+    assert failed(result) == ([] if ok else ["coverage"])
+    if not ok:
+        assert "cited only by non-negated leaves" in result["checks"][3]["detail"]
+
+
+def test_coverage_passes_if_any_citing_leaf_is_negated():
+    text = "Salaried persons aged 18 or above are not eligible."
+    rule = {"all": [
+        {"field": "age", "op": "gte", "value": 18, "source": text},
+        {"not": {"field": "occupation", "op": "eq", "value": "salaried", "source": text}},
+    ]}
+    assert failed(verify({"rule": rule}, text)) == []
+
+
+@pytest.mark.parametrize("node", [
+    {"needs_human_review": "No field for pensioner status.", "source": EXCLUSION},
+    {"not": {"needs_human_review": "No field for pensioner status.", "source": EXCLUSION}},
+])
+def test_coverage_accepts_a_review_node_citing_the_exclusion(node):
+    result = verify({"rule": {"all": [node]}}, EXCLUSION)
+    assert failed(result) == []
+    assert result["status"] == "quarantined"
+    assert result["review_reasons"] == ["needs_human_review: No field for pensioner status."]
+
+
+def test_coverage_review_node_must_cite_the_sentence():
+    node = {"needs_human_review": "Unrelated.", "source": "Applicants must be Indian citizens."}
+    assert failed(verify({"rule": {"all": [node]}}, EXCLUSION)) == ["coverage"]
+
+
+def test_coverage_ignores_sentences_without_exclusion_wording():
+    assert failed(verify(envelope(), "Applicants must be Indian citizens.")) == []
 
 
 def test_run_planted_script_output(capsys):
