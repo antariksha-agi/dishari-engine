@@ -410,3 +410,43 @@ def test_run_planted_script_output(capsys):
         "C5_sanity: structural_sanity",
         "C6_inverted: coverage",
     ]
+
+
+# --- review flags: what the text cannot settle goes to a person ----------------
+
+def test_a_bound_without_boundary_wording_goes_to_a_person():
+    text = "Pension is paid to persons aged 60 years."
+    leaf = {"field": "age", "op": "gte", "value": 60, "source": text}
+    result = verify({"rule": leaf}, text)
+    assert failed(result) == []
+    assert result["status"] == "quarantined"
+    assert any(r.startswith("boundary_unconfirmed: age gte 60") for r in result["review_reasons"])
+
+
+def test_a_bound_with_boundary_wording_is_not_flagged():
+    text = "Pension is paid to persons aged 60 years and above."
+    leaf = {"field": "age", "op": "gte", "value": 60, "source": text}
+    assert verify({"rule": leaf}, text)["status"] == "live"
+
+
+def test_a_number_missing_from_its_sentence_is_left_to_grounding():
+    text = "Pension is paid to persons aged 60 years."
+    leaf = {"field": "age", "op": "gte", "value": 65, "source": text}
+    reasons = verify({"rule": leaf}, text)["review_reasons"]
+    assert not any(r.startswith("boundary_unconfirmed") for r in reasons)
+
+
+def test_hectares_into_an_acres_field_go_to_a_person():
+    text = "Farmers with land up to 2 hectare are eligible."
+    leaf = {"field": "land_holding_acres", "op": "lte", "value": 2, "source": text}
+    reasons = verify({"rule": leaf}, text)["review_reasons"]
+    assert any(r.startswith("unit_mismatch: land_holding_acres") for r in reasons)
+    converted = {"rule": dict(leaf, value=4.94), "conversions": [{"from": 2, "to": 4.94}]}
+    assert not any(r.startswith("unit_mismatch") for r in verify(converted, text)["review_reasons"])
+
+
+def test_monthly_income_into_an_annual_field_goes_to_a_person():
+    text = "Families earning up to Rs. 10,000 per month are eligible."
+    leaf = {"field": "annual_family_income", "op": "lte", "value": 10000, "source": text}
+    reasons = verify({"rule": leaf}, text)["review_reasons"]
+    assert any(r.startswith("unit_mismatch: annual_family_income") for r in reasons)
