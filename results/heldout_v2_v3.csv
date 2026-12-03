@@ -1,191 +1,191 @@
-kind,verifier,seed,rule_id,mutation_type,change,status,failed_checks,quote_flag,caught,reported
-genuine,v2,,FIN-07,,,quarantined,coverage,,,
-genuine,v2,,GJ-04,,,quarantined,number_grounding,,,
-genuine,v2,,GJ-05,,,quarantined,number_grounding,,,
-genuine,v2,,WEL-07,,,quarantined,,,,
-genuine,v2,,WEL-08,,,quarantined,,,,
-genuine,v2,,WEL-09,,,quarantined,direction,,,
-genuine,v2,,WEL-10,,,quarantined,coverage,,,
-genuine,v2,,WEL-11,,,quarantined,,,,
-genuine,v3,,FIN-07,,,quarantined,,yes,,
-genuine,v3,,GJ-04,,,quarantined,number_grounding,,,
-genuine,v3,,GJ-05,,,quarantined,number_grounding,yes,,
-genuine,v3,,WEL-07,,,quarantined,,,,
-genuine,v3,,WEL-08,,,quarantined,,yes,,
-genuine,v3,,WEL-09,,,quarantined,direction,yes,,
-genuine,v3,,WEL-10,,,quarantined,coverage,,,
-genuine,v3,,WEL-11,,,quarantined,,yes,,
-mutant,v2,2026,FIN-07,number,rule.all[0].any[0]: age gte 60 -> age gte 46,quarantined,coverage;number_grounding,,yes,yes
-mutant,v2,2026,FIN-07,direction,rule.all[0].any[0]: age gte 60 -> age gt 60,quarantined,coverage,,no,no
-mutant,v2,2026,FIN-07,schema,rule.all[0].any[0]: field age -> age_unregistered,quarantined,coverage;schema,,yes,yes
-mutant,v2,2026,FIN-07,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no
-mutant,v2,2026,GJ-04,number,rule.all[1]: annual_family_income lte 200000 -> annual_family_income lte 119918,quarantined,number_grounding,,no,yes
-mutant,v2,2026,GJ-04,direction,rule.all[0]: age gte 18 -> age gt 18,quarantined,number_grounding,,no,no
-mutant,v2,2026,GJ-04,schema,rule.all[0]: field age -> age_unregistered,quarantined,number_grounding;schema,,yes,yes
-mutant,v2,2026,GJ-04,sanity,rule.all: added age lt 18 beside age gte 18,quarantined,number_grounding;structural_sanity,,yes,yes
-mutant,v2,2026,GJ-05,number,rule.all[1].any[0]: annual_family_income lte 120000 -> annual_family_income lte 145788,quarantined,number_grounding,,no,yes
-mutant,v2,2026,GJ-05,direction,rule.all[1].any[0]: annual_family_income lte 120000 -> annual_family_income lt 120000,quarantined,number_grounding,,no,yes
-mutant,v2,2026,GJ-05,schema,rule.all[1].any[1]: field annual_family_income -> annual_family_income_unregistered,quarantined,number_grounding;schema,,yes,yes
-mutant,v2,2026,WEL-07,number,"rule.all[0]: age between [40, 64] -> age between [40, 76]",quarantined,number_grounding,,yes,yes
-mutant,v2,2026,WEL-07,schema,rule.all[1]: field bpl -> bpl_unregistered,quarantined,schema,,yes,yes
-mutant,v2,2026,WEL-07,sanity,"rule.all: added age gt 64 beside age between [40, 64]",quarantined,structural_sanity,,yes,yes
-mutant,v2,2026,WEL-08,number,rule.any[0].all[0]: age gte 18 -> age gte 25,quarantined,number_grounding,,yes,yes
-mutant,v2,2026,WEL-08,direction,rule.any[0].all[1]: disability_percent gte 80 -> disability_percent gt 80,quarantined,,,no,no
-mutant,v2,2026,WEL-08,schema,rule.any[0].all[1]: field disability_percent -> disability_percent_unregistered,quarantined,schema,,yes,yes
-mutant,v2,2026,WEL-08,sanity,rule.any[0].all: added disability_percent lt 80 beside disability_percent gte 80,quarantined,structural_sanity,,yes,yes
-mutant,v2,2026,WEL-09,number,"rule.all[0]: age between [18, 60] -> age between [10, 60]",quarantined,direction;number_grounding,,yes,yes
-mutant,v2,2026,WEL-09,schema,rule.all[1]: field bpl -> bpl_unregistered,quarantined,direction;schema,,yes,yes
-mutant,v2,2026,WEL-09,sanity,"rule.all: added age gt 60 beside age between [18, 60]",quarantined,direction;structural_sanity,,yes,yes
-mutant,v2,2026,WEL-10,number,rule.all[0].any[4]: annual_family_income lt 800000 -> annual_family_income lt 996334,quarantined,coverage;number_grounding,,yes,yes
-mutant,v2,2026,WEL-10,direction,rule.all[0].any[4]: annual_family_income lt 800000 -> annual_family_income lte 800000,quarantined,coverage;direction,,yes,yes
-mutant,v2,2026,WEL-10,schema,rule.all[0].any[4]: field annual_family_income -> annual_family_income_unregistered,quarantined,coverage;schema,,yes,yes
-mutant,v2,2026,WEL-10,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no
-mutant,v2,2026,WEL-11,number,"rule.all[0]: age between [18, 40] -> age between [13, 40]",quarantined,number_grounding,,yes,yes
-mutant,v2,2026,WEL-11,schema,rule.all[2]: field occupation -> occupation_unregistered,quarantined,schema,,yes,yes
-mutant,v2,2026,WEL-11,sanity,"rule.all: added age gt 40 beside age between [18, 40]",quarantined,structural_sanity,,yes,yes
-mutant,v2,2026,WEL-11,invert,rule.all[5]: removed not around subtree,quarantined,,,no,no
-mutant,v3,2026,FIN-07,number,rule.all[0].any[0]: age gte 60 -> age gte 46,quarantined,number_grounding,,yes,yes
-mutant,v3,2026,FIN-07,direction,rule.all[0].any[0]: age gte 60 -> age gt 60,quarantined,,,no,no
-mutant,v3,2026,FIN-07,schema,rule.all[0].any[0]: field age -> age_unregistered,quarantined,schema,,yes,yes
-mutant,v3,2026,FIN-07,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,yes,yes
-mutant,v3,2026,GJ-04,number,rule.all[1]: annual_family_income lte 200000 -> annual_family_income lte 119918,quarantined,number_grounding,,no,yes
-mutant,v3,2026,GJ-04,direction,rule.all[0]: age gte 18 -> age gt 18,quarantined,number_grounding,,no,no
-mutant,v3,2026,GJ-04,schema,rule.all[0]: field age -> age_unregistered,quarantined,number_grounding;schema,,yes,yes
-mutant,v3,2026,GJ-04,sanity,rule.all: added age lt 18 beside age gte 18,quarantined,number_grounding;structural_sanity,,yes,yes
-mutant,v3,2026,GJ-05,number,rule.all[1].any[0]: annual_family_income lte 120000 -> annual_family_income lte 145788,quarantined,number_grounding,,no,yes
-mutant,v3,2026,GJ-05,direction,rule.all[1].any[0]: annual_family_income lte 120000 -> annual_family_income lt 120000,quarantined,number_grounding,,no,yes
-mutant,v3,2026,GJ-05,schema,rule.all[1].any[1]: field annual_family_income -> annual_family_income_unregistered,quarantined,number_grounding;schema,,yes,yes
-mutant,v3,2026,WEL-07,number,"rule.all[0]: age between [40, 64] -> age between [40, 76]",quarantined,number_grounding,,yes,yes
-mutant,v3,2026,WEL-07,schema,rule.all[1]: field bpl -> bpl_unregistered,quarantined,schema,,yes,yes
-mutant,v3,2026,WEL-07,sanity,"rule.all: added age gt 64 beside age between [40, 64]",quarantined,structural_sanity,,yes,yes
-mutant,v3,2026,WEL-08,number,rule.any[0].all[0]: age gte 18 -> age gte 25,quarantined,number_grounding,,yes,yes
-mutant,v3,2026,WEL-08,direction,rule.any[0].all[1]: disability_percent gte 80 -> disability_percent gt 80,quarantined,,,no,no
-mutant,v3,2026,WEL-08,schema,rule.any[0].all[1]: field disability_percent -> disability_percent_unregistered,quarantined,schema,,yes,yes
-mutant,v3,2026,WEL-08,sanity,rule.any[0].all: added disability_percent lt 80 beside disability_percent gte 80,quarantined,structural_sanity,,yes,yes
-mutant,v3,2026,WEL-09,number,"rule.all[0]: age between [18, 60] -> age between [10, 60]",quarantined,direction;number_grounding,,yes,yes
-mutant,v3,2026,WEL-09,schema,rule.all[1]: field bpl -> bpl_unregistered,quarantined,direction;schema,,yes,yes
-mutant,v3,2026,WEL-09,sanity,"rule.all: added age gt 60 beside age between [18, 60]",quarantined,direction;structural_sanity,,yes,yes
-mutant,v3,2026,WEL-10,number,rule.all[0].any[4]: annual_family_income lt 800000 -> annual_family_income lt 996334,quarantined,coverage;number_grounding,,yes,yes
-mutant,v3,2026,WEL-10,direction,rule.all[0].any[4]: annual_family_income lt 800000 -> annual_family_income lte 800000,quarantined,coverage;direction,,yes,yes
-mutant,v3,2026,WEL-10,schema,rule.all[0].any[4]: field annual_family_income -> annual_family_income_unregistered,quarantined,coverage;schema,,yes,yes
-mutant,v3,2026,WEL-10,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no
-mutant,v3,2026,WEL-11,number,"rule.all[0]: age between [18, 40] -> age between [13, 40]",quarantined,number_grounding,,yes,yes
-mutant,v3,2026,WEL-11,schema,rule.all[2]: field occupation -> occupation_unregistered,quarantined,schema,,yes,yes
-mutant,v3,2026,WEL-11,sanity,"rule.all: added age gt 40 beside age between [18, 40]",quarantined,structural_sanity,,yes,yes
-mutant,v3,2026,WEL-11,invert,rule.all[5]: removed not around subtree,quarantined,,,no,no
-mutant,v2,42,FIN-07,number,rule.all[0].any[0]: age gte 60 -> age gte 67,quarantined,coverage;number_grounding,,yes,yes
-mutant,v2,42,FIN-07,direction,rule.all[0].any[0]: age gte 60 -> age gt 60,quarantined,coverage,,no,no
-mutant,v2,42,FIN-07,schema,rule.all[0].any[0]: field age -> age_unregistered,quarantined,coverage;schema,,yes,yes
-mutant,v2,42,FIN-07,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no
-mutant,v2,42,GJ-04,number,rule.all[0]: age gte 18 -> age gte 24,quarantined,number_grounding,,no,yes
-mutant,v2,42,GJ-04,direction,rule.all[0]: age gte 18 -> age gt 18,quarantined,number_grounding,,no,no
-mutant,v2,42,GJ-04,schema,rule.all[0]: field age -> age_unregistered,quarantined,number_grounding;schema,,yes,yes
-mutant,v2,42,GJ-04,sanity,rule.all: added age lt 18 beside age gte 18,quarantined,number_grounding;structural_sanity,,yes,yes
-mutant,v2,42,GJ-05,number,rule.all[1].any[0]: annual_family_income lte 120000 -> annual_family_income lte 81060,quarantined,number_grounding,,no,yes
-mutant,v2,42,GJ-05,direction,rule.all[1].any[1]: annual_family_income lte 150000 -> annual_family_income lt 150000,quarantined,number_grounding,,no,yes
-mutant,v2,42,GJ-05,schema,rule.all[1].any[0]: field annual_family_income -> annual_family_income_unregistered,quarantined,number_grounding;schema,,yes,yes
-mutant,v2,42,WEL-07,number,"rule.all[0]: age between [40, 64] -> age between [40, 43]",quarantined,number_grounding,,yes,yes
-mutant,v2,42,WEL-07,schema,rule.all[0]: field age -> age_unregistered,quarantined,schema,,yes,yes
-mutant,v2,42,WEL-07,sanity,"rule.all: added age gt 64 beside age between [40, 64]",quarantined,structural_sanity,,yes,yes
-mutant,v2,42,WEL-08,number,rule.any[0].all[1]: disability_percent gte 80 -> disability_percent gte 99,quarantined,number_grounding,,yes,yes
-mutant,v2,42,WEL-08,direction,rule.any[0].all[1]: disability_percent gte 80 -> disability_percent gt 80,quarantined,,,no,no
-mutant,v2,42,WEL-08,schema,rule.any[0].all[0]: field age -> age_unregistered,quarantined,schema,,yes,yes
-mutant,v2,42,WEL-08,sanity,rule.any[0].all: added age lt 18 beside age gte 18,quarantined,structural_sanity,,yes,yes
-mutant,v2,42,WEL-09,number,"rule.all[0]: age between [18, 60] -> age between [18, 52]",quarantined,direction;number_grounding,,yes,yes
-mutant,v2,42,WEL-09,schema,rule.all[1]: field bpl -> bpl_unregistered,quarantined,direction;schema,,yes,yes
-mutant,v2,42,WEL-09,sanity,"rule.all: added age gt 60 beside age between [18, 60]",quarantined,direction;structural_sanity,,yes,yes
-mutant,v2,42,WEL-10,number,rule.all[0].any[4]: annual_family_income lt 800000 -> annual_family_income lt 548407,quarantined,coverage;number_grounding,,yes,yes
-mutant,v2,42,WEL-10,direction,rule.all[0].any[4]: annual_family_income lt 800000 -> annual_family_income lte 800000,quarantined,coverage;direction,,yes,yes
-mutant,v2,42,WEL-10,schema,rule.all[0].any[0]: field social_category -> social_category_unregistered,quarantined,coverage;schema,,yes,yes
-mutant,v2,42,WEL-10,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no
-mutant,v2,42,WEL-11,number,"rule.all[0]: age between [18, 40] -> age between [18, 27]",quarantined,number_grounding,,yes,yes
-mutant,v2,42,WEL-11,schema,rule.all[0]: field age -> age_unregistered,quarantined,schema,,yes,yes
-mutant,v2,42,WEL-11,sanity,"rule.all: added age gt 40 beside age between [18, 40]",quarantined,structural_sanity,,yes,yes
-mutant,v2,42,WEL-11,invert,rule.all[4]: removed not around subtree,quarantined,,,no,no
-mutant,v3,42,FIN-07,number,rule.all[0].any[0]: age gte 60 -> age gte 67,quarantined,number_grounding,,yes,yes
-mutant,v3,42,FIN-07,direction,rule.all[0].any[0]: age gte 60 -> age gt 60,quarantined,,,no,no
-mutant,v3,42,FIN-07,schema,rule.all[0].any[0]: field age -> age_unregistered,quarantined,schema,,yes,yes
-mutant,v3,42,FIN-07,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,yes,yes
-mutant,v3,42,GJ-04,number,rule.all[0]: age gte 18 -> age gte 24,quarantined,number_grounding,,no,yes
-mutant,v3,42,GJ-04,direction,rule.all[0]: age gte 18 -> age gt 18,quarantined,number_grounding,,no,no
-mutant,v3,42,GJ-04,schema,rule.all[0]: field age -> age_unregistered,quarantined,number_grounding;schema,,yes,yes
-mutant,v3,42,GJ-04,sanity,rule.all: added age lt 18 beside age gte 18,quarantined,number_grounding;structural_sanity,,yes,yes
-mutant,v3,42,GJ-05,number,rule.all[1].any[0]: annual_family_income lte 120000 -> annual_family_income lte 81060,quarantined,number_grounding,,no,yes
-mutant,v3,42,GJ-05,direction,rule.all[1].any[1]: annual_family_income lte 150000 -> annual_family_income lt 150000,quarantined,number_grounding,,no,yes
-mutant,v3,42,GJ-05,schema,rule.all[1].any[0]: field annual_family_income -> annual_family_income_unregistered,quarantined,number_grounding;schema,,yes,yes
-mutant,v3,42,WEL-07,number,"rule.all[0]: age between [40, 64] -> age between [40, 43]",quarantined,number_grounding,,yes,yes
-mutant,v3,42,WEL-07,schema,rule.all[0]: field age -> age_unregistered,quarantined,schema,,yes,yes
-mutant,v3,42,WEL-07,sanity,"rule.all: added age gt 64 beside age between [40, 64]",quarantined,structural_sanity,,yes,yes
-mutant,v3,42,WEL-08,number,rule.any[0].all[1]: disability_percent gte 80 -> disability_percent gte 99,quarantined,number_grounding,,yes,yes
-mutant,v3,42,WEL-08,direction,rule.any[0].all[1]: disability_percent gte 80 -> disability_percent gt 80,quarantined,,,no,no
-mutant,v3,42,WEL-08,schema,rule.any[0].all[0]: field age -> age_unregistered,quarantined,schema,,yes,yes
-mutant,v3,42,WEL-08,sanity,rule.any[0].all: added age lt 18 beside age gte 18,quarantined,structural_sanity,,yes,yes
-mutant,v3,42,WEL-09,number,"rule.all[0]: age between [18, 60] -> age between [18, 52]",quarantined,direction;number_grounding,,yes,yes
-mutant,v3,42,WEL-09,schema,rule.all[1]: field bpl -> bpl_unregistered,quarantined,direction;schema,,yes,yes
-mutant,v3,42,WEL-09,sanity,"rule.all: added age gt 60 beside age between [18, 60]",quarantined,direction;structural_sanity,,yes,yes
-mutant,v3,42,WEL-10,number,rule.all[0].any[4]: annual_family_income lt 800000 -> annual_family_income lt 548407,quarantined,coverage;number_grounding,,yes,yes
-mutant,v3,42,WEL-10,direction,rule.all[0].any[4]: annual_family_income lt 800000 -> annual_family_income lte 800000,quarantined,coverage;direction,,yes,yes
-mutant,v3,42,WEL-10,schema,rule.all[0].any[0]: field social_category -> social_category_unregistered,quarantined,coverage;schema,,yes,yes
-mutant,v3,42,WEL-10,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no
-mutant,v3,42,WEL-11,number,"rule.all[0]: age between [18, 40] -> age between [18, 27]",quarantined,number_grounding,,yes,yes
-mutant,v3,42,WEL-11,schema,rule.all[0]: field age -> age_unregistered,quarantined,schema,,yes,yes
-mutant,v3,42,WEL-11,sanity,"rule.all: added age gt 40 beside age between [18, 40]",quarantined,structural_sanity,,yes,yes
-mutant,v3,42,WEL-11,invert,rule.all[4]: removed not around subtree,quarantined,,,no,no
-mutant,v2,7,FIN-07,number,rule.all[0].any[0]: age gte 60 -> age gte 89,quarantined,coverage;number_grounding,,yes,yes
-mutant,v2,7,FIN-07,direction,rule.all[0].any[0]: age gte 60 -> age gt 60,quarantined,coverage,,no,no
-mutant,v2,7,FIN-07,schema,rule.all[0].any[0]: field age -> age_unregistered,quarantined,coverage;schema,,yes,yes
-mutant,v2,7,FIN-07,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no
-mutant,v2,7,GJ-04,number,rule.all[1]: annual_family_income lte 200000 -> annual_family_income lte 133377,quarantined,number_grounding,,no,yes
-mutant,v2,7,GJ-04,direction,rule.all[0]: age gte 18 -> age gt 18,quarantined,number_grounding,,no,no
-mutant,v2,7,GJ-04,schema,rule.all[0]: field age -> age_unregistered,quarantined,number_grounding;schema,,yes,yes
-mutant,v2,7,GJ-04,sanity,rule.all: added age lt 18 beside age gte 18,quarantined,number_grounding;structural_sanity,,yes,yes
-mutant,v2,7,GJ-05,number,rule.all[1].any[1]: annual_family_income lte 150000 -> annual_family_income lte 190090,quarantined,number_grounding,,no,yes
-mutant,v2,7,GJ-05,direction,rule.all[1].any[1]: annual_family_income lte 150000 -> annual_family_income lt 150000,quarantined,number_grounding,,no,yes
-mutant,v2,7,GJ-05,schema,rule.all[1].any[0]: field annual_family_income -> annual_family_income_unregistered,quarantined,number_grounding;schema,,yes,yes
-mutant,v2,7,WEL-07,number,"rule.all[0]: age between [40, 64] -> age between [21, 64]",quarantined,number_grounding,,yes,yes
-mutant,v2,7,WEL-07,schema,rule.all[0]: field age -> age_unregistered,quarantined,schema,,yes,yes
-mutant,v2,7,WEL-07,sanity,"rule.all: added age gt 64 beside age between [40, 64]",quarantined,structural_sanity,,yes,yes
-mutant,v2,7,WEL-08,number,rule.any[0].all[0]: age gte 18 -> age gte 27,quarantined,number_grounding,,yes,yes
-mutant,v2,7,WEL-08,direction,rule.any[0].all[0]: age gte 18 -> age gt 18,quarantined,direction,,yes,yes
-mutant,v2,7,WEL-08,schema,rule.any[0].all[1]: field disability_percent -> disability_percent_unregistered,quarantined,schema,,yes,yes
-mutant,v2,7,WEL-08,sanity,rule.any[0].all: added disability_percent lt 80 beside disability_percent gte 80,quarantined,structural_sanity,,yes,yes
-mutant,v2,7,WEL-09,number,"rule.all[0]: age between [18, 60] -> age between [12, 60]",quarantined,direction;number_grounding,,yes,yes
-mutant,v2,7,WEL-09,schema,rule.all[0]: field age -> age_unregistered,quarantined,direction;schema,,yes,yes
-mutant,v2,7,WEL-09,sanity,"rule.all: added age gt 60 beside age between [18, 60]",quarantined,direction;structural_sanity,,yes,yes
-mutant,v2,7,WEL-10,number,rule.all[0].any[2]: disability_percent gte 40 -> disability_percent gte 30,quarantined,coverage;number_grounding,,yes,yes
-mutant,v2,7,WEL-10,direction,rule.all[0].any[2]: disability_percent gte 40 -> disability_percent gt 40,quarantined,coverage,,no,no
-mutant,v2,7,WEL-10,schema,rule.all[0].any[4]: field annual_family_income -> annual_family_income_unregistered,quarantined,coverage;schema,,yes,yes
-mutant,v2,7,WEL-10,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no
-mutant,v2,7,WEL-11,number,"rule.all[0]: age between [18, 40] -> age between [13, 40]",quarantined,number_grounding,,yes,yes
-mutant,v2,7,WEL-11,schema,rule.all[2]: field occupation -> occupation_unregistered,quarantined,schema,,yes,yes
-mutant,v2,7,WEL-11,sanity,"rule.all: added age gt 40 beside age between [18, 40]",quarantined,structural_sanity,,yes,yes
-mutant,v2,7,WEL-11,invert,rule.all[5]: removed not around subtree,quarantined,,,no,no
-mutant,v3,7,FIN-07,number,rule.all[0].any[0]: age gte 60 -> age gte 89,quarantined,number_grounding,,yes,yes
-mutant,v3,7,FIN-07,direction,rule.all[0].any[0]: age gte 60 -> age gt 60,quarantined,,,no,no
-mutant,v3,7,FIN-07,schema,rule.all[0].any[0]: field age -> age_unregistered,quarantined,schema,,yes,yes
-mutant,v3,7,FIN-07,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,yes,yes
-mutant,v3,7,GJ-04,number,rule.all[1]: annual_family_income lte 200000 -> annual_family_income lte 133377,quarantined,number_grounding,,no,yes
-mutant,v3,7,GJ-04,direction,rule.all[0]: age gte 18 -> age gt 18,quarantined,number_grounding,,no,no
-mutant,v3,7,GJ-04,schema,rule.all[0]: field age -> age_unregistered,quarantined,number_grounding;schema,,yes,yes
-mutant,v3,7,GJ-04,sanity,rule.all: added age lt 18 beside age gte 18,quarantined,number_grounding;structural_sanity,,yes,yes
-mutant,v3,7,GJ-05,number,rule.all[1].any[1]: annual_family_income lte 150000 -> annual_family_income lte 190090,quarantined,number_grounding,,no,yes
-mutant,v3,7,GJ-05,direction,rule.all[1].any[1]: annual_family_income lte 150000 -> annual_family_income lt 150000,quarantined,number_grounding,,no,yes
-mutant,v3,7,GJ-05,schema,rule.all[1].any[0]: field annual_family_income -> annual_family_income_unregistered,quarantined,number_grounding;schema,,yes,yes
-mutant,v3,7,WEL-07,number,"rule.all[0]: age between [40, 64] -> age between [21, 64]",quarantined,number_grounding,,yes,yes
-mutant,v3,7,WEL-07,schema,rule.all[0]: field age -> age_unregistered,quarantined,schema,,yes,yes
-mutant,v3,7,WEL-07,sanity,"rule.all: added age gt 64 beside age between [40, 64]",quarantined,structural_sanity,,yes,yes
-mutant,v3,7,WEL-08,number,rule.any[0].all[0]: age gte 18 -> age gte 27,quarantined,number_grounding,,yes,yes
-mutant,v3,7,WEL-08,direction,rule.any[0].all[0]: age gte 18 -> age gt 18,quarantined,direction,,yes,yes
-mutant,v3,7,WEL-08,schema,rule.any[0].all[1]: field disability_percent -> disability_percent_unregistered,quarantined,schema,,yes,yes
-mutant,v3,7,WEL-08,sanity,rule.any[0].all: added disability_percent lt 80 beside disability_percent gte 80,quarantined,structural_sanity,,yes,yes
-mutant,v3,7,WEL-09,number,"rule.all[0]: age between [18, 60] -> age between [12, 60]",quarantined,direction;number_grounding,,yes,yes
-mutant,v3,7,WEL-09,schema,rule.all[0]: field age -> age_unregistered,quarantined,direction;schema,,yes,yes
-mutant,v3,7,WEL-09,sanity,"rule.all: added age gt 60 beside age between [18, 60]",quarantined,direction;structural_sanity,,yes,yes
-mutant,v3,7,WEL-10,number,rule.all[0].any[2]: disability_percent gte 40 -> disability_percent gte 30,quarantined,coverage;number_grounding,,yes,yes
-mutant,v3,7,WEL-10,direction,rule.all[0].any[2]: disability_percent gte 40 -> disability_percent gt 40,quarantined,coverage,,no,no
-mutant,v3,7,WEL-10,schema,rule.all[0].any[4]: field annual_family_income -> annual_family_income_unregistered,quarantined,coverage;schema,,yes,yes
-mutant,v3,7,WEL-10,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no
-mutant,v3,7,WEL-11,number,"rule.all[0]: age between [18, 40] -> age between [13, 40]",quarantined,number_grounding,,yes,yes
-mutant,v3,7,WEL-11,schema,rule.all[2]: field occupation -> occupation_unregistered,quarantined,schema,,yes,yes
-mutant,v3,7,WEL-11,sanity,"rule.all: added age gt 40 beside age between [18, 40]",quarantined,structural_sanity,,yes,yes
-mutant,v3,7,WEL-11,invert,rule.all[5]: removed not around subtree,quarantined,,,no,no
+kind,verifier,seed,rule_id,mutation_type,change,status,failed_checks,quote_flag,caught,reported,silent
+genuine,v2,,FIN-07,,,quarantined,coverage,,,,
+genuine,v2,,GJ-04,,,quarantined,number_grounding,,,,
+genuine,v2,,GJ-05,,,quarantined,number_grounding,,,,
+genuine,v2,,WEL-07,,,quarantined,,,,,
+genuine,v2,,WEL-08,,,quarantined,,,,,
+genuine,v2,,WEL-09,,,quarantined,direction,,,,
+genuine,v2,,WEL-10,,,quarantined,coverage,,,,
+genuine,v2,,WEL-11,,,quarantined,,,,,
+genuine,current,,FIN-07,,,quarantined,,yes,,,
+genuine,current,,GJ-04,,,quarantined,number_grounding,,,,
+genuine,current,,GJ-05,,,quarantined,number_grounding,yes,,,
+genuine,current,,WEL-07,,,quarantined,,,,,
+genuine,current,,WEL-08,,,quarantined,,yes,,,
+genuine,current,,WEL-09,,,quarantined,direction,yes,,,
+genuine,current,,WEL-10,,,quarantined,coverage,,,,
+genuine,current,,WEL-11,,,quarantined,,yes,,,
+mutant,v2,2026,FIN-07,number,rule.all[0].any[0]: age gte 60 -> age gte 46,quarantined,coverage;number_grounding,,yes,yes,no
+mutant,v2,2026,FIN-07,direction,rule.all[0].any[0]: age gte 60 -> age gt 60,quarantined,coverage,,no,no,yes
+mutant,v2,2026,FIN-07,schema,rule.all[0].any[0]: field age -> age_unregistered,quarantined,coverage;schema,,yes,yes,no
+mutant,v2,2026,FIN-07,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no,yes
+mutant,v2,2026,GJ-04,number,rule.all[1]: annual_family_income lte 200000 -> annual_family_income lte 119918,quarantined,number_grounding,,no,yes,yes
+mutant,v2,2026,GJ-04,direction,rule.all[0]: age gte 18 -> age gt 18,quarantined,number_grounding,,no,no,yes
+mutant,v2,2026,GJ-04,schema,rule.all[0]: field age -> age_unregistered,quarantined,number_grounding;schema,,yes,yes,no
+mutant,v2,2026,GJ-04,sanity,rule.all: added age lt 18 beside age gte 18,quarantined,number_grounding;structural_sanity,,yes,yes,no
+mutant,v2,2026,GJ-05,number,rule.all[1].any[0]: annual_family_income lte 120000 -> annual_family_income lte 145788,quarantined,number_grounding,,no,yes,yes
+mutant,v2,2026,GJ-05,direction,rule.all[1].any[0]: annual_family_income lte 120000 -> annual_family_income lt 120000,quarantined,number_grounding,,no,yes,yes
+mutant,v2,2026,GJ-05,schema,rule.all[1].any[1]: field annual_family_income -> annual_family_income_unregistered,quarantined,number_grounding;schema,,yes,yes,no
+mutant,v2,2026,WEL-07,number,"rule.all[0]: age between [40, 64] -> age between [40, 76]",quarantined,number_grounding,,yes,yes,no
+mutant,v2,2026,WEL-07,schema,rule.all[1]: field bpl -> bpl_unregistered,quarantined,schema,,yes,yes,no
+mutant,v2,2026,WEL-07,sanity,"rule.all: added age gt 64 beside age between [40, 64]",quarantined,structural_sanity,,yes,yes,no
+mutant,v2,2026,WEL-08,number,rule.any[0].all[0]: age gte 18 -> age gte 25,quarantined,number_grounding,,yes,yes,no
+mutant,v2,2026,WEL-08,direction,rule.any[0].all[1]: disability_percent gte 80 -> disability_percent gt 80,quarantined,,,no,no,yes
+mutant,v2,2026,WEL-08,schema,rule.any[0].all[1]: field disability_percent -> disability_percent_unregistered,quarantined,schema,,yes,yes,no
+mutant,v2,2026,WEL-08,sanity,rule.any[0].all: added disability_percent lt 80 beside disability_percent gte 80,quarantined,structural_sanity,,yes,yes,no
+mutant,v2,2026,WEL-09,number,"rule.all[0]: age between [18, 60] -> age between [10, 60]",quarantined,direction;number_grounding,,yes,yes,no
+mutant,v2,2026,WEL-09,schema,rule.all[1]: field bpl -> bpl_unregistered,quarantined,direction;schema,,yes,yes,no
+mutant,v2,2026,WEL-09,sanity,"rule.all: added age gt 60 beside age between [18, 60]",quarantined,direction;structural_sanity,,yes,yes,no
+mutant,v2,2026,WEL-10,number,rule.all[0].any[4]: annual_family_income lt 800000 -> annual_family_income lt 996334,quarantined,coverage;number_grounding,,yes,yes,no
+mutant,v2,2026,WEL-10,direction,rule.all[0].any[4]: annual_family_income lt 800000 -> annual_family_income lte 800000,quarantined,coverage;direction,,yes,yes,no
+mutant,v2,2026,WEL-10,schema,rule.all[0].any[4]: field annual_family_income -> annual_family_income_unregistered,quarantined,coverage;schema,,yes,yes,no
+mutant,v2,2026,WEL-10,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no,yes
+mutant,v2,2026,WEL-11,number,"rule.all[0]: age between [18, 40] -> age between [13, 40]",quarantined,number_grounding,,yes,yes,no
+mutant,v2,2026,WEL-11,schema,rule.all[2]: field occupation -> occupation_unregistered,quarantined,schema,,yes,yes,no
+mutant,v2,2026,WEL-11,sanity,"rule.all: added age gt 40 beside age between [18, 40]",quarantined,structural_sanity,,yes,yes,no
+mutant,v2,2026,WEL-11,invert,rule.all[5]: removed not around subtree,quarantined,,,no,no,yes
+mutant,current,2026,FIN-07,number,rule.all[0].any[0]: age gte 60 -> age gte 46,quarantined,number_grounding,,yes,yes,no
+mutant,current,2026,FIN-07,direction,rule.all[0].any[0]: age gte 60 -> age gt 60,quarantined,,,no,no,no
+mutant,current,2026,FIN-07,schema,rule.all[0].any[0]: field age -> age_unregistered,quarantined,schema,,yes,yes,no
+mutant,current,2026,FIN-07,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,yes,yes,no
+mutant,current,2026,GJ-04,number,rule.all[1]: annual_family_income lte 200000 -> annual_family_income lte 119918,quarantined,number_grounding,,no,yes,yes
+mutant,current,2026,GJ-04,direction,rule.all[0]: age gte 18 -> age gt 18,quarantined,number_grounding,,no,no,no
+mutant,current,2026,GJ-04,schema,rule.all[0]: field age -> age_unregistered,quarantined,number_grounding;schema,,yes,yes,no
+mutant,current,2026,GJ-04,sanity,rule.all: added age lt 18 beside age gte 18,quarantined,number_grounding;structural_sanity,,yes,yes,no
+mutant,current,2026,GJ-05,number,rule.all[1].any[0]: annual_family_income lte 120000 -> annual_family_income lte 145788,quarantined,number_grounding,,no,yes,yes
+mutant,current,2026,GJ-05,direction,rule.all[1].any[0]: annual_family_income lte 120000 -> annual_family_income lt 120000,quarantined,number_grounding,,no,yes,yes
+mutant,current,2026,GJ-05,schema,rule.all[1].any[1]: field annual_family_income -> annual_family_income_unregistered,quarantined,number_grounding;schema,,yes,yes,no
+mutant,current,2026,WEL-07,number,"rule.all[0]: age between [40, 64] -> age between [40, 76]",quarantined,number_grounding,,yes,yes,no
+mutant,current,2026,WEL-07,schema,rule.all[1]: field bpl -> bpl_unregistered,quarantined,schema,,yes,yes,no
+mutant,current,2026,WEL-07,sanity,"rule.all: added age gt 64 beside age between [40, 64]",quarantined,structural_sanity,,yes,yes,no
+mutant,current,2026,WEL-08,number,rule.any[0].all[0]: age gte 18 -> age gte 25,quarantined,number_grounding,,yes,yes,no
+mutant,current,2026,WEL-08,direction,rule.any[0].all[1]: disability_percent gte 80 -> disability_percent gt 80,quarantined,,,no,no,no
+mutant,current,2026,WEL-08,schema,rule.any[0].all[1]: field disability_percent -> disability_percent_unregistered,quarantined,schema,,yes,yes,no
+mutant,current,2026,WEL-08,sanity,rule.any[0].all: added disability_percent lt 80 beside disability_percent gte 80,quarantined,structural_sanity,,yes,yes,no
+mutant,current,2026,WEL-09,number,"rule.all[0]: age between [18, 60] -> age between [10, 60]",quarantined,direction;number_grounding,,yes,yes,no
+mutant,current,2026,WEL-09,schema,rule.all[1]: field bpl -> bpl_unregistered,quarantined,direction;schema,,yes,yes,no
+mutant,current,2026,WEL-09,sanity,"rule.all: added age gt 60 beside age between [18, 60]",quarantined,direction;structural_sanity,,yes,yes,no
+mutant,current,2026,WEL-10,number,rule.all[0].any[4]: annual_family_income lt 800000 -> annual_family_income lt 996334,quarantined,coverage;number_grounding,,yes,yes,no
+mutant,current,2026,WEL-10,direction,rule.all[0].any[4]: annual_family_income lt 800000 -> annual_family_income lte 800000,quarantined,coverage;direction,,yes,yes,no
+mutant,current,2026,WEL-10,schema,rule.all[0].any[4]: field annual_family_income -> annual_family_income_unregistered,quarantined,coverage;schema,,yes,yes,no
+mutant,current,2026,WEL-10,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no,yes
+mutant,current,2026,WEL-11,number,"rule.all[0]: age between [18, 40] -> age between [13, 40]",quarantined,number_grounding,,yes,yes,no
+mutant,current,2026,WEL-11,schema,rule.all[2]: field occupation -> occupation_unregistered,quarantined,schema,,yes,yes,no
+mutant,current,2026,WEL-11,sanity,"rule.all: added age gt 40 beside age between [18, 40]",quarantined,structural_sanity,,yes,yes,no
+mutant,current,2026,WEL-11,invert,rule.all[5]: removed not around subtree,quarantined,,,no,no,yes
+mutant,v2,42,FIN-07,number,rule.all[0].any[0]: age gte 60 -> age gte 67,quarantined,coverage;number_grounding,,yes,yes,no
+mutant,v2,42,FIN-07,direction,rule.all[0].any[0]: age gte 60 -> age gt 60,quarantined,coverage,,no,no,yes
+mutant,v2,42,FIN-07,schema,rule.all[0].any[0]: field age -> age_unregistered,quarantined,coverage;schema,,yes,yes,no
+mutant,v2,42,FIN-07,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no,yes
+mutant,v2,42,GJ-04,number,rule.all[0]: age gte 18 -> age gte 24,quarantined,number_grounding,,no,yes,yes
+mutant,v2,42,GJ-04,direction,rule.all[0]: age gte 18 -> age gt 18,quarantined,number_grounding,,no,no,yes
+mutant,v2,42,GJ-04,schema,rule.all[0]: field age -> age_unregistered,quarantined,number_grounding;schema,,yes,yes,no
+mutant,v2,42,GJ-04,sanity,rule.all: added age lt 18 beside age gte 18,quarantined,number_grounding;structural_sanity,,yes,yes,no
+mutant,v2,42,GJ-05,number,rule.all[1].any[0]: annual_family_income lte 120000 -> annual_family_income lte 81060,quarantined,number_grounding,,no,yes,yes
+mutant,v2,42,GJ-05,direction,rule.all[1].any[1]: annual_family_income lte 150000 -> annual_family_income lt 150000,quarantined,number_grounding,,no,yes,yes
+mutant,v2,42,GJ-05,schema,rule.all[1].any[0]: field annual_family_income -> annual_family_income_unregistered,quarantined,number_grounding;schema,,yes,yes,no
+mutant,v2,42,WEL-07,number,"rule.all[0]: age between [40, 64] -> age between [40, 43]",quarantined,number_grounding,,yes,yes,no
+mutant,v2,42,WEL-07,schema,rule.all[0]: field age -> age_unregistered,quarantined,schema,,yes,yes,no
+mutant,v2,42,WEL-07,sanity,"rule.all: added age gt 64 beside age between [40, 64]",quarantined,structural_sanity,,yes,yes,no
+mutant,v2,42,WEL-08,number,rule.any[0].all[1]: disability_percent gte 80 -> disability_percent gte 99,quarantined,number_grounding,,yes,yes,no
+mutant,v2,42,WEL-08,direction,rule.any[0].all[1]: disability_percent gte 80 -> disability_percent gt 80,quarantined,,,no,no,yes
+mutant,v2,42,WEL-08,schema,rule.any[0].all[0]: field age -> age_unregistered,quarantined,schema,,yes,yes,no
+mutant,v2,42,WEL-08,sanity,rule.any[0].all: added age lt 18 beside age gte 18,quarantined,structural_sanity,,yes,yes,no
+mutant,v2,42,WEL-09,number,"rule.all[0]: age between [18, 60] -> age between [18, 52]",quarantined,direction;number_grounding,,yes,yes,no
+mutant,v2,42,WEL-09,schema,rule.all[1]: field bpl -> bpl_unregistered,quarantined,direction;schema,,yes,yes,no
+mutant,v2,42,WEL-09,sanity,"rule.all: added age gt 60 beside age between [18, 60]",quarantined,direction;structural_sanity,,yes,yes,no
+mutant,v2,42,WEL-10,number,rule.all[0].any[4]: annual_family_income lt 800000 -> annual_family_income lt 548407,quarantined,coverage;number_grounding,,yes,yes,no
+mutant,v2,42,WEL-10,direction,rule.all[0].any[4]: annual_family_income lt 800000 -> annual_family_income lte 800000,quarantined,coverage;direction,,yes,yes,no
+mutant,v2,42,WEL-10,schema,rule.all[0].any[0]: field social_category -> social_category_unregistered,quarantined,coverage;schema,,yes,yes,no
+mutant,v2,42,WEL-10,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no,yes
+mutant,v2,42,WEL-11,number,"rule.all[0]: age between [18, 40] -> age between [18, 27]",quarantined,number_grounding,,yes,yes,no
+mutant,v2,42,WEL-11,schema,rule.all[0]: field age -> age_unregistered,quarantined,schema,,yes,yes,no
+mutant,v2,42,WEL-11,sanity,"rule.all: added age gt 40 beside age between [18, 40]",quarantined,structural_sanity,,yes,yes,no
+mutant,v2,42,WEL-11,invert,rule.all[4]: removed not around subtree,quarantined,,,no,no,yes
+mutant,current,42,FIN-07,number,rule.all[0].any[0]: age gte 60 -> age gte 67,quarantined,number_grounding,,yes,yes,no
+mutant,current,42,FIN-07,direction,rule.all[0].any[0]: age gte 60 -> age gt 60,quarantined,,,no,no,no
+mutant,current,42,FIN-07,schema,rule.all[0].any[0]: field age -> age_unregistered,quarantined,schema,,yes,yes,no
+mutant,current,42,FIN-07,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,yes,yes,no
+mutant,current,42,GJ-04,number,rule.all[0]: age gte 18 -> age gte 24,quarantined,number_grounding,,no,yes,yes
+mutant,current,42,GJ-04,direction,rule.all[0]: age gte 18 -> age gt 18,quarantined,number_grounding,,no,no,no
+mutant,current,42,GJ-04,schema,rule.all[0]: field age -> age_unregistered,quarantined,number_grounding;schema,,yes,yes,no
+mutant,current,42,GJ-04,sanity,rule.all: added age lt 18 beside age gte 18,quarantined,number_grounding;structural_sanity,,yes,yes,no
+mutant,current,42,GJ-05,number,rule.all[1].any[0]: annual_family_income lte 120000 -> annual_family_income lte 81060,quarantined,number_grounding,,no,yes,yes
+mutant,current,42,GJ-05,direction,rule.all[1].any[1]: annual_family_income lte 150000 -> annual_family_income lt 150000,quarantined,number_grounding,,no,yes,yes
+mutant,current,42,GJ-05,schema,rule.all[1].any[0]: field annual_family_income -> annual_family_income_unregistered,quarantined,number_grounding;schema,,yes,yes,no
+mutant,current,42,WEL-07,number,"rule.all[0]: age between [40, 64] -> age between [40, 43]",quarantined,number_grounding,,yes,yes,no
+mutant,current,42,WEL-07,schema,rule.all[0]: field age -> age_unregistered,quarantined,schema,,yes,yes,no
+mutant,current,42,WEL-07,sanity,"rule.all: added age gt 64 beside age between [40, 64]",quarantined,structural_sanity,,yes,yes,no
+mutant,current,42,WEL-08,number,rule.any[0].all[1]: disability_percent gte 80 -> disability_percent gte 99,quarantined,number_grounding,,yes,yes,no
+mutant,current,42,WEL-08,direction,rule.any[0].all[1]: disability_percent gte 80 -> disability_percent gt 80,quarantined,,,no,no,no
+mutant,current,42,WEL-08,schema,rule.any[0].all[0]: field age -> age_unregistered,quarantined,schema,,yes,yes,no
+mutant,current,42,WEL-08,sanity,rule.any[0].all: added age lt 18 beside age gte 18,quarantined,structural_sanity,,yes,yes,no
+mutant,current,42,WEL-09,number,"rule.all[0]: age between [18, 60] -> age between [18, 52]",quarantined,direction;number_grounding,,yes,yes,no
+mutant,current,42,WEL-09,schema,rule.all[1]: field bpl -> bpl_unregistered,quarantined,direction;schema,,yes,yes,no
+mutant,current,42,WEL-09,sanity,"rule.all: added age gt 60 beside age between [18, 60]",quarantined,direction;structural_sanity,,yes,yes,no
+mutant,current,42,WEL-10,number,rule.all[0].any[4]: annual_family_income lt 800000 -> annual_family_income lt 548407,quarantined,coverage;number_grounding,,yes,yes,no
+mutant,current,42,WEL-10,direction,rule.all[0].any[4]: annual_family_income lt 800000 -> annual_family_income lte 800000,quarantined,coverage;direction,,yes,yes,no
+mutant,current,42,WEL-10,schema,rule.all[0].any[0]: field social_category -> social_category_unregistered,quarantined,coverage;schema,,yes,yes,no
+mutant,current,42,WEL-10,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no,yes
+mutant,current,42,WEL-11,number,"rule.all[0]: age between [18, 40] -> age between [18, 27]",quarantined,number_grounding,,yes,yes,no
+mutant,current,42,WEL-11,schema,rule.all[0]: field age -> age_unregistered,quarantined,schema,,yes,yes,no
+mutant,current,42,WEL-11,sanity,"rule.all: added age gt 40 beside age between [18, 40]",quarantined,structural_sanity,,yes,yes,no
+mutant,current,42,WEL-11,invert,rule.all[4]: removed not around subtree,quarantined,,,no,no,yes
+mutant,v2,7,FIN-07,number,rule.all[0].any[0]: age gte 60 -> age gte 89,quarantined,coverage;number_grounding,,yes,yes,no
+mutant,v2,7,FIN-07,direction,rule.all[0].any[0]: age gte 60 -> age gt 60,quarantined,coverage,,no,no,yes
+mutant,v2,7,FIN-07,schema,rule.all[0].any[0]: field age -> age_unregistered,quarantined,coverage;schema,,yes,yes,no
+mutant,v2,7,FIN-07,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no,yes
+mutant,v2,7,GJ-04,number,rule.all[1]: annual_family_income lte 200000 -> annual_family_income lte 133377,quarantined,number_grounding,,no,yes,yes
+mutant,v2,7,GJ-04,direction,rule.all[0]: age gte 18 -> age gt 18,quarantined,number_grounding,,no,no,yes
+mutant,v2,7,GJ-04,schema,rule.all[0]: field age -> age_unregistered,quarantined,number_grounding;schema,,yes,yes,no
+mutant,v2,7,GJ-04,sanity,rule.all: added age lt 18 beside age gte 18,quarantined,number_grounding;structural_sanity,,yes,yes,no
+mutant,v2,7,GJ-05,number,rule.all[1].any[1]: annual_family_income lte 150000 -> annual_family_income lte 190090,quarantined,number_grounding,,no,yes,yes
+mutant,v2,7,GJ-05,direction,rule.all[1].any[1]: annual_family_income lte 150000 -> annual_family_income lt 150000,quarantined,number_grounding,,no,yes,yes
+mutant,v2,7,GJ-05,schema,rule.all[1].any[0]: field annual_family_income -> annual_family_income_unregistered,quarantined,number_grounding;schema,,yes,yes,no
+mutant,v2,7,WEL-07,number,"rule.all[0]: age between [40, 64] -> age between [21, 64]",quarantined,number_grounding,,yes,yes,no
+mutant,v2,7,WEL-07,schema,rule.all[0]: field age -> age_unregistered,quarantined,schema,,yes,yes,no
+mutant,v2,7,WEL-07,sanity,"rule.all: added age gt 64 beside age between [40, 64]",quarantined,structural_sanity,,yes,yes,no
+mutant,v2,7,WEL-08,number,rule.any[0].all[0]: age gte 18 -> age gte 27,quarantined,number_grounding,,yes,yes,no
+mutant,v2,7,WEL-08,direction,rule.any[0].all[0]: age gte 18 -> age gt 18,quarantined,direction,,yes,yes,no
+mutant,v2,7,WEL-08,schema,rule.any[0].all[1]: field disability_percent -> disability_percent_unregistered,quarantined,schema,,yes,yes,no
+mutant,v2,7,WEL-08,sanity,rule.any[0].all: added disability_percent lt 80 beside disability_percent gte 80,quarantined,structural_sanity,,yes,yes,no
+mutant,v2,7,WEL-09,number,"rule.all[0]: age between [18, 60] -> age between [12, 60]",quarantined,direction;number_grounding,,yes,yes,no
+mutant,v2,7,WEL-09,schema,rule.all[0]: field age -> age_unregistered,quarantined,direction;schema,,yes,yes,no
+mutant,v2,7,WEL-09,sanity,"rule.all: added age gt 60 beside age between [18, 60]",quarantined,direction;structural_sanity,,yes,yes,no
+mutant,v2,7,WEL-10,number,rule.all[0].any[2]: disability_percent gte 40 -> disability_percent gte 30,quarantined,coverage;number_grounding,,yes,yes,no
+mutant,v2,7,WEL-10,direction,rule.all[0].any[2]: disability_percent gte 40 -> disability_percent gt 40,quarantined,coverage,,no,no,yes
+mutant,v2,7,WEL-10,schema,rule.all[0].any[4]: field annual_family_income -> annual_family_income_unregistered,quarantined,coverage;schema,,yes,yes,no
+mutant,v2,7,WEL-10,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no,yes
+mutant,v2,7,WEL-11,number,"rule.all[0]: age between [18, 40] -> age between [13, 40]",quarantined,number_grounding,,yes,yes,no
+mutant,v2,7,WEL-11,schema,rule.all[2]: field occupation -> occupation_unregistered,quarantined,schema,,yes,yes,no
+mutant,v2,7,WEL-11,sanity,"rule.all: added age gt 40 beside age between [18, 40]",quarantined,structural_sanity,,yes,yes,no
+mutant,v2,7,WEL-11,invert,rule.all[5]: removed not around subtree,quarantined,,,no,no,yes
+mutant,current,7,FIN-07,number,rule.all[0].any[0]: age gte 60 -> age gte 89,quarantined,number_grounding,,yes,yes,no
+mutant,current,7,FIN-07,direction,rule.all[0].any[0]: age gte 60 -> age gt 60,quarantined,,,no,no,no
+mutant,current,7,FIN-07,schema,rule.all[0].any[0]: field age -> age_unregistered,quarantined,schema,,yes,yes,no
+mutant,current,7,FIN-07,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,yes,yes,no
+mutant,current,7,GJ-04,number,rule.all[1]: annual_family_income lte 200000 -> annual_family_income lte 133377,quarantined,number_grounding,,no,yes,yes
+mutant,current,7,GJ-04,direction,rule.all[0]: age gte 18 -> age gt 18,quarantined,number_grounding,,no,no,no
+mutant,current,7,GJ-04,schema,rule.all[0]: field age -> age_unregistered,quarantined,number_grounding;schema,,yes,yes,no
+mutant,current,7,GJ-04,sanity,rule.all: added age lt 18 beside age gte 18,quarantined,number_grounding;structural_sanity,,yes,yes,no
+mutant,current,7,GJ-05,number,rule.all[1].any[1]: annual_family_income lte 150000 -> annual_family_income lte 190090,quarantined,number_grounding,,no,yes,yes
+mutant,current,7,GJ-05,direction,rule.all[1].any[1]: annual_family_income lte 150000 -> annual_family_income lt 150000,quarantined,number_grounding,,no,yes,yes
+mutant,current,7,GJ-05,schema,rule.all[1].any[0]: field annual_family_income -> annual_family_income_unregistered,quarantined,number_grounding;schema,,yes,yes,no
+mutant,current,7,WEL-07,number,"rule.all[0]: age between [40, 64] -> age between [21, 64]",quarantined,number_grounding,,yes,yes,no
+mutant,current,7,WEL-07,schema,rule.all[0]: field age -> age_unregistered,quarantined,schema,,yes,yes,no
+mutant,current,7,WEL-07,sanity,"rule.all: added age gt 64 beside age between [40, 64]",quarantined,structural_sanity,,yes,yes,no
+mutant,current,7,WEL-08,number,rule.any[0].all[0]: age gte 18 -> age gte 27,quarantined,number_grounding,,yes,yes,no
+mutant,current,7,WEL-08,direction,rule.any[0].all[0]: age gte 18 -> age gt 18,quarantined,direction,,yes,yes,no
+mutant,current,7,WEL-08,schema,rule.any[0].all[1]: field disability_percent -> disability_percent_unregistered,quarantined,schema,,yes,yes,no
+mutant,current,7,WEL-08,sanity,rule.any[0].all: added disability_percent lt 80 beside disability_percent gte 80,quarantined,structural_sanity,,yes,yes,no
+mutant,current,7,WEL-09,number,"rule.all[0]: age between [18, 60] -> age between [12, 60]",quarantined,direction;number_grounding,,yes,yes,no
+mutant,current,7,WEL-09,schema,rule.all[0]: field age -> age_unregistered,quarantined,direction;schema,,yes,yes,no
+mutant,current,7,WEL-09,sanity,"rule.all: added age gt 60 beside age between [18, 60]",quarantined,direction;structural_sanity,,yes,yes,no
+mutant,current,7,WEL-10,number,rule.all[0].any[2]: disability_percent gte 40 -> disability_percent gte 30,quarantined,coverage;number_grounding,,yes,yes,no
+mutant,current,7,WEL-10,direction,rule.all[0].any[2]: disability_percent gte 40 -> disability_percent gt 40,quarantined,coverage,,no,no,no
+mutant,current,7,WEL-10,schema,rule.all[0].any[4]: field annual_family_income -> annual_family_income_unregistered,quarantined,coverage;schema,,yes,yes,no
+mutant,current,7,WEL-10,invert,rule.all[1]: removed not around subtree,quarantined,coverage,,no,no,yes
+mutant,current,7,WEL-11,number,"rule.all[0]: age between [18, 40] -> age between [13, 40]",quarantined,number_grounding,,yes,yes,no
+mutant,current,7,WEL-11,schema,rule.all[2]: field occupation -> occupation_unregistered,quarantined,schema,,yes,yes,no
+mutant,current,7,WEL-11,sanity,"rule.all: added age gt 40 beside age between [18, 40]",quarantined,structural_sanity,,yes,yes,no
+mutant,current,7,WEL-11,invert,rule.all[5]: removed not around subtree,quarantined,,,no,no,yes

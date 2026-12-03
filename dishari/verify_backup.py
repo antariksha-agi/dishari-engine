@@ -36,10 +36,18 @@ coverage           judged on the eligibility sections the compiler read
                    "not" lives in the lead-in, not the item.
 structural_sanity  no two bounds on one field contradict within an all list.
 
-Outside the five checks, a quoted sentence (leaf or needs_human_review) that
-does not appear in the document adds a quote_in_source review reason, which
-quarantines the rule: grounding and direction read the quote, so a made-up
-quote would otherwise ground its own numbers.
+Outside the five checks, review reasons quarantine the rule without failing a
+check, for what the text alone cannot settle:
+  quote_in_source       a quoted sentence does not appear in the document
+                        (grounding and direction read the quote, so a made-up
+                        quote would otherwise ground its own numbers);
+  boundary_unconfirmed  a bound's sentence has no wording saying whether the
+                        number itself qualifies ("aged 60 years", "18-40");
+  unit_mismatch         the number carries a unit the field does not use
+                        (2 hectare into acres, per month into annual) and no
+                        conversion is declared;
+  unread_exclusion      exclusion sentences sit outside the sections the
+                        compiler read, so coverage did not judge them.
 """
 
 import re
@@ -462,6 +470,84 @@ def _structural_sanity(all_lists: list) -> dict:
     return _check("structural_sanity", failures, "no contradictory bounds within an all list")
 
 
+# --- review flags: what the text cannot settle goes to a person ---------------
+# These add review reasons (the rule is quarantined) without changing the five
+# checks, so the shared contract stays as it is.
+
+def _boundary_flags(leaves: list, conversions: list) -> list:
+    """A bound whose sentence has no wording saying whether the number itself
+    qualifies ("60 years", "18-40") cannot be checked; ask a person to confirm it."""
+    flags = []
+    back = {to: frm for frm, to in conversions}
+    for leaf in leaves:
+        op, value = leaf.get("op"), leaf.get("value")
+        if op in _BOUND_OPS and _is_number(value):
+            numbers = [value]
+        elif op == "between" and isinstance(value, list) and len(value) == 2 and all(map(_is_number, value)):
+            numbers = value
+        else:
+            continue
+        cues = _cues(_normalise(leaf.get("source")))
+        present = {value for value, _ in cues}
+        for number in numbers:
+            n = Decimal(str(number))
+            source_n = n if n in present else back.get(n)
+            if source_n is None or source_n not in present:
+                continue  # not in the sentence: number grounding already reports it
+            if _cue_for(source_n, cues) is None:
+                flags.append(f"boundary_unconfirmed: {leaf.get('field')} {op} {number}: the sentence does not "
+                             f"say whether {number} itself qualifies")
+    return flags
+
+
+_UNIT_CONFLICTS = {
+    "acres": re.compile(r"^\W{0,3}(?:[a-z.]+\s+){0,1}(?:hectares?|ha)\b"),
+    "rupees_per_year": re.compile(r"^\W{0,3}(?:[a-z/.-]+\s+){0,2}(?:per\s+month|monthly|a\s+month|p\.\s?m\.?|/-?\s*p\.?m)\b"),
+    "years": re.compile(r"^\W{0,3}(?:[a-z.]+\s+){0,1}(?:months?|days?)\b"),
+}
+
+
+def _unit_flags(leaves: list, conversions: list) -> list:
+    """The number in the sentence carries a unit the field does not use (2 hectare
+    into an acres field, Rs 10,000 per month into an annual field) and no
+    conversion is declared."""
+    flags = []
+    converted = {frm for frm, _ in conversions}
+    for leaf in leaves:
+        resolved = registry._resolve(leaf.get("field"))
+        unit = resolved[0].get("unit") if resolved else None
+        pattern = _UNIT_CONFLICTS.get(unit)
+        value = leaf.get("value")
+        if pattern is None or value is None:
+            continue
+        values = value if isinstance(value, list) else [value]
+        wanted = {Decimal(str(v)) for v in values if _is_number(v)}
+        sentence = _normalise(leaf.get("source"))
+        for start, end, number in _numbers_in(sentence):
+            if number in wanted and number not in converted and pattern.match(sentence[end:end + 40]):
+                flags.append(f"unit_mismatch: {leaf.get('field')} ({unit}) takes {number} from "
+                             f"{sentence[max(0, start - 10):end + 25].strip()!r} with no declared conversion")
+    return flags
+
+
+def _unread_exclusion_flags(nodes: list, full_source: str, read_source: str) -> list:
+    """Exclusion sentences outside the sections the compiler read: coverage does
+    not judge them, so a person is told they exist."""
+    if read_source == full_source:
+        return []
+    quotes = [_collapse(node.get("source")) for node in nodes]
+    unread = [s for s in _SENTENCE_END.split(full_source)
+              if _EXCLUSION.search(s) and s not in read_source and not any(s in q for q in quotes)]
+    if not unread:
+        return []
+    shown = "; ".join(repr(s[:90]) for s in unread[:3])
+    more = f" (+{len(unread) - 3} more)" if len(unread) > 3 else ""
+    return [f"unread_exclusion: {len(unread)} exclusion sentence(s) outside the sections the compiler read: "
+            f"{shown}{more}"]
+
+
+# --- verify -----------------------------------------------------------------
+
 def verify(envelope: dict, source_text: str) -> dict:
     """Run the five checks on envelope["rule"] against source_text.
 
@@ -488,6 +574,10 @@ def verify(envelope: dict, source_text: str) -> dict:
     quotes = _quote_in_source(leaves + found["reviews"], full_source)
     if not quotes["passed"]:
         review_reasons.append(f"quote_in_source: {quotes['detail']}")
+    conversions = _declared_conversions(envelope)
+    review_reasons += _boundary_flags(leaves, conversions)
+    review_reasons += _unit_flags(leaves, conversions)
+    review_reasons += _unread_exclusion_flags(leaves + found["reviews"], full_source, source)
     review_reasons += [f"needs_human_review: {_collapse(node['needs_human_review'])}" for node in found["reviews"]]
     return {
         "status": "live" if not review_reasons else "quarantined",

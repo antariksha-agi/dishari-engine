@@ -10,6 +10,8 @@ WEL-06 (a design-set document), so 5 of the 8 come from new documents.
 Writes results/heldout_v2_v3.csv (one row per genuine rule and per mutant).
 caught   = a check fails that passed on the genuine rule (the repo's metric).
 reported = a new failure message appears that the genuine rule did not have.
+silent   = not caught, and no boundary_unconfirmed / unit_mismatch review reason
+           names the mutated field: the error would reach a reviewer unmarked.
 """
 
 import csv
@@ -74,7 +76,7 @@ def details(verification):
 
 
 def main():
-    verifiers = {"v2": load_baseline(), "v3": verify_v3}
+    verifiers = {"v2": load_baseline(), "current": verify_v3}
     rules = load_rules()
     rows = []
 
@@ -87,7 +89,7 @@ def main():
             extra = [r.split(":")[0] for r in v["review_reasons"] if r.startswith("quote_in_source")]
             rows.append({"kind": "genuine", "verifier": name, "seed": "", "rule_id": rule_id, "mutation_type": "",
                          "change": "", "status": v["status"], "failed_checks": ";".join(sorted(failed(v))),
-                         "quote_flag": "yes" if extra else "", "caught": "", "reported": ""})
+                         "quote_flag": "yes" if extra else "", "caught": "", "reported": "", "silent": ""})
             print(f"{name}  {rule_id:<7} {v['status']:<12} failed: {','.join(sorted(failed(v))) or '-'}"
                   f"{'  + quote_in_source' if extra else ''}")
 
@@ -107,17 +109,23 @@ def main():
                 v = verify(dict(envelope, rule=mutant_rule), source)
                 caught = bool(failed(v) - failed(g))
                 reported = bool(details(v) - details(g))
-                t = totals.setdefault(mtype, [0, 0, 0])
-                t[0] += 1; t[1] += caught; t[2] += reported
+                field = change.split(":", 1)[1].split()[0] if ":" in change else ""
+                flagged = any(r.startswith(("boundary_unconfirmed", "unit_mismatch"))
+                              and f" {field} " in f" {r.split(':', 1)[1]} " for r in v["review_reasons"])
+                silent = not caught and not flagged
+                t = totals.setdefault(mtype, [0, 0, 0, 0])
+                t[0] += 1; t[1] += caught; t[2] += reported; t[3] += silent
                 rows.append({"kind": "mutant", "verifier": name, "seed": seed, "rule_id": rule_id,
                              "mutation_type": mtype, "change": change, "status": v["status"],
                              "failed_checks": ";".join(sorted(failed(v))), "quote_flag": "",
-                             "caught": "yes" if caught else "no", "reported": "yes" if reported else "no"})
+                             "caught": "yes" if caught else "no", "reported": "yes" if reported else "no",
+                             "silent": "yes" if silent else "no"})
             n = sum(t[0] for t in totals.values())
             c = sum(t[1] for t in totals.values())
             r = sum(t[2] for t in totals.values())
+            q = sum(t[3] for t in totals.values())
             by = "  ".join(f"{k} {v[1]}|{v[2]}/{v[0]}" for k, v in totals.items())
-            print(f"seed {seed:<5} {name}  caught {c}/{n}  reported {r}/{n}   {by}")
+            print(f"seed {seed:<5} {name:<7} caught {c}/{n}  reported {r}/{n}  silent {q}/{n}   {by}")
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     with OUT.open("w", newline="", encoding="utf-8") as handle:
