@@ -502,4 +502,17 @@ def create_development_app() -> FastAPI:
     return create_app(development_evaluation=True)
 
 
+def create_production_app() -> FastAPI:
+    """Production app with the real compiler (Groq), verifier and source-index adapters.
+
+    Imported here, not at module top, so the default app never loads the compiler's dependencies.
+    """
+    from .adapters import compile_text, lookup_source
+    from .verify_backup import verify
+
+    return create_app(compilation=CompilationAdapters(
+        compiler=compile_text, verifier=verify, lookup_source=lookup_source,
+    ))
+
+
 app = create_app()

@@ -14,17 +14,19 @@ python -m pip install -r requirements.txt
 python -m pip install -r requirements-dev.txt
 ```
 
-Start the backend from the repository root.
+Start the backend from the repository root. The production factory wires the real compiler (Groq), verifier and source-index adapters, so `POST /compile` is enabled.
 
 ```powershell
-python -m uvicorn dishari.api:app --host 127.0.0.1 --port 8000
+python -m uvicorn dishari.api:create_production_app --factory --host 127.0.0.1 --port 8000
 ```
 
 For local development with automatic reload:
 
 ```powershell
-python -m uvicorn dishari.api:app --reload
+python -m uvicorn dishari.api:create_production_app --factory --reload
 ```
+
+**`/compile` has no authentication.** Every accepted request spends Groq tokens. Bind to `127.0.0.1` or put the server behind administrative ingress controls. `dishari.api:app` (no `--factory`) is the same API with compilation disabled: `/compile` returns 503.
 
 | Resource | Local URL |
 | --- | --- |
@@ -40,7 +42,7 @@ python -m uvicorn dishari.api:app --reload
 | --- | --- |
 | `GET /health` | Returns HTTP 200 with `{"ok":true}` for process liveness. Dependency readiness is reported by the affected routes. |
 | `GET /registry` | Returns the entire Phase 1 registry as HTTP 200 JSON. |
-| `POST /compile` | Validates `name`, `source_text`, and optional `scheme_id`. When the trusted adapters are wired, compiles, verifies, and stores the revision before returning `envelope` and `verification`. The default app currently returns 503 because the team adapters are unavailable. |
+| `POST /compile` | Validates `name`, `source_text`, and optional `scheme_id`. `scheme_id` must be a lowercase `source_id` from `sources/index.csv` (for example `fin-04`) whose `use` is `compile_now`, and `source_text` must be exactly `sources/text/<ID>.txt`; otherwise 409. Compiles, verifies, and stores the revision before returning `envelope` and `verification`. `create_production_app` enables it; the plain `dishari.api:app` returns 503. |
 | `GET /schemes` | With SQLite configured, lists all revisions as `scheme_id`, `name`, `version`, and `status`. An empty catalog returns `[]`. |
 | `GET /schemes/{scheme_id}` | Returns `envelope`, `verification`, and `source_text` for the latest stored revision. An absent scheme returns 404. |
 | `POST /evaluate` | Uses the latest stored live revision, validates registered facts, calls the pure evaluator, and stores the privacy-safe result before returning `verdict`, `decided_by`, `missing`, and `info`. The latest quarantined revision returns 409. |
@@ -310,17 +312,17 @@ An evaluation request may omit unknown facts. Do not send `null`, a derived age,
 
 ### Deployment handoff
 
-Use Python 3.12 and the pinned runtime requirements. Put the SQLite file on a private, writable persistent local disk and set `DATABASE_URL` to that absolute file URL. Inject `FACTS_SALT` and the compiler's `GROQ_API_KEY` using the deployment secret manager. Set `ALLOWED_ORIGINS` to Debalina's exact deployed origins. The backend reads the process environment. It does not automatically load `.env`.
+Use Python 3.12 and the pinned runtime requirements. Put the SQLite file on a private, writable persistent local disk and set `DATABASE_URL` to that absolute file URL. Inject `FACTS_SALT` and the compiler's `GROQ_API_KEY` using the deployment secret manager. Set `ALLOWED_ORIGINS` to Debalina's exact deployed origins. The backend reads the process environment. The compiler adapter also loads `GROQ_API_KEY` from a repository-root `.env` when one exists; process environment values take precedence.
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt -r requirements-dev.txt
 # Set DATABASE_URL to the selected persistent local file URL before initialization.
 python -c "from dishari.db import Database; Database().init_db()"
-python -m uvicorn dishari.api:app --host 127.0.0.1 --port 8000
+python -m uvicorn dishari.api:create_production_app --factory --host 127.0.0.1 --port 8000
 ```
 
-Open [Swagger](http://127.0.0.1:8000/docs). The production start command enables database-backed routes once configured. Switch to a team deployment factory with the real adapters when they are available. Keep `/compile` behind administrative ingress controls before enabling it. CORS only controls browser origins. Shared-contract approval, source-index adapter wiring, team module wiring, and administrative authorization remain deployment blockers.
+Open [Swagger](http://127.0.0.1:8000/docs). The production factory enables database-backed routes once configured and wires the real adapters. `/compile` has no authentication: keep it behind administrative ingress controls before exposing the server. CORS only controls browser origins. Shared-contract approval and administrative authorization for `/compile` remain deployment blockers.
 
 Run the isolated integration demonstration with the current virtual environment. It uses a temporary file and synthetic test adapters.
 
