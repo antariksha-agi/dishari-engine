@@ -249,6 +249,7 @@ def test_swagger_and_openapi_match_the_endpoint_contract(client):
         "/review/queue": "get",
         "/schemes/{scheme_id}/{version}/approve": "post",
         "/schemes/{scheme_id}/{version}/reject": "post",
+        "/compare": "post",
     }
     assert {path: list(operations) for path, operations in paths.items()} == {
         path: [method] for path, method in methods.items()
@@ -266,7 +267,9 @@ def test_swagger_and_openapi_match_the_endpoint_contract(client):
             assert statuses["422"]["content"]["application/json"]["schema"] == model_ref
 
     schemas = definition["components"]["schemas"]
-    for path, request_model in (("/compile", "CompileRequest"), ("/evaluate", "EvaluateRequest")):
+    for path, request_model in (
+        ("/compile", "CompileRequest"), ("/evaluate", "EvaluateRequest"), ("/compare", "CompareRequest"),
+    ):
         body = paths[path]["post"]["requestBody"]["content"]["application/json"]
         assert body["schema"] == {"$ref": f"#/components/schemas/{request_model}"}
         assert schemas[request_model]["examples"]
