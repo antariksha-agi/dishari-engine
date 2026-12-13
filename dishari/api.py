@@ -14,11 +14,12 @@ from fastapi import APIRouter, Body, FastAPI, Path as PathParameter, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, StrictStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.responses import Response
 
+from .compare import InvalidRowsError, compare
 from .compilation import CompilationAdapters, CompilationError, prepare_compilation
 from .db import (
     Database, DatabaseConfigurationError, DatabaseDeadlineError, DatabaseError,
@@ -71,6 +72,32 @@ class EvaluateRequest(BaseModel):
             "social_category": "SC",
             "annual_family_income": 200000,
         },
+        "evaluation_date": "2026-11-29",
+    }]})
+
+    @field_validator("evaluation_date", mode="before")
+    @classmethod
+    def validate_evaluation_date(cls, value: Any) -> date:
+        return parse_evaluation_date(value)
+
+
+class SchemeVersionRef(BaseModel):
+    scheme_id: StrictStr
+    version: StrictInt = Field(gt=0)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class CompareRequest(BaseModel):
+    scheme_a: SchemeVersionRef
+    scheme_b: SchemeVersionRef
+    rows: list[Any]
+    evaluation_date: date
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
+        "scheme_a": {"scheme_id": "apy", "version": 1},
+        "scheme_b": {"scheme_id": "apy", "version": 2},
+        "rows": [{"id": "applicant-1", "facts": {"dob": "1984-05-01", "indian_citizen": True}}],
         "evaluation_date": "2026-11-29",
     }]})
 
@@ -200,6 +227,9 @@ FIELD_ERRORS = {
     "evaluation_date": "evaluation_date must be a valid date in YYYY-MM-DD format.",
     "reviewer": "reviewer must be nonempty text.",
     "reason": "reason must be nonempty text.",
+    "scheme_a": "scheme_a must be an object with scheme_id and a positive integer version.",
+    "scheme_b": "scheme_b must be an object with scheme_id and a positive integer version.",
+    "rows": "rows must be a list of {id, facts} objects.",
 }
 PATH_ERRORS = {"version": "version must be a positive integer."}
 HTTP_ERRORS = {404: "Route not found.", 405: "HTTP method not allowed."}
@@ -424,6 +454,56 @@ def evaluate_scheme(
     return result
 
 
+@production_router.post(
+    "/compare", response_model=dict[str, Any],
+    responses={
+        **NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES,
+        409: {"model": ErrorResponse, "description": "A requested revision is quarantined."},
+    },
+    summary="Compare two stored revisions over the same applicants",
+)
+def compare_schemes(body: CompareRequest, request: Request) -> dict | JSONResponse:
+    """Evaluate each row under two exact revisions and report verdict changes and the rule diff.
+
+    Analysis, not a decision: nothing is stored. Revisions awaiting approval or rejected may be
+    compared (shadow runs need candidates); quarantined revisions are refused.
+    """
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        stored = []
+        for ref in (body.scheme_a, body.scheme_b):
+            scheme = database.get_scheme(ref.scheme_id, ref.version, with_review=True)
+            if scheme is None:
+                return error_response(404, f"Scheme not found: {ref.scheme_id} version {ref.version}.")
+            if scheme["review_state"] == "quarantined":
+                return error_response(
+                    409, f"Scheme {ref.scheme_id} version {ref.version} is quarantined by the verifier.")
+            stored.append(scheme)
+        evaluate = build_evaluator(load_registry())
+        result = compare(stored[0]["envelope"], stored[1]["envelope"], body.rows,
+                         body.evaluation_date.isoformat(), evaluator=evaluate)
+    except InvalidSchemeRecordError:
+        return error_response(422, "Scheme identifier is invalid.")
+    except (InvalidRowsError, InvalidApplicantInput) as exc:
+        return error_response(422, str(exc))
+    except RegistryLoadError:
+        return error_response(503, "Fact registry is unavailable.")
+    except UnsupportedRuleError:
+        LOGGER.error("A stored scheme rule could not be compared.")
+        return error_response(500, "Stored scheme rule is unsupported.")
+    except DatabaseError as exc:
+        return _database_error(exc)
+    return {
+        **result,
+        "scheme_a": {"scheme_id": stored[0]["scheme_id"], "version": stored[0]["version"],
+                     "review_state": stored[0]["review_state"]},
+        "scheme_b": {"scheme_id": stored[1]["scheme_id"], "version": stored[1]["version"],
+                     "review_state": stored[1]["review_state"]},
+    }
+
+
 def _not_approved(review_state: str, reviewer: str | None) -> JSONResponse:
     if review_state == "quarantined":
         return error_response(409, "Scheme is not live: quarantined by the verifier.")
@@ -591,7 +671,7 @@ def create_app(
             # Keep exception messages and request data out of logs and API responses.
             LOGGER.error("Unexpected error while handling an API request.")
             response = error_response(500, "An unexpected server error occurred.")
-        if request.url.path == "/evaluate":
+        if request.url.path in ("/evaluate", "/compare"):
             response.headers["Cache-Control"] = "no-store"
         return response
 
