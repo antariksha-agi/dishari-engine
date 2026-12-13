@@ -57,6 +57,10 @@ def store(database, record):
     return database.save_scheme(**record, source_use="compile_now")
 
 
+def approve(database, scheme_id=SCHEME, version=1):
+    return database.decide(scheme_id, version, reviewer="Synthetic Officer", decision="approved")
+
+
 @pytest.fixture
 def database(tmp_path):
     database = db.Database(url(tmp_path / "dishari.sqlite3"), facts_salt=TEST_SALT)
@@ -66,7 +70,9 @@ def database(tmp_path):
 
 @pytest.fixture
 def live(database):
-    return store(database, scheme_record())
+    stored = store(database, scheme_record())
+    approve(database)
+    return stored
 
 
 def test_explicit_initialization_and_schema_constraints(tmp_path, monkeypatch):
@@ -349,6 +355,10 @@ def test_evaluations_stay_with_exact_revision_when_latest_is_quarantined(databas
     assert database.list_evaluations(SCHEME, 2) == []
     newest = store(database, scheme_record(version=3))
     newest_result = evaluate(FACTS, newest["envelope"], DATE)
+    with pytest.raises(db.SchemeNotApprovedError) as refused:
+        database.save_evaluation(SCHEME, 3, DATE, FACTS, newest_result)
+    assert refused.value.review_state == "awaiting_approval"
+    approve(database, version=3)
     second = database.save_evaluation(SCHEME, 3, DATE, FACTS, newest_result)
     assert [row["id"] for row in database.list_evaluations(SCHEME)] == [first, second]
     assert [row["id"] for row in database.list_evaluations()] == [first, second]
@@ -421,6 +431,7 @@ def test_closed_scheme_evidence_is_rebuilt_from_trusted_window(database):
     record = scheme_record()
     record["envelope"]["valid_to"] = "2026-11-28"
     store(database, record)
+    approve(database)
     result = evaluate({}, record["envelope"], DATE)
     identifier = database.save_evaluation(SCHEME, 1, DATE, {}, result)
     assert database.get_evaluation(identifier)["decided_by"] == result["decided_by"]
@@ -437,6 +448,7 @@ def test_scholarship_evidence_keeps_the_full_stored_source(database):
     record = scheme_record(example["scheme_id"])
     record["envelope"] = {**example, "source_hash": SOURCE_HASH}
     store(database, record)
+    approve(database, example["scheme_id"])
     result = evaluate(facts, record["envelope"], DATE)
     full_leaf = example["rule"]["all"][2]["any"][1]
     assert result["decided_by"][0]["source"] == full_leaf["source"]
@@ -457,6 +469,7 @@ def test_privacy_round_trip_and_on_disk_inspection(tmp_path, caplog):
         {"field": "prior_govt_subsidy", "op": "is_true", "source": "Synthetic subsidy condition."},
     ]
     live = store(database, scheme_record(rule={"all": [*leaves[:-1], {"not": leaves[-1]}]}))
+    approve(database)
     facts = {
         "dob": "2003-06-17", INCOME: 219731, "social_category": "ST",
         "issued_on.income_certificate": "2026-06-17", "prior_govt_subsidy": False,

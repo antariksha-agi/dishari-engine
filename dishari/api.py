@@ -22,7 +22,8 @@ from starlette.responses import Response
 from .compilation import CompilationAdapters, CompilationError, prepare_compilation
 from .db import (
     Database, DatabaseConfigurationError, DatabaseDeadlineError, DatabaseError,
-    DuplicateSchemeVersionError, InvalidSchemeRecordError, SchemeNotFoundError,
+    DuplicateReviewError, DuplicateSchemeVersionError, InvalidReviewError, InvalidSchemeRecordError,
+    SchemeNotApprovedError, SchemeNotFoundError, SchemeNotReviewableError,
 )
 from .evaluate import (
     InvalidApplicantInput, UnsupportedRuleError, build_evaluator, parse_evaluation_date,
@@ -79,6 +80,31 @@ class EvaluateRequest(BaseModel):
         return parse_evaluation_date(value)
 
 
+def _nonempty_text(value: str) -> str:
+    if not value.strip() or "\x00" in value:
+        raise ValueError("Provide nonempty text.")
+    value.encode("utf-8")
+    return value
+
+
+class ApproveRequest(BaseModel):
+    reviewer: StrictStr
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"reviewer": "Officer A. Sen"}]})
+
+    _reviewer = field_validator("reviewer")(_nonempty_text)
+
+
+class RejectRequest(ApproveRequest):
+    reason: StrictStr
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
+        "reviewer": "Officer A. Sen", "reason": "Income limit does not match the gazette notification.",
+    }]})
+
+    _reason = field_validator("reason")(_nonempty_text)
+
+
 class ErrorResponse(BaseModel):
     error: str
 
@@ -88,15 +114,30 @@ class CompilationResponse(BaseModel):
     verification: dict[str, Any]
 
 
+ReviewState = Literal["quarantined", "awaiting_approval", "approved", "rejected"]
+
+
 class SchemeSummary(BaseModel):
     scheme_id: str
     name: str
     version: int
     status: Literal["live", "quarantined"]
+    review_state: ReviewState
 
 
 class SchemeDetails(CompilationResponse):
     source_text: str
+    version: int
+    review_state: ReviewState
+
+
+class ReviewDecision(BaseModel):
+    scheme_id: str
+    version: int
+    reviewer: str
+    decision: Literal["approved", "rejected"]
+    reason: str | None
+    decided_at: str
 
 
 class DecisionLeaf(BaseModel):
@@ -157,7 +198,10 @@ FIELD_ERRORS = {
     "scheme_id": "scheme_id must be a string.",
     "facts": "facts must be a JSON object.",
     "evaluation_date": "evaluation_date must be a valid date in YYYY-MM-DD format.",
+    "reviewer": "reviewer must be nonempty text.",
+    "reason": "reason must be nonempty text.",
 }
+PATH_ERRORS = {"version": "version must be a positive integer."}
 HTTP_ERRORS = {404: "Route not found.", 405: "HTTP method not allowed."}
 router = APIRouter()
 production_router = APIRouter()
@@ -304,7 +348,7 @@ def list_schemes(request: Request) -> list[dict] | JSONResponse:
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
-        return database.list_schemes()
+        return database.list_schemes(with_review=True)
     except DatabaseError as exc:
         return _database_error(exc)
 
@@ -316,12 +360,12 @@ def list_schemes(request: Request) -> list[dict] | JSONResponse:
 def get_scheme(
     request: Request, scheme_id: str = PathParameter(description="Identifier of the government scheme."),
 ) -> dict | JSONResponse:
-    """Return the latest stored revision, including quarantined records."""
+    """Return the latest stored revision, including quarantined records, with its review_state."""
     database = request.app.state.database
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
-        stored = database.get_scheme(scheme_id)
+        stored = database.get_scheme(scheme_id, with_review=True)
     except InvalidSchemeRecordError:
         return error_response(422, "Scheme identifier is invalid.")
     except DatabaseError as exc:
@@ -335,26 +379,28 @@ def get_scheme(
     "/evaluate", response_model=EvaluationResponse, response_model_exclude_unset=True,
     responses={
         **NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES,
-        409: {"model": ErrorResponse, "description": "The latest stored scheme revision is not live."},
+        409: {"model": ErrorResponse, "description":
+              "The latest revision is quarantined, awaiting officer approval, or rejected."},
     },
 )
 def evaluate_scheme(
     body: Annotated[EvaluateRequest, Body(openapi_examples=DEVELOPMENT_EXAMPLES)], request: Request,
 ) -> dict | JSONResponse:
-    """Evaluate the latest live revision and store privacy-safe evidence before responding.
+    """Evaluate the latest revision, if verifier-passed and officer-approved, and store evidence.
 
     Eligible, not_eligible, and insufficient_data are all successful evaluations.
-    A quarantined latest revision returns 409 even if a prior revision was live.
+    A latest revision that is quarantined, awaiting approval, or rejected returns 409,
+    even if a prior revision was approved: there is no fallback to older rules.
     """
     database = request.app.state.database
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
-        stored = database.get_scheme(body.scheme_id)
+        stored = database.get_scheme(body.scheme_id, with_review=True)
         if stored is None:
             return error_response(404, "Scheme not found.")
-        if stored["status"] != "live":
-            return error_response(409, "Scheme is not live.")
+        if stored["review_state"] != "approved":
+            return _not_approved(stored["review_state"], stored["reviewer"])
         evaluation_date = body.evaluation_date.isoformat()
         evaluate = build_evaluator(load_registry())
         result = evaluate(body.facts, stored["envelope"], evaluation_date)
@@ -365,6 +411,9 @@ def evaluate_scheme(
         return error_response(422, str(exc))
     except SchemeNotFoundError:
         return error_response(404, "Scheme not found.")
+    except SchemeNotApprovedError as exc:
+        # A decision can land between the read above and the write; the database re-checks.
+        return _not_approved(exc.review_state, exc.reviewer)
     except RegistryLoadError:
         return error_response(503, "Fact registry is unavailable.")
     except UnsupportedRuleError:
@@ -373,6 +422,81 @@ def evaluate_scheme(
     except DatabaseError as exc:
         return _database_error(exc)
     return result
+
+
+def _not_approved(review_state: str, reviewer: str | None) -> JSONResponse:
+    if review_state == "quarantined":
+        return error_response(409, "Scheme is not live: quarantined by the verifier.")
+    if review_state == "rejected":
+        return error_response(409, f"Scheme is not live: rejected by {reviewer}.")
+    return error_response(409, "Scheme is not live: awaiting officer approval.")
+
+
+@production_router.get(
+    "/review/queue", response_model=list[SchemeSummary], responses=SERVICE_RESPONSES,
+    summary="List revisions awaiting officer approval",
+)
+def review_queue(request: Request) -> list[dict] | JSONResponse:
+    """Verifier-passed revisions that no officer has approved or rejected yet."""
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        return database.review_queue()
+    except DatabaseError as exc:
+        return _database_error(exc)
+
+
+REVIEW_RESPONSES = {
+    **NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES,
+    409: {"model": ErrorResponse, "description": "Revision is quarantined or already has a decision."},
+}
+
+
+def _record_decision(
+    request: Request, scheme_id: str, version: int, decision: str, reviewer: str, reason: str | None,
+) -> dict | JSONResponse:
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        return database.decide(scheme_id, version, reviewer=reviewer, decision=decision, reason=reason)
+    except InvalidReviewError:
+        return error_response(422, "Officer decision is invalid.")
+    except SchemeNotFoundError:
+        return error_response(404, "Scheme not found.")
+    except SchemeNotReviewableError:
+        return error_response(409, "Quarantined revisions cannot be approved or rejected.")
+    except DuplicateReviewError:
+        return error_response(409, "Scheme revision already has an officer decision.")
+    except DatabaseError as exc:
+        return _database_error(exc)
+
+
+SchemeIdPath = Annotated[str, PathParameter(description="Identifier of the government scheme.")]
+VersionPath = Annotated[int, PathParameter(gt=0, description="Exact scheme revision number.")]
+
+
+@production_router.post(
+    "/schemes/{scheme_id}/{version}/approve", response_model=ReviewDecision, responses=REVIEW_RESPONSES,
+    summary="Approve a verifier-passed revision",
+)
+def approve_scheme(
+    body: ApproveRequest, request: Request, scheme_id: SchemeIdPath, version: VersionPath,
+) -> dict | JSONResponse:
+    """A named officer approves this exact revision. Only then can /evaluate use it. Final."""
+    return _record_decision(request, scheme_id, version, "approved", body.reviewer, None)
+
+
+@production_router.post(
+    "/schemes/{scheme_id}/{version}/reject", response_model=ReviewDecision, responses=REVIEW_RESPONSES,
+    summary="Reject a verifier-passed revision",
+)
+def reject_scheme(
+    body: RejectRequest, request: Request, scheme_id: SchemeIdPath, version: VersionPath,
+) -> dict | JSONResponse:
+    """A named officer rejects this exact revision with a reason. Final; recompile to retry."""
+    return _record_decision(request, scheme_id, version, "rejected", body.reviewer, body.reason)
 
 
 def evaluate_development_scheme(
@@ -447,6 +571,8 @@ def create_app(
                 field = location[1]
                 message = f"{field} is required." if issue["type"] == "missing" else FIELD_ERRORS[field]
                 return error_response(422, message)
+            if len(location) == 2 and location[0] == "path" and location[1] in PATH_ERRORS:
+                return error_response(422, PATH_ERRORS[location[1]])
         return error_response(422, "Request body must be a valid JSON object.")
 
     @application.exception_handler(HTTPException)
