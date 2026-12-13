@@ -228,7 +228,7 @@ def test_cors_preflights(monkeypatch):
     assert "access-control-allow-origin" not in denied.headers
 
 
-def test_swagger_and_openapi_match_the_six_endpoint_contract(client):
+def test_swagger_and_openapi_match_the_endpoint_contract(client):
     swagger = client.get("/docs")
     assert swagger.status_code == 200
     assert "Swagger UI" in swagger.text
@@ -246,6 +246,9 @@ def test_swagger_and_openapi_match_the_six_endpoint_contract(client):
         "/schemes": "get",
         "/schemes/{scheme_id}": "get",
         "/evaluate": "post",
+        "/review/queue": "get",
+        "/schemes/{scheme_id}/{version}/approve": "post",
+        "/schemes/{scheme_id}/{version}/reject": "post",
     }
     assert {path: list(operations) for path, operations in paths.items()} == {
         path: [method] for path, method in methods.items()

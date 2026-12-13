@@ -66,6 +66,20 @@ def compile_scheme(client, **changes):
     return client.post("/compile", json={"name": NAME, "source_text": SOURCE, "scheme_id": SCHEME, **changes})
 
 
+REVIEWER = "Synthetic Officer"
+
+
+def compile_approved(client, **changes):
+    """Compile, then have a named officer approve the new revision so /evaluate may use it."""
+    response = compile_scheme(client, **changes)
+    assert response.status_code == 200
+    envelope = response.json()["envelope"]
+    decision = client.post(f"/schemes/{envelope['scheme_id']}/{envelope['version']}/approve",
+                           json={"reviewer": REVIEWER})
+    assert decision.status_code == 200, decision.text
+    return response
+
+
 def evaluate_scheme(client, facts, *, scheme_id=SCHEME, date=DATE, **extras):
     return client.post("/evaluate", json={"scheme_id": scheme_id, "facts": facts, "evaluation_date": date, **extras})
 
@@ -86,15 +100,16 @@ def test_full_workflow_lists_details_and_persists_the_three_verdicts(configured_
     client = configured_app
     assert client.get("/schemes").json() == []
     assert client.get("/schemes/unknown").status_code == 404
-    compiled = compile_scheme(client)
-    assert compiled.status_code == 200
+    compiled = compile_approved(client)
     expected = {"envelope": synthetic_compiler(SOURCE, SCHEME)}
     expected["verification"] = synthetic_verifier(expected["envelope"], SOURCE)
     assert compiled.json() == expected
     assert client.get("/schemes").json() == [
-        {"scheme_id": SCHEME, "name": NAME, "version": 1, "status": "live"},
+        {"scheme_id": SCHEME, "name": NAME, "version": 1, "status": "live", "review_state": "approved"},
     ]
-    assert client.get(f"/schemes/{SCHEME}").json() == {**expected, "source_text": SOURCE}
+    assert client.get(f"/schemes/{SCHEME}").json() == {
+        **expected, "source_text": SOURCE, "version": 1, "review_state": "approved",
+    }
 
     for facts, verdict in (
         ({**BASE_FACTS, "annual_family_income": 219731}, "eligible"),
@@ -135,8 +150,7 @@ def test_optional_id_and_async_adapter_interfaces(database):
 
     adapters = CompilationAdapters(compiler, verifier, lookup)
     with TestClient(api.create_app(database=database, compilation=adapters)) as client:
-        response = client.post("/compile", json={"name": NAME, "source_text": SOURCE})
-        assert response.status_code == 200
+        response = compile_approved(client, scheme_id=None)
         assert response.json()["envelope"]["scheme_id"] == SCHEME
         assert calls == [("compile", SOURCE, SCHEME), ("verify", 1, SOURCE)]
         assert evaluate_scheme(client, BASE_FACTS).status_code == 200
@@ -158,10 +172,12 @@ def test_quarantine_preserves_verification_and_latest_never_falls_back(database,
         assert second.json()["envelope"]["version"] == 2
         assert second.json()["verification"] == synthetic_verifier(second.json()["envelope"], SOURCE, failed=True)
         assert [row["version"] for row in client.get("/schemes").json()] == [2, 1]
-        assert client.get(f"/schemes/{SCHEME}").json() == {**second.json(), "source_text": SOURCE}
+        assert client.get(f"/schemes/{SCHEME}").json() == {
+            **second.json(), "source_text": SOURCE, "version": 2, "review_state": "quarantined",
+        }
         monkeypatch.setattr(api, "build_evaluator", lambda _: pytest.fail("Invoked evaluator for quarantined revision."))
         response = evaluate_scheme(client, {**BASE_FACTS, "annual_family_income": 200000})
-        assert (response.status_code, response.json()) == (409, {"error": "Scheme is not live."})
+        assert (response.status_code, response.json()) == (409, {"error": "Scheme is not live: quarantined by the verifier."})
         assert database.list_evaluations() == []
         assert database.get_scheme(SCHEME, 1)["status"] == "live"
 
@@ -351,7 +367,7 @@ def test_concurrent_compilers_cannot_overwrite_verified_revision(database):
 @pytest.mark.parametrize("operation", ["save_scheme", "list_schemes", "save_evaluation"])
 def test_database_failures_are_sanitized_without_partial_results(configured_app, database, monkeypatch, caplog, operation):
     if operation != "save_scheme":
-        assert compile_scheme(configured_app).status_code == 200
+        compile_approved(configured_app)
 
     def fail(*args, **kwargs):
         raise db.DatabaseOperationError(TEST_SECRET)
@@ -380,7 +396,7 @@ def test_database_failures_are_sanitized_without_partial_results(configured_app,
     ],
 )
 def test_invalid_applicant_does_not_persist(configured_app, database, caplog, facts, day, message):
-    assert compile_scheme(configured_app).status_code == 200
+    compile_approved(configured_app)
     response = evaluate_scheme(configured_app, facts, date=day)
     assert (response.status_code, response.json()) == (422, {"error": message})
     assert database.list_evaluations() == []
@@ -397,10 +413,10 @@ def test_unknown_scheme_and_caller_supplied_result_are_rejected(configured_app, 
 
 
 def test_unsupported_stored_rule_does_not_persist(configured_app, database, monkeypatch):
-    assert compile_scheme(configured_app).status_code == 200
-    stored = database.get_scheme(SCHEME)
+    compile_approved(configured_app)
+    stored = database.get_scheme(SCHEME, with_review=True)
     stored["envelope"]["rule"] = {"needs_human_review": "Synthetic concern.", "source": "Synthetic source."}
-    monkeypatch.setattr(database, "get_scheme", lambda _: stored)
+    monkeypatch.setattr(database, "get_scheme", lambda *_, **__: stored)
     response = evaluate_scheme(configured_app, {})
     assert (response.status_code, response.json()) == (500, {"error": "Stored scheme rule is unsupported."})
     assert database.list_evaluations() == []
@@ -436,7 +452,7 @@ def test_temporal_and_preference_results_persist_only_trusted_evidence(database,
     if issued is not None:
         facts["issued_on.income_certificate"] = issued
     with TestClient(api.create_app(database=database, compilation=replace(synthetic_adapters(), compiler=compiler))) as client:
-        assert compile_scheme(client).status_code == 200
+        compile_approved(client)
         response = evaluate_scheme(client, facts, date=date)
         assert response.status_code == 200
         result = response.json()
@@ -456,7 +472,7 @@ def test_discretion_persists_insufficient_data_without_info_or_missing(database)
         return envelope
 
     with TestClient(api.create_app(database=database, compilation=replace(synthetic_adapters(), compiler=compiler))) as client:
-        assert compile_scheme(client).status_code == 200
+        compile_approved(client)
         response = evaluate_scheme(client, {})
         assert response.status_code == 200
         assert response.json() == {
@@ -492,8 +508,9 @@ def test_listing_orders_multiple_scheme_ids_and_excludes_internal_columns(config
     result = configured_app.get("/schemes")
     assert result.status_code == 200
     assert result.json() == [
-        {"scheme_id": other_id, "name": "Second synthetic scheme", "version": 1, "status": "live"},
-        {"scheme_id": SCHEME, "name": NAME, "version": 1, "status": "live"},
+        {"scheme_id": other_id, "name": "Second synthetic scheme", "version": 1, "status": "live",
+         "review_state": "awaiting_approval"},
+        {"scheme_id": SCHEME, "name": NAME, "version": 1, "status": "live", "review_state": "awaiting_approval"},
     ]
 
 
@@ -502,7 +519,7 @@ def test_missing_fact_salt_never_returns_an_unsaved_verdict(monkeypatch, tmp_pat
     monkeypatch.delenv("FACTS_SALT", raising=False)
     database = db.Database(f"sqlite:///{quote(path.as_posix(), safe='/:')}")
     with TestClient(api.create_app(database=database, compilation=synthetic_adapters())) as client:
-        assert compile_scheme(client).status_code == 200
+        compile_approved(client)
         response = evaluate_scheme(client, BASE_FACTS)
         assert (response.status_code, response.json()) == (503, {"error": "Database configuration is unavailable."})
     assert database.list_evaluations() == []
@@ -519,7 +536,7 @@ def test_valid_boolean_and_date_evidence_is_returned_but_values_are_not_stored(d
 
     facts = {"dob": "2004-07-17", "prior_govt_subsidy": False}
     with TestClient(api.create_app(database=database, compilation=replace(synthetic_adapters(), compiler=compiler))) as client:
-        assert compile_scheme(client).status_code == 200
+        compile_approved(client)
         response = evaluate_scheme(client, facts)
         assert response.status_code == 200
         assert response.json() == {

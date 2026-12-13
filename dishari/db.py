@@ -52,6 +52,27 @@ class InvalidEvaluationRecordError(DatabaseError):
     """The returned evaluation or its inputs cannot be safely stored."""
 
 
+class InvalidReviewError(DatabaseError):
+    """An officer decision is missing its reviewer, decision, or rejection reason."""
+
+
+class SchemeNotReviewableError(DatabaseError):
+    """Only verifier-passed (live) revisions can receive an officer decision."""
+
+
+class DuplicateReviewError(DatabaseError):
+    """The revision already has an officer decision. Decisions are final."""
+
+
+class SchemeNotApprovedError(DatabaseError):
+    """The revision cannot decide applicants: it is quarantined, awaiting approval, or rejected."""
+
+    def __init__(self, review_state: str, reviewer: str | None = None) -> None:
+        self.review_state = review_state
+        self.reviewer = reviewer
+        super().__init__(f"Scheme revision is {review_state}.")
+
+
 _SCHEMES_SQL = """
 CREATE TABLE IF NOT EXISTS schemes (
     scheme_id TEXT NOT NULL CHECK (length(trim(scheme_id)) > 0),
@@ -84,7 +105,30 @@ CREATE TABLE IF NOT EXISTS evaluations (
 _EVALUATION_INDEX_SQL = """
 CREATE INDEX IF NOT EXISTS evaluations_scheme_version_idx ON evaluations (scheme_id, version)
 """
-_SCHEMA = (_SCHEMES_SQL, _EVALUATIONS_SQL, _EVALUATION_INDEX_SQL)
+# One final officer decision per revision. Whether the revision is live is enforced in decide(),
+# inside the same write transaction, because a CHECK constraint cannot read another table.
+_APPROVALS_SQL = """
+CREATE TABLE IF NOT EXISTS approvals (
+    scheme_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    reviewer TEXT NOT NULL CHECK (length(trim(reviewer)) > 0),
+    decision TEXT NOT NULL CHECK (decision IN ('approved', 'rejected')),
+    reason TEXT CHECK (decision = 'approved' OR (reason IS NOT NULL AND length(trim(reason)) > 0)),
+    decided_at TEXT NOT NULL,
+    PRIMARY KEY (scheme_id, version),
+    FOREIGN KEY (scheme_id, version) REFERENCES schemes (scheme_id, version)
+)
+"""
+_SCHEMA = (_SCHEMES_SQL, _EVALUATIONS_SQL, _EVALUATION_INDEX_SQL, _APPROVALS_SQL)
+REVIEW_STATES = ("quarantined", "awaiting_approval", "approved", "rejected")
+# review_state is derived, never stored, so it cannot disagree with the two tables it reads.
+_REVIEW_SELECT = """
+SELECT s.*, a.reviewer AS reviewer, a.reason AS review_reason,
+       CASE WHEN s.status = 'quarantined' THEN 'quarantined'
+            WHEN a.decision IS NULL THEN 'awaiting_approval'
+            ELSE a.decision END AS review_state
+FROM schemes AS s LEFT JOIN approvals AS a ON a.scheme_id = s.scheme_id AND a.version = s.version
+"""
 _CHECKS = frozenset({"schema", "number_grounding", "direction", "coverage", "structural_sanity"})
 _VERDICTS = frozenset({"eligible", "not_eligible", "insufficient_data"})
 _OPERATORS = frozenset({"eq", "in", "not_in", "lt", "lte", "gt", "gte", "between", "is_true", "issued_within"})
@@ -212,7 +256,7 @@ def _sql_signature(sql: str) -> str:
 def _check_schema(connection: sqlite3.Connection, *, allow_missing: bool = False) -> None:
     definitions = connection.execute(
         """SELECT sql FROM sqlite_master
-           WHERE name IN ('schemes', 'evaluations', 'evaluations_scheme_version_idx')"""
+           WHERE name IN ('schemes', 'evaluations', 'evaluations_scheme_version_idx', 'approvals')"""
     )
     observed = {_sql_signature(row[0]) for row in definitions if row[0] is not None}
     expected = {_sql_signature(sql) for sql in _SCHEMA}
@@ -473,17 +517,23 @@ class Database:
             ).fetchone()
             return _decode_row(row, "envelope", "verification")
 
-    def get_scheme(self, scheme_id: str, version: int | None = None) -> dict | None:
-        """Return an exact or latest stored revision with decoded JSON, or None."""
+    def get_scheme(
+        self, scheme_id: str, version: int | None = None, *, with_review: bool = False,
+    ) -> dict | None:
+        """Return an exact or latest stored revision with decoded JSON, or None.
+
+        with_review adds review_state, reviewer and review_reason from the approvals table.
+        """
         _require_identity(scheme_id, version, InvalidSchemeRecordError, _BAD_SCHEME)
+        select = _REVIEW_SELECT if with_review else "SELECT s.* FROM schemes AS s"
         with self._connection() as connection:
             if version is None:
                 row = connection.execute(
-                    "SELECT * FROM schemes WHERE scheme_id = ? ORDER BY version DESC LIMIT 1", (scheme_id,),
+                    f"{select} WHERE s.scheme_id = ? ORDER BY s.version DESC LIMIT 1", (scheme_id,),
                 ).fetchone()
             else:
                 row = connection.execute(
-                    "SELECT * FROM schemes WHERE scheme_id = ? AND version = ?", (scheme_id, version),
+                    f"{select} WHERE s.scheme_id = ? AND s.version = ?", (scheme_id, version),
                 ).fetchone()
             return None if row is None else _decode_row(row, "envelope", "verification")
 
@@ -492,11 +542,57 @@ class Database:
         scheme = self.get_scheme(scheme_id)
         return None if scheme is None else scheme["version"]
 
-    def list_schemes(self) -> list[dict]:
+    def list_schemes(self, *, with_review: bool = False) -> list[dict]:
         """List all revisions by scheme ID ascending and version descending."""
+        select = _REVIEW_SELECT if with_review else "SELECT s.* FROM schemes AS s"
         with self._connection() as connection:
-            rows = connection.execute("SELECT * FROM schemes ORDER BY scheme_id, version DESC")
+            rows = connection.execute(f"{select} ORDER BY s.scheme_id, s.version DESC")
             return [_decode_row(row, "envelope", "verification") for row in rows]
+
+    def review_queue(self) -> list[dict]:
+        """Verifier-passed revisions with no officer decision yet, oldest compilation first."""
+        with self._connection() as connection:
+            rows = connection.execute(
+                f"""{_REVIEW_SELECT} WHERE s.status = 'live' AND a.decision IS NULL
+                    ORDER BY s.compiled_at, s.scheme_id, s.version"""
+            )
+            return [_decode_row(row, "envelope", "verification") for row in rows]
+
+    def decide(
+        self, scheme_id: str, version: int, *, reviewer: str, decision: str,
+        reason: str | None = None, decided_at: str | None = None,
+    ) -> dict:
+        """Record one final officer decision for an exact live revision and return it."""
+        _require_identity(scheme_id, version, InvalidReviewError, "Scheme identity is invalid.")
+        timestamp = datetime.now(UTC).isoformat() if decided_at is None else decided_at
+        if (
+            not _positive_int(version) or not _is_text(reviewer) or not reviewer.strip()
+            or decision not in ("approved", "rejected") or not _is_timestamp(timestamp)
+            or (reason is not None and not _is_text(reason))
+            or (decision == "rejected" and (reason is None or not reason.strip()))
+        ):
+            raise InvalidReviewError("Officer decision is invalid.")
+        with self._connection(write=True) as connection:
+            row = connection.execute(
+                "SELECT status FROM schemes WHERE scheme_id = ? AND version = ?", (scheme_id, version),
+            ).fetchone()
+            if row is None:
+                raise SchemeNotFoundError("Scheme version was not found.")
+            if row["status"] != "live":
+                raise SchemeNotReviewableError("Only verifier-passed revisions can be reviewed.")
+            try:
+                connection.execute(
+                    """INSERT INTO approvals (scheme_id, version, reviewer, decision, reason, decided_at)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (scheme_id, version, reviewer, decision, reason, timestamp),
+                )
+            except sqlite3.IntegrityError as exc:
+                if exc.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY:
+                    raise DuplicateReviewError("Scheme revision already has an officer decision.") from None
+                raise
+            return dict(connection.execute(
+                "SELECT * FROM approvals WHERE scheme_id = ? AND version = ?", (scheme_id, version),
+            ).fetchone())
 
     def save_evaluation(
         self, scheme_id: str, version: int, evaluation_date: str, facts: dict, result: dict,
@@ -515,12 +611,15 @@ class Database:
 
         with self._connection(write=True) as connection:
             row = connection.execute(
-                "SELECT status, envelope FROM schemes WHERE scheme_id = ? AND version = ?", (scheme_id, version),
+                f"{_REVIEW_SELECT} WHERE s.scheme_id = ? AND s.version = ?", (scheme_id, version),
             ).fetchone()
             if row is None:
                 raise SchemeNotFoundError("Scheme version was not found.")
             if row["status"] != "live":
                 raise InvalidEvaluationRecordError("Evaluations can only be stored for live scheme versions.")
+            # Same gate as the API, checked again inside the write transaction that stores the verdict.
+            if row["review_state"] != "approved":
+                raise SchemeNotApprovedError(row["review_state"], row["reviewer"])
             envelope = _decode_row(row, "envelope")["envelope"]
             if envelope.get("fact_schema_version") != contract["version"]:
                 raise InvalidEvaluationRecordError("Scheme fact schema does not match the active registry.")
