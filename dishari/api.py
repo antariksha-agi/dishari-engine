@@ -23,7 +23,8 @@ from .compare import InvalidRowsError, compare
 from .compilation import CompilationAdapters, CompilationError, prepare_compilation
 from .db import (
     Database, DatabaseConfigurationError, DatabaseDeadlineError, DatabaseError,
-    DuplicateReviewError, DuplicateSchemeVersionError, InvalidReviewError, InvalidSchemeRecordError,
+    DuplicateReviewError, DuplicateSchemeVersionError, EvaluationNotFoundError, FactsMismatchError,
+    InvalidReviewError, InvalidSchemeRecordError, RegistryChangedError,
     SchemeNotApprovedError, SchemeNotFoundError, SchemeNotReviewableError,
 )
 from .evaluate import (
@@ -143,6 +144,41 @@ class RejectRequest(ApproveRequest):
     _reason = field_validator("reason")(_nonempty_text)
 
 
+class ReplayRequest(BaseModel):
+    facts: dict[str, Any]
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ProofBreak(BaseModel):
+    seq: int
+    reason: Literal["hash_mismatch", "broken_link", "missing_entry", "gap"]
+
+
+class ProofVerification(BaseModel):
+    intact: bool
+    entries: int
+    head: str
+    first_break: ProofBreak | None
+
+
+class ProofHead(BaseModel):
+    seq: int
+    head: str
+
+
+class StoredDecision(BaseModel):
+    verdict: Literal["eligible", "not_eligible", "insufficient_data"]
+    decided_by: list[dict[str, Any]]
+    missing: list[str]
+
+
+class ReplayResponse(BaseModel):
+    identical: bool
+    stored: StoredDecision
+    replayed: StoredDecision
+
+
 class ErrorResponse(BaseModel):
     error: str
 
@@ -242,7 +278,10 @@ FIELD_ERRORS = {
     "scheme_b": "scheme_b must be an object with scheme_id and a positive integer version.",
     "rows": "rows must be a list of {id, facts} objects.",
 }
-PATH_ERRORS = {"version": "version must be a positive integer."}
+PATH_ERRORS = {
+    "version": "version must be a positive integer.",
+    "evaluation_id": "evaluation_id must be a positive integer.",
+}
 HTTP_ERRORS = {404: "Route not found.", 405: "HTTP method not allowed."}
 router = APIRouter()
 production_router = APIRouter()
@@ -595,6 +634,72 @@ def reject_scheme(
     return _record_decision(request, scheme_id, version, "rejected", body.reviewer, body.reason)
 
 
+@production_router.get(
+    "/proof/verify", response_model=ProofVerification, responses=SERVICE_RESPONSES,
+    summary="Verify the tamper-evident proof log",
+)
+def verify_proof_log(request: Request) -> dict | JSONResponse:
+    """Recompute every chained entry. Reports only counts, hashes and a short break code."""
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        return database.verify_chain()
+    except DatabaseError as exc:
+        return _database_error(exc)
+
+
+@production_router.get(
+    "/proof/head", response_model=ProofHead, responses=SERVICE_RESPONSES,
+    summary="Get the latest proof log entry hash",
+)
+def proof_log_head(request: Request) -> dict | JSONResponse:
+    """Record this daily. A later head whose chain does not extend it proves history was rewritten."""
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        return database.proof_head()
+    except DatabaseError as exc:
+        return _database_error(exc)
+
+
+EvaluationIdPath = Annotated[int, PathParameter(gt=0, description="Stored evaluation ID.")]
+
+
+@production_router.post(
+    "/evaluations/{evaluation_id}/replay", response_model=ReplayResponse,
+    responses={
+        **VALIDATION_RESPONSES, **SERVICE_RESPONSES,
+        404: {"model": ErrorResponse, "description": "Evaluation not found."},
+        409: {"model": ErrorResponse, "description": "Facts do not match, or the registry version changed."},
+    },
+    summary="Replay a stored decision with its original facts",
+)
+def replay_evaluation(body: ReplayRequest, request: Request, evaluation_id: EvaluationIdPath) -> dict | JSONResponse:
+    """Re-evaluate the stored scheme revision at the stored date. Nothing is stored."""
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        return database.replay_evaluation(evaluation_id, body.facts)
+    except EvaluationNotFoundError:
+        return error_response(404, "Evaluation not found.")
+    except FactsMismatchError:
+        return error_response(409, "facts do not match the stored decision")
+    except RegistryChangedError:
+        return error_response(409, "The fact registry version changed since this decision; replay is not possible.")
+    except InvalidApplicantInput as exc:
+        return error_response(422, str(exc))
+    except RegistryLoadError:
+        return error_response(503, "Fact registry is unavailable.")
+    except UnsupportedRuleError:
+        LOGGER.error("A stored scheme rule could not be replayed.")
+        return error_response(500, "Stored scheme rule is unsupported.")
+    except DatabaseError as exc:
+        return _database_error(exc)
+
+
 def evaluate_development_scheme(
     request: Annotated[EvaluateRequest, Body(openapi_examples=DEVELOPMENT_EXAMPLES)],
 ) -> dict | JSONResponse:
@@ -689,7 +794,7 @@ def create_app(
             # Keep exception messages and request data out of logs and API responses.
             LOGGER.error("Unexpected error while handling an API request.")
             response = error_response(500, "An unexpected server error occurred.")
-        if request.url.path in ("/evaluate", "/compare"):
+        if request.url.path in ("/evaluate", "/compare") or request.url.path.startswith("/evaluations/"):
             response.headers["Cache-Control"] = "no-store"
         return response
 
