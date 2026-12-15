@@ -172,6 +172,19 @@ A failed AND uses the first failing child and a successful OR uses the first pas
 
 The leap-day and month-end conventions, post-reference DOB handling, independent treatment of contradictory certificate facts, preference-only rules, closed-scheme evidence shape, and composite explanations are proposed for team review. The four handwritten team envelopes and their two applicant cases each were unavailable in this checkout. Synthetic engineering fixtures cover the new semantics. SQLite-backed scheme lookup and evaluation are implemented. Production compilation and source verification await the team adapters.
 
+### Group limits (book pre-pass)
+
+Some limits apply to a group of accounts, not to one applicant: KCC Rs 3 lakh per farmer, one benefit per land parcel, borrower-group exposure. These are ordinary registry fields with extra metadata, and rules use a normal leaf on them:
+
+```json
+"farmer_total_sanctioned_inr": {"type": "integer", "classification": "mutable", "label": "...",
+  "computed_by": "book_prepass", "group_by": "person_key", "reduce": "sum", "of": "sanctioned_limit_inr"}
+```
+
+`dishari.prepass.book_prepass(rows, registry)` groups a batch of rows by `group_by` and writes the result into every row. Supported `reduce` kinds are `sum` (numeric field), `count` and `count_distinct` (integer field), and `is_max` (boolean field, numeric `of`). With `is_max`, every row tied at the top value is true. `group_by` and `of` must be registered base fields that are not computed themselves. Unknown is never zero: if any row in a group lacks a usable `of` value, no row in that group gets the field, so its verdict is `insufficient_data` with the field in `missing`. A row with no `group_by` value gets no value. Any value already in a row is discarded first.
+
+`POST /compare` runs the pre-pass over the submitted rows. `POST /evaluate` sees one applicant, so computed fields are always missing there, and a rule that needs one returns `insufficient_data`. Both routes reject a client-supplied computed field with 422, because a borrower could otherwise send their own total to get past the cap.
+
 Use the existing virtual environment to run the core tests and development server.
 
 ```powershell

@@ -402,7 +402,9 @@ def _validate_evaluation(result: dict, facts: dict, contract: dict) -> tuple[str
 
     applicant_fields = {
         name for name, field in contract["fields"].items()
-        if "derived_from" not in field and field.get("applicant_supplied") is not False
+        # A book_prepass field is never supplied by one applicant but is reported missing without the book.
+        if "computed_by" in field
+        or ("derived_from" not in field and field.get("applicant_supplied") is not False)
     }
     applicant_fields.update(
         f"{namespace}.{document}"

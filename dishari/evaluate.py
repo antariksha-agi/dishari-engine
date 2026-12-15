@@ -10,7 +10,7 @@ from enum import Enum
 from math import isfinite
 from types import MappingProxyType
 
-from .registry import RegistryLoadError, load
+from .registry import RegistryLoadError, computed_fields, load
 
 
 class InvalidApplicantInput(ValueError):
@@ -78,7 +78,10 @@ class _Field:
             kind=metadata["type"],
             values=tuple(metadata.get("allowed_values", ())),
             ordered=metadata.get("ordered") is True,
-            derived="derived_from" in metadata or metadata.get("applicant_supplied") is False,
+            # A book_prepass field is filled by the pre-pass, so it arrives as an ordinary fact.
+            derived="computed_by" not in metadata and (
+                "derived_from" in metadata or metadata.get("applicant_supplied") is False
+            ),
             derived_from=derived_from,
             minimum=minimum,
             maximum=maximum,
@@ -439,12 +442,17 @@ def build_evaluator(registry: dict) -> Callable[[dict, dict, str], dict]:
     try:
         if registry["version"] not in ("1", "2"):
             raise RegistryLoadError("Evaluator does not support this registry version.")
+        computed_fields(registry["fields"])
+        if any("computed_by" in metadata for metadata in registry["document_fields"].values()):
+            raise RegistryLoadError("Fact registry file is invalid.")
         fields = {name: _Field.from_metadata(metadata) for name, metadata in registry["fields"].items()}
         for namespace, metadata in registry["document_fields"].items():
             template = _Field.from_metadata(metadata)
             for document in registry["documents"]:
                 fields[f"{namespace}.{document}"] = template
-    except (KeyError, TypeError, re.error):
+    except (KeyError, TypeError, ValueError, re.error) as exc:
+        if isinstance(exc, RegistryLoadError):
+            raise
         raise RegistryLoadError("Fact registry file is invalid.") from None
     snapshot = MappingProxyType(fields)
     version = registry["version"]
