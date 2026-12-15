@@ -59,6 +59,46 @@ def _validate_field_definitions(definitions: dict, *, document_templates: bool =
                 raise ValueError("Invalid allowed values.")
 
 
+COMPUTED_KEYS = ("computed_by", "group_by", "reduce", "of")
+REDUCE_KINDS = frozenset({"sum", "count", "count_distinct", "is_max"})
+_NUMERIC = frozenset({"integer", "decimal"})
+
+
+def computed_fields(fields: dict) -> dict[str, dict[str, str]]:
+    """Return {name: {group_by, reduce, of}} for every book_prepass field, in registry order.
+
+    Raise ValueError when the metadata is inconsistent. Computed fields are filled across a
+    batch of rows by dishari.prepass.book_prepass; no applicant may supply them.
+    """
+    found = {}
+    for name, metadata in fields.items():
+        present = [key for key in COMPUTED_KEYS if key in metadata]
+        if not present:
+            continue
+        if len(present) != len(COMPUTED_KEYS) or metadata["computed_by"] != "book_prepass":
+            raise ValueError(f"Computed field {name} needs computed_by book_prepass, group_by, reduce and of.")
+        found[name] = {key: metadata[key] for key in ("group_by", "reduce", "of")}
+    for name, spec in found.items():
+        for key in ("group_by", "of"):
+            source = spec[key]
+            if not isinstance(source, str) or source not in fields or source in found:
+                raise ValueError(f"Computed field {name}: {key} must be a registered, non-computed field.")
+        reduce, kind = spec["reduce"], fields[name]["type"]
+        if reduce not in REDUCE_KINDS:
+            raise ValueError(f"Computed field {name}: unknown reduce.")
+        source_kind = fields[spec["of"]]["type"]
+        if "derived_from" in fields[name] or (
+            reduce == "sum" and (kind not in _NUMERIC or source_kind not in _NUMERIC
+                                 or (kind == "integer" and source_kind != "integer"))
+        ) or (
+            reduce in ("count", "count_distinct") and kind != "integer"
+        ) or (
+            reduce == "is_max" and (kind != "boolean" or source_kind not in _NUMERIC)
+        ):
+            raise ValueError(f"Computed field {name}: type does not fit reduce {reduce}.")
+    return found
+
+
 def _validate_structure(data: object) -> None:
     if not isinstance(data, dict) or not _is_nonblank_string(data.get("version")):
         raise ValueError("Invalid registry version or root object.")
@@ -75,6 +115,9 @@ def _validate_structure(data: object) -> None:
         raise ValueError("Invalid document list.")
     _validate_field_definitions(fields)
     _validate_field_definitions(templates, document_templates=True)
+    if any(key in metadata for metadata in templates.values() for key in COMPUTED_KEYS):
+        raise ValueError("Document fields cannot be computed.")
+    computed_fields(fields)
 
 
 def load() -> dict[str, Any]:

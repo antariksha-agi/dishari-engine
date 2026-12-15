@@ -29,7 +29,18 @@ from .db import (
 from .evaluate import (
     InvalidApplicantInput, UnsupportedRuleError, build_evaluator, parse_evaluation_date,
 )
+from .prepass import book_prepass
 from .registry import RegistryLoadError, load as load_registry
+
+
+def _reject_computed_facts(registry: dict, facts_list: list) -> None:
+    """Only the book pre-pass may set a computed field; a client could fake its own total."""
+    computed = {name for name, metadata in registry["fields"].items() if "computed_by" in metadata}
+    for facts in facts_list:
+        if isinstance(facts, dict):
+            for name in facts:
+                if name in computed:
+                    raise InvalidApplicantInput(f"Computed field cannot be supplied: {name}.")
 
 
 DEVELOPMENT_ENVELOPE_PATH = (
@@ -426,13 +437,15 @@ def evaluate_scheme(
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
+        registry = load_registry()
+        _reject_computed_facts(registry, [body.facts])
         stored = database.get_scheme(body.scheme_id, with_review=True)
         if stored is None:
             return error_response(404, "Scheme not found.")
         if stored["review_state"] != "approved":
             return _not_approved(stored["review_state"], stored["reviewer"])
         evaluation_date = body.evaluation_date.isoformat()
-        evaluate = build_evaluator(load_registry())
+        evaluate = build_evaluator(registry)
         result = evaluate(body.facts, stored["envelope"], evaluation_date)
         database.save_evaluation(body.scheme_id, stored["version"], evaluation_date, body.facts, result)
     except InvalidSchemeRecordError:
@@ -472,6 +485,8 @@ def compare_schemes(body: CompareRequest, request: Request) -> dict | JSONRespon
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
+        registry = load_registry()
+        _reject_computed_facts(registry, [row.get("facts") for row in body.rows if isinstance(row, dict)])
         stored = []
         for ref in (body.scheme_a, body.scheme_b):
             scheme = database.get_scheme(ref.scheme_id, ref.version, with_review=True)
@@ -481,9 +496,10 @@ def compare_schemes(body: CompareRequest, request: Request) -> dict | JSONRespon
                 return error_response(
                     409, f"Scheme {ref.scheme_id} version {ref.version} is quarantined by the verifier.")
             stored.append(scheme)
-        evaluate = build_evaluator(load_registry())
+        evaluate = build_evaluator(registry)
         result = compare(stored[0]["envelope"], stored[1]["envelope"], body.rows,
-                         body.evaluation_date.isoformat(), evaluator=evaluate)
+                         body.evaluation_date.isoformat(), evaluator=evaluate,
+                         prepare=lambda rows: book_prepass(rows, registry))
     except InvalidSchemeRecordError:
         return error_response(422, "Scheme identifier is invalid.")
     except (InvalidRowsError, InvalidApplicantInput) as exc:
@@ -601,7 +617,9 @@ def evaluate_development_scheme(
     if request.scheme_id != envelope["scheme_id"]:
         return error_response(404, "Development scheme not found.")
     try:
-        evaluate = build_evaluator(load_registry())
+        registry = load_registry()
+        _reject_computed_facts(registry, [request.facts])
+        evaluate = build_evaluator(registry)
         return evaluate(request.facts, envelope, request.evaluation_date.isoformat())
     except RegistryLoadError as exc:
         LOGGER.error("%s", exc)
