@@ -64,6 +64,18 @@ class DuplicateReviewError(DatabaseError):
     """The revision already has an officer decision. Decisions are final."""
 
 
+class EvaluationNotFoundError(DatabaseError):
+    """The evaluation ID is absent."""
+
+
+class FactsMismatchError(DatabaseError):
+    """Replay facts do not hash to the stored facts_hash."""
+
+
+class RegistryChangedError(DatabaseError):
+    """The fact registry version changed since the decision, so a replay would not be faithful."""
+
+
 class SchemeNotApprovedError(DatabaseError):
     """The revision cannot decide applicants: it is quarantined, awaiting approval, or rejected."""
 
@@ -119,7 +131,24 @@ CREATE TABLE IF NOT EXISTS approvals (
     FOREIGN KEY (scheme_id, version) REFERENCES schemes (scheme_id, version)
 )
 """
-_SCHEMA = (_SCHEMES_SQL, _EVALUATIONS_SQL, _EVALUATION_INDEX_SQL, _APPROVALS_SQL)
+# One chained entry per stored evaluation. entry_hash covers prev_hash, so rewriting any past entry
+# breaks every later link unless the whole tail is recomputed; GET /proof/head anchors against that.
+_HEX64 = "length({0}) = 64 AND {0} NOT GLOB '*[^0-9a-f]*'"
+_PROOF_LOG_SQL = f"""
+CREATE TABLE IF NOT EXISTS proof_log (
+    seq INTEGER PRIMARY KEY,
+    evaluation_id INTEGER UNIQUE NOT NULL REFERENCES evaluations (id),
+    prev_hash TEXT NOT NULL CHECK ({_HEX64.format("prev_hash")}),
+    entry_hash TEXT NOT NULL CHECK ({_HEX64.format("entry_hash")}),
+    created_at TEXT NOT NULL
+)
+"""
+_SCHEMA = (_SCHEMES_SQL, _EVALUATIONS_SQL, _EVALUATION_INDEX_SQL, _APPROVALS_SQL, _PROOF_LOG_SQL)
+GENESIS_HASH = "0" * 64
+_PROOF_SOURCE_SELECT = """
+SELECT e.*, s.source_hash AS source_hash, s.envelope AS envelope
+FROM evaluations AS e LEFT JOIN schemes AS s ON s.scheme_id = e.scheme_id AND s.version = e.version
+"""
 REVIEW_STATES = ("quarantined", "awaiting_approval", "approved", "rejected")
 # review_state is derived, never stored, so it cannot disagree with the two tables it reads.
 _REVIEW_SELECT = """
@@ -256,12 +285,45 @@ def _sql_signature(sql: str) -> str:
 def _check_schema(connection: sqlite3.Connection, *, allow_missing: bool = False) -> None:
     definitions = connection.execute(
         """SELECT sql FROM sqlite_master
-           WHERE name IN ('schemes', 'evaluations', 'evaluations_scheme_version_idx', 'approvals')"""
+           WHERE name IN ('schemes', 'evaluations', 'evaluations_scheme_version_idx', 'approvals', 'proof_log')"""
     )
     observed = {_sql_signature(row[0]) for row in definitions if row[0] is not None}
     expected = {_sql_signature(sql) for sql in _SCHEMA}
     if not observed <= expected or (not allow_missing and observed != expected):
         raise DatabaseInitializationError("Database schema is missing or incompatible. Initialize or migrate it explicitly.")
+
+
+def _rule_hash(envelope_text: str) -> str:
+    """SHA-256 of the stored envelope as canonical JSON, so any edit to the stored rule changes it."""
+    canonical = _json_text(json.loads(envelope_text), DatabaseOperationError, "Stored envelope is invalid.",
+                           canonical=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _entry_hash(seq: int, prev_hash: str, evaluation: sqlite3.Row | dict) -> str:
+    """sha256 over canonical JSON of the entry position and every stored part of the decision."""
+    record = dict(evaluation)
+    payload = {
+        "seq": seq, "prev_hash": prev_hash, "evaluation_id": record["id"],
+        "scheme_id": record["scheme_id"], "version": record["version"], "source_hash": record["source_hash"],
+        "rule_hash": _rule_hash(record["envelope"]),
+        "evaluation_date": record["evaluation_date"], "facts_hash": record["facts_hash"],
+        "verdict": record["verdict"], "decided_by": json.loads(record["decided_by"]),
+        "missing": json.loads(record["missing"]), "created_at": record["created_at"],
+    }
+    canonical = _json_text(payload, DatabaseOperationError, "Proof entry is invalid.", canonical=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _append_proof_entry(connection: sqlite3.Connection, evaluation_id: int, created_at: str) -> None:
+    """Chain one evaluation onto the log. Must run inside the caller's write transaction."""
+    last = connection.execute("SELECT seq, entry_hash FROM proof_log ORDER BY seq DESC LIMIT 1").fetchone()
+    seq, prev_hash = (1, GENESIS_HASH) if last is None else (last["seq"] + 1, last["entry_hash"])
+    evaluation = connection.execute(f"{_PROOF_SOURCE_SELECT} WHERE e.id = ?", (evaluation_id,)).fetchone()
+    connection.execute(
+        "INSERT INTO proof_log (seq, evaluation_id, prev_hash, entry_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+        (seq, evaluation_id, prev_hash, _entry_hash(seq, prev_hash, evaluation), created_at),
+    )
 
 
 def _decode_row(row: sqlite3.Row, *json_columns: str) -> dict:
@@ -454,9 +516,19 @@ class Database:
         """Create or verify the schema atomically. Existing rows are preserved."""
         with self._connection(write=True, initialize=True) as connection:
             _check_schema(connection, allow_missing=True)
+            had_proof_log = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'proof_log'"
+            ).fetchone() is not None
             for statement in _SCHEMA:
                 connection.execute(statement)
             _check_schema(connection)
+            # Backfill only a newly created log. Backfilling an existing one would silently heal a
+            # deleted entry instead of letting verify_chain report it.
+            if not had_proof_log:
+                now = datetime.now(UTC).isoformat()
+                ids = [row["id"] for row in connection.execute("SELECT id FROM evaluations ORDER BY id")]
+                for evaluation_id in ids:
+                    _append_proof_entry(connection, evaluation_id, now)
 
     def save_scheme(
         self, *, scheme_id: str, name: str, version: int, source_text: str, source_hash: str,
@@ -634,6 +706,8 @@ class Database:
                  _json_text(evidence, InvalidEvaluationRecordError, _BAD_EVIDENCE),
                  _json_text(missing, InvalidEvaluationRecordError, _BAD_EVALUATION), timestamp),
             )
+            # Same transaction: if the proof entry cannot be written, the evaluation is not stored.
+            _append_proof_entry(connection, cursor.lastrowid, timestamp)
             return cursor.lastrowid
 
     def get_evaluation(self, evaluation_id: int) -> dict | None:
@@ -661,6 +735,89 @@ class Database:
                     "SELECT * FROM evaluations WHERE scheme_id = ? AND version = ? ORDER BY id", (scheme_id, version),
                 )
             return [_decode_row(row, "decided_by", "missing") for row in rows]
+
+    def verify_chain(self) -> dict:
+        """Recompute every proof entry and report the first break as a short code only."""
+        with self._connection() as connection:
+            entries = connection.execute(
+                f"""SELECT p.seq, p.evaluation_id, p.prev_hash, p.entry_hash, e.*, s.source_hash AS source_hash,
+                       s.envelope AS envelope
+                    FROM proof_log AS p
+                    LEFT JOIN evaluations AS e ON e.id = p.evaluation_id
+                    LEFT JOIN schemes AS s ON s.scheme_id = e.scheme_id AND s.version = e.version
+                    ORDER BY p.seq"""
+            ).fetchall()
+            unlogged = [row["id"] for row in connection.execute(
+                """SELECT e.id FROM evaluations AS e LEFT JOIN proof_log AS p ON p.evaluation_id = e.id
+                   WHERE p.seq IS NULL ORDER BY e.id"""
+            )]
+
+        breaks = []
+        expected_seq, expected_prev = 1, GENESIS_HASH
+        for entry in entries:
+            seq = entry["seq"]
+            # Order matters: a gap or a rewritten link is reported as such, not as a generic mismatch.
+            if seq != expected_seq:
+                breaks.append({"seq": seq, "reason": "gap"})
+                break
+            if entry["prev_hash"] != expected_prev:
+                breaks.append({"seq": seq, "reason": "broken_link"})
+                break
+            try:
+                valid = entry["id"] is not None and _entry_hash(seq, entry["prev_hash"], {
+                    **dict(entry), "id": entry["evaluation_id"],
+                }) == entry["entry_hash"]
+            except (DatabaseError, ValueError, TypeError, RecursionError):
+                valid = False
+            if not valid:
+                breaks.append({"seq": seq, "reason": "hash_mismatch"})
+                break
+            expected_seq, expected_prev = seq + 1, entry["entry_hash"]
+        if unlogged:
+            # Position the missing entry where its evaluation would sit in the chain.
+            position = 1 + sum(1 for entry in entries if entry["evaluation_id"] < unlogged[0])
+            breaks.append({"seq": position, "reason": "missing_entry"})
+
+        first_break = min(breaks, key=lambda item: item["seq"]) if breaks else None
+        return {
+            "intact": first_break is None, "entries": len(entries),
+            "head": entries[-1]["entry_hash"] if entries else GENESIS_HASH, "first_break": first_break,
+        }
+
+    def proof_head(self) -> dict:
+        """The latest seq and entry_hash, for an auditor to record. Empty log: seq 0, genesis hash."""
+        with self._connection() as connection:
+            row = connection.execute("SELECT seq, entry_hash FROM proof_log ORDER BY seq DESC LIMIT 1").fetchone()
+        return {"seq": 0, "head": GENESIS_HASH} if row is None else {"seq": row["seq"], "head": row["entry_hash"]}
+
+    def replay_evaluation(self, evaluation_id: int, facts: dict) -> dict:
+        """Re-run a stored decision with the applicant's original facts. Never writes."""
+        stored = self.get_evaluation(evaluation_id)
+        if stored is None:
+            raise EvaluationNotFoundError("Evaluation was not found.")
+        if hash_facts(facts, self._facts_salt) != stored["facts_hash"]:
+            raise FactsMismatchError("facts do not match the stored decision")
+        scheme = self.get_scheme(stored["scheme_id"], stored["version"])
+        if scheme is None:
+            raise SchemeNotFoundError("Scheme version was not found.")
+        contract = _registry_data()
+        if scheme["envelope"].get("fact_schema_version") != contract["version"]:
+            raise RegistryChangedError(
+                "The fact registry version changed since this decision; replay would not be faithful."
+            )
+        from .evaluate import build_evaluator
+
+        evaluation_date = stored["evaluation_date"]
+        result = build_evaluator(contract)(facts, scheme["envelope"], evaluation_date)
+        verdict, decisions, missing = _validate_evaluation(result, facts, contract)
+        # Sanitized exactly as save_evaluation stores it, so the two sides compare like for like.
+        evidence = json.loads(_json_text(
+            _sanitize_evidence(scheme["envelope"], evaluation_date, verdict, decisions),
+            InvalidEvaluationRecordError, _BAD_EVIDENCE,
+        ))
+        original = {key: stored[key] for key in ("verdict", "decided_by", "missing")}
+        replayed = {"verdict": verdict, "decided_by": evidence, "missing": missing}
+        return {"identical": original == replayed, "stored": original, "replayed": replayed}
 
 
 def _lock_timeout(deadline: float | None) -> float:

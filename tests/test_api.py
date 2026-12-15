@@ -251,6 +251,9 @@ def test_swagger_and_openapi_match_the_endpoint_contract(client):
         "/schemes/{scheme_id}/{version}/reject": "post",
         "/compare": "post",
         "/batch": "post",
+        "/proof/verify": "get",
+        "/proof/head": "get",
+        "/evaluations/{evaluation_id}/replay": "post",
     }
     assert {path: list(operations) for path, operations in paths.items()} == {
         path: [method] for path, method in methods.items()
