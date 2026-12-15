@@ -57,7 +57,8 @@ def test_verified_rule_waits_for_officer_then_evaluates(client, database):
     summary = {"scheme_id": SCHEME, "name": NAME, "version": 1, "status": "live"}
     assert client.get("/schemes").json() == [{**summary, "review_state": "awaiting_approval"}]
     assert review_state(client) == "awaiting_approval"
-    assert client.get("/review/queue").json() == [{**summary, "review_state": "awaiting_approval"}]
+    # The synthetic verifier returns no advisories (the pre-v4 shape), so the queue shows none.
+    assert client.get("/review/queue").json() == [{**summary, "review_state": "awaiting_approval", "advisories": []}]
 
     refused = evaluate_scheme(client, ELIGIBLE)
     assert (refused.status_code, refused.json()) == (409, {"error": "Scheme is not live: awaiting officer approval."})

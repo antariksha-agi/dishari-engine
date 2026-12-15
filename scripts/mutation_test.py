@@ -22,6 +22,15 @@ if it fails at least one check that its genuine rule passed.
 
 Writes results/mutation_results.csv (one row per generated mutant) and prints a
 summary.
+
+field_swap (a numeric leaf's value moved onto another registered numeric field)
+is not in the default run, so the six types above keep their seeded mutants:
+
+    python scripts/mutation_test.py --field-swap
+
+runs every field_swap mutant of the DESIGN set only (held-out rules of
+scripts/heldout_eval.py excluded), scores the five core checks against the
+field_unit advisory, and writes results/field_swap_results.csv.
 """
 
 import copy
@@ -41,6 +50,7 @@ from dishari.verify_backup import CHECK_ORDER, verify  # noqa: E402
 RULES_DIR = ROOT / "rules"
 TEXT_DIR = ROOT / "sources" / "text"
 OUTPUT = ROOT / "results" / "mutation_results.csv"
+FIELD_SWAP_OUTPUT = ROOT / "results" / "field_swap_results.csv"
 
 SEED = 42
 MUTATION_TYPES = ("number", "direction", "schema", "coverage", "sanity", "invert")
@@ -216,6 +226,42 @@ def mutate_invert(rule, rng):
     return mutant, f"{_path_str(path)}: removed not around {desc}"
 
 
+_SWAP_OPS = frozenset({"lt", "lte", "gt", "gte", "eq", "between"})
+
+
+def _numeric_fields() -> list[str]:
+    return [name for name, meta in registry.load()["fields"].items()
+            if meta["type"] in ("integer", "decimal") and "computed_by" not in meta]
+
+
+def field_swap_candidates(rule) -> list[tuple[list, str]]:
+    """(leaf path, new field) for every numeric leaf and every other registered numeric field."""
+    fields = _numeric_fields()
+    out = []
+    for path, leaf, _ in _scan(rule)["leaves"]:
+        value = leaf.get("value")
+        numeric = _is_number(value) or (isinstance(value, list) and value and all(map(_is_number, value)))
+        if leaf["op"] in _SWAP_OPS and numeric:
+            out += [(path, name) for name in fields if name != leaf["field"]]
+    return out
+
+
+def apply_field_swap(rule, path, new_field):
+    mutant = copy.deepcopy(rule)
+    leaf = _get(mutant, path)
+    before = _fmt(leaf)
+    leaf["field"] = new_field
+    return mutant, f"{_path_str(path)}: {before} -> {_fmt(leaf)}"
+
+
+def mutate_field_swap(rule, rng):
+    """Move one numeric leaf's value onto another registered numeric field (same op, value, sentence)."""
+    candidates = field_swap_candidates(rule)
+    if not candidates:
+        return None
+    return apply_field_swap(rule, *rng.choice(candidates))
+
+
 MUTATORS = {
     "number": mutate_number,
     "direction": mutate_direction,
@@ -223,6 +269,7 @@ MUTATORS = {
     "coverage": mutate_coverage,
     "sanity": mutate_sanity,
     "invert": mutate_invert,
+    "field_swap": mutate_field_swap,
 }
 
 
@@ -285,14 +332,117 @@ def run(seed: int = SEED, verify_fn=None):
     return genuine, rows, skipped
 
 
+def design_rules():
+    """Rules with source text, minus the held-out rules of scripts/heldout_eval.py."""
+    from heldout_eval import HELDOUT
+
+    return [rule for rule in load_rules() if rule[0] not in HELDOUT]
+
+
+def _flagged(result, kinds) -> set:
+    return {(item["path"], item["kind"]) for item in result["detail"]
+            if item["status"] == "failed" and item["kind"] in kinds}
+
+
+def field_swap_run(seed: int = SEED, rules=None):
+    """Every field_swap mutant of every DESIGN-set rule (or of `rules`), judged four ways.
+
+    rules defaults to design_rules(); scripts/heldout_field_swap.py passes the held-out rules.
+
+    core     a core check fails that passed on the genuine rule (the repo's metric)
+    review   the mutant gains a review reason the genuine rule lacked (existing unit flags etc.)
+    units    field_unit with no keywords flags the mutated leaf, where the genuine did not
+    full     field_unit with contracts/field_keywords.json flags the mutated leaf
+    Also marks one mutant per rule drawn with the seed, as the other mutation types are drawn.
+    """
+    from dishari.field_unit import check_field_unit
+
+    data = registry.load()
+    keywords = registry.load_keywords(data)
+    kinds = {"wrong_field", "unit_mismatch"}
+    rng = random.Random(seed)
+    rows = []
+    for rule_id, envelope, source in (design_rules() if rules is None else rules):
+        base = verify(envelope, source)
+        base_failed, base_reasons = set(_failed(base)), set(base["review_reasons"])
+        base_units = _flagged(check_field_unit(envelope, data=data, keywords={}), kinds)
+        base_full = _flagged(check_field_unit(envelope, data=data, keywords=keywords), kinds)
+        candidates = field_swap_candidates(envelope["rule"])
+        drawn = rng.choice(candidates) if candidates else None
+        for path, new_field in candidates:
+            mutant_rule, change = apply_field_swap(envelope["rule"], path, new_field)
+            mutant = dict(envelope, rule=mutant_rule)
+            result = verify(mutant, source)
+            # Review reasons name the field; a reason the genuine rule already had is not new
+            # just because the field name in it changed.
+            old_field = _get(envelope["rule"], path)["field"]
+            reasons = [r for r in result["review_reasons"]
+                       if r not in base_reasons and r.replace(new_field, old_field) not in base_reasons]
+            where = _path_str(path)
+            units = {flag for flag in _flagged(check_field_unit(mutant, data=data, keywords={}), kinds)
+                     if flag[0] == where} - base_units
+            full = {flag for flag in _flagged(check_field_unit(mutant, data=data, keywords=keywords), kinds)
+                    if flag[0] == where} - base_full
+            rows.append({
+                "rule_id": rule_id, "change": change, "seeded": "yes" if (path, new_field) == drawn else "no",
+                "core": ";".join(c for c in _failed(result) if c not in base_failed),
+                "review": ";".join(r.split(":", 1)[0] for r in reasons),
+                "units": ";".join(sorted(kind for _, kind in units)),
+                "full": ";".join(sorted(kind for _, kind in full)),
+            })
+    return rows
+
+
+def _field_swap_main(seed, output) -> None:
+    rows = field_swap_run(seed)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(rows)
+
+    def line(label, chosen):
+        n = len(chosen)
+
+        def pct(count):
+            return f"{count:>4} ({100 * count / n:3.0f}%)" if n else "   0 (n/a)"
+        core = sum(bool(r["core"]) for r in chosen)
+        core_or_review = sum(bool(r["core"] or r["review"]) for r in chosen)
+        units = sum(bool(r["units"]) for r in chosen)
+        full = sum(bool(r["full"]) for r in chosen)
+        either = sum(bool(r["core"] or r["review"] or r["full"]) for r in chosen)
+        print(f"{label:<26} {n:>6}  {pct(core)}  {pct(core_or_review)}  {pct(units)}  {pct(full)}  {pct(either)}")
+
+    rules = sorted({r["rule_id"] for r in rows})
+    print(f"=== field_swap on the DESIGN set ({len(rules)} rules with a numeric leaf; held-out excluded) ===")
+    print(f"{'mutants':<26} {'n':>6}  {'5 core checks':>10}  {'core+review':>10}  {'field_unit units':>10}"
+          f"  {'field_unit +kw':>10}  {'core|review|fu':>10}")
+    line("all swaps", rows)
+    line(f"seeded, 1 per rule ({seed})", [r for r in rows if r["seeded"] == "yes"])
+    core_by = Counter(c for r in rows for c in r["core"].split(";") if c)
+    review_by = Counter(c for r in rows for c in r["review"].split(";") if c)
+    full_by = Counter(c for r in rows for c in r["full"].split(";") if c)
+    print(f"core checks that fired:   {dict(core_by.most_common())}")
+    print(f"review reasons that fired: {dict(review_by.most_common())}")
+    print(f"field_unit kinds (+kw):    {dict(full_by.most_common())}")
+    print(f"\nWrote {len(rows)} rows to {output.relative_to(ROOT) if output.is_relative_to(ROOT) else output}")
+
+
 def main(argv=None) -> None:
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--seed", type=int, default=SEED)
-    parser.add_argument("--out", type=Path, default=OUTPUT, help="CSV path (default results/mutation_results.csv)")
+    parser.add_argument("--out", type=Path, default=None,
+                        help="CSV path (default results/mutation_results.csv, or results/field_swap_results.csv)")
+    parser.add_argument("--field-swap", action="store_true",
+                        help="Run only field_swap, on the design set, scoring core checks vs field_unit")
     args = parser.parse_args(argv)
-    output = args.out if args.out.is_absolute() else ROOT / args.out
+    default = FIELD_SWAP_OUTPUT if args.field_swap else OUTPUT
+    output = default if args.out is None else (args.out if args.out.is_absolute() else ROOT / args.out)
+    if args.field_swap:
+        _field_swap_main(args.seed, output)
+        return
     genuine, rows, skipped = run(args.seed)
 
     output.parent.mkdir(parents=True, exist_ok=True)

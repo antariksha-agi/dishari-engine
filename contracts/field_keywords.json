@@ -1,0 +1,17 @@
+{
+  "dob": ["date of birth", "dob", "born", "birth"],
+  "age": ["age", "aged", "ages", "years of age", "years old", "year old", "age group", "age limit",
+          "adult", "minor", "senior citizen", "senior citizens"],
+  "disability_percent": ["disability", "disabilities", "disabled", "divyang", "divyangjan", "handicapped",
+                         "impairment", "pwd", "differently abled"],
+  "annual_family_income": ["income", "incomes", "family income", "household income", "earning", "earnings",
+                           "earn", "salary", "wages", "creamy layer"],
+  "annual_individual_income": ["income", "incomes", "earning", "earnings", "earn", "salary", "wages",
+                               "remuneration", "emoluments"],
+  "marks_percent": ["marks", "mark", "percentage", "score", "scored", "aggregate", "cgpa", "grade", "division"],
+  "land_holding_acres": ["land", "lands", "landholding", "land holding", "cultivable", "acre", "acres", "hectare",
+                         "hectares", "bigha", "bighas", "guntha", "farmer", "farmers", "holding"],
+  "project_cost": ["project", "project cost", "cost", "costs", "investment", "outlay", "capital expenditure"],
+  "loan_amount_requested": ["loan", "loans", "credit", "credit facility", "finance", "financing",
+                            "financial assistance", "advance", "borrowing", "term loan", "working capital"]
+}
