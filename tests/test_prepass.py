@@ -135,10 +135,17 @@ def test_is_max_marks_only_the_higher_sanction_on_a_shared_parcel():
         "a1": "eligible", "b1": "not_eligible", "c1": "eligible"}
 
 
-def test_is_max_ties_are_all_true():
-    # No arbitrary tie-break (row id order is not a policy): every row at the top value is true.
-    rows = [account("a1", "F1", 150000), account("b1", "F2", 150000), account("c1", "F3", 10)]
-    assert computed(rows, "parcel_top_sanction") == {"a1": True, "b1": True, "c1": False}
+def test_is_max_ties_are_unknown():
+    # A tie at the top leaves the whole parcel unset so an officer decides; other parcels are unaffected.
+    rows = [account("a1", "F1", 150000), account("b1", "F2", 150000), account("c1", "F3", 10),
+            account("d1", "F4", 90000, "P-2")]
+    assert computed(rows, "parcel_top_sanction") == {"a1": None, "b1": None, "c1": None, "d1": True}
+    rule = {"rule": {"field": "parcel_top_sanction", "op": "is_true", "source": "One benefit per parcel."}}
+    results = verdicts(rows, rule)
+    for row_id in ("a1", "b1", "c1"):
+        assert results[row_id]["verdict"] == "insufficient_data"
+        assert results[row_id]["missing"] == ["parcel_top_sanction"]
+    assert results["d1"]["verdict"] == "eligible"
 
 
 # ---- purity and determinism ---------------------------------------------------------------

@@ -39,7 +39,11 @@ def _reduce(kind: str, values: list) -> dict[int, object]:
         # (type, value) so 1 and "1" (or 1 and 1.0) stay distinct identifiers.
         distinct = len({(type(n), n) for n in numbers})
         return {position: distinct for position, _ in values}
-    highest = max(numbers)  # is_max: every row at the highest value is true, ties included.
+    # is_max: one benefit per group. A tie at the top has no rule-based winner, so the whole
+    # group stays unset (insufficient_data) and an officer decides.
+    highest = max(numbers)
+    if numbers.count(highest) > 1:
+        return {}
     return {position: value == highest for position, value in values}
 
 
