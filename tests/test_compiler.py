@@ -1,7 +1,8 @@
 """Compiler tests.
 
 Run:  python -m unittest discover tests      (or: python -m pytest tests, once pytest is installed)
-The JS-11 test calls the Groq API, so it needs GROQ_API_KEY in .env and network access.
+The JS-11 test calls the live Groq API. It runs only when RUN_LIVE_LLM_TESTS=1, and then needs
+GROQ_API_KEY (environment or .env) and network access. A key alone never triggers it.
 """
 
 import os
@@ -19,7 +20,10 @@ import compiler  # noqa: E402
 load_dotenv(REPO_ROOT / ".env")
 
 
-@unittest.skipUnless(os.getenv("GROQ_API_KEY"), "needs GROQ_API_KEY (calls the LLM)")
+@unittest.skipUnless(
+    os.getenv("RUN_LIVE_LLM_TESTS") == "1" and os.getenv("GROQ_API_KEY"),
+    "live LLM test: set RUN_LIVE_LLM_TESTS=1 and GROQ_API_KEY to run",
+)
 class TestExpiredRule(unittest.TestCase):
     """JS-11 (NHDP) ended 2026-03-31. The compiler must carry that date into the envelope.
 

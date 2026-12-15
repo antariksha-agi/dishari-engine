@@ -1,0 +1,212 @@
+"""Path to eligible: what would honestly change a verdict, and what else the applicant qualifies for.
+
+Advice, not a decision. Pure: no database, no proof log, no clock. It runs the same provenance
+filter and evaluator as /evaluate, then explains the result:
+
+- insufficient_data: a "provide" item per missing fact, saying which stronger or fresher source
+  is needed when provenance removed the fact.
+- not_eligible: the blocking rule leaves, each tagged by the registry classification:
+    actionable       -> kind "fix", with advice (and the passing boundary for numbers)
+    immutable        -> kind "cannot_change", no advice
+    not_suggestible  -> kind "requirement_not_met": the requirement and its clause only. Dishari
+                        never suggests changing, or misstating, such a fact.
+  Any other classification is treated like not_suggestible: advice only for "actionable".
+"""
+
+import copy
+
+from .evaluate import UnsupportedRuleError, build_evaluator
+from .provenance import apply_provenance, fact_fields
+
+KIND_BY_CLASS = {"actionable": "fix", "immutable": "cannot_change"}
+_NOTE_KEYS = ({"preference", "source"}, {"discretion", "source"})
+_LEAF_KEYS = ({"field", "op", "value", "source"}, {"field", "op", "source"})
+
+
+def _text(value) -> str:
+    if value is True:
+        return "yes"
+    if value is False:
+        return "no"
+    if isinstance(value, list):
+        return ", ".join(_text(item) for item in value)
+    return str(value)
+
+
+def _condition(op: str, value) -> str:
+    """The rule's condition in words, e.g. "between 18 and 40"."""
+    if op == "between":
+        return f"between {_text(value[0])} and {_text(value[1])}"
+    if op == "issued_within":
+        return f"issued within {_text(value)} months of the evaluation date"
+    words = {"gte": "at least", "gt": "more than", "lte": "at most", "lt": "less than",
+             "eq": "equal to", "in": "one of", "not_in": "not one of"}
+    return f"{words[op]} {_text(value)}"
+
+
+def _boundary(op: str, value, fact) -> str | None:
+    """The nearest passing boundary for a failing numeric leaf, relative to the applicant's fact."""
+    if op in ("gte", "gt", "lte", "lt"):
+        return _condition(op, value)
+    if op == "between" and isinstance(fact, (int, float)):
+        return f"at least {_text(value[0])}" if fact < value[0] else f"at most {_text(value[1])}"
+    return None
+
+
+class _Explainer:
+    def __init__(self, registry: dict, evaluate, trusted: dict, envelope: dict, evaluation_date: str):
+        self.fields = fact_fields(registry)
+        self.evaluate = evaluate
+        self.trusted = trusted
+        self.date = evaluation_date
+        # Sub-rules are evaluated in the compact envelope form with the scheme's reference date,
+        # so derived age is computed exactly as in the full evaluation.
+        self.context = {key: envelope[key] for key in ("fact_schema_version", "reference_date") if key in envelope}
+
+    def label(self, name: str) -> str:
+        metadata = self.fields.get(name, {})
+        text = metadata.get("label", name)
+        if "{document}" in text:
+            text = text.replace("{document}", name.partition(".")[2].replace("_", " "))
+        return text
+
+    def classification(self, name: str) -> str:
+        return self.fields.get(name, {}).get("classification", "unknown")
+
+    def run(self, node) -> dict:
+        return self.evaluate(self.trusted, {**self.context, "rule": node}, self.date)
+
+    # ---- blockers ----------------------------------------------------------------------------
+
+    def blocker(self, leaf: dict, negated: bool) -> dict:
+        name, op = leaf["field"], leaf["op"]
+        classification = self.classification(name)
+        label, fact = self.label(name), leaf["fact"]
+        item = {"field": name, "op": op}
+        if "value" in leaf:
+            item["value"] = copy.deepcopy(leaf["value"])
+        item.update(fact=fact, source=leaf["source"], classification=classification)
+        condition = _condition(op, leaf.get("value")) if op != "is_true" else None
+        if negated:
+            # The applicant matches an exclusion. Never advise un-matching it.
+            item["negated"] = True
+            item["kind"] = "cannot_change" if classification == "immutable" else "requirement_not_met"
+            item["requirement"] = (
+                f"This exclusion applies to you: {label}." if op == "is_true"
+                else f"This exclusion applies to you: {label} is {condition} (you have {_text(fact)}).")
+            return item
+
+        item["kind"] = KIND_BY_CLASS.get(classification, "requirement_not_met")
+        item["requirement"] = (
+            f"{label}: required; you have {_text(fact)}." if op == "is_true"
+            else f"{label} must be {condition}; you have {_text(fact)}.")
+        if item["kind"] == "fix":
+            boundary = _boundary(op, leaf.get("value"), fact)
+            if boundary is not None:
+                item["boundary"] = boundary
+                item["advice"] = f"{label} must be {boundary}; you have {_text(fact)}."
+            elif op == "is_true":
+                item["advice"] = f"Arrange this, then provide it again: {label}."
+            elif op == "issued_within":
+                item["advice"] = f"Get a newer document: {label} must be {condition}."
+            else:
+                item["advice"] = f"{label} must be {condition}."
+        return item
+
+    def explain_false(self, node) -> tuple[list[dict], list[str]]:
+        """Blockers and still-missing facts for a node that evaluates to not_eligible."""
+        if node.keys() in _LEAF_KEYS:
+            return [self.blocker(self.run(node)["decided_by"][0], negated=False)], []
+        if node.keys() == {"not"}:
+            # The child holds: each leaf that made it hold is an exclusion that applies.
+            evidence = self.run(node["not"])["decided_by"]
+            return [self.blocker(leaf, negated=not leaf.get("negated", False)) for leaf in evidence], []
+        group = "all" if "all" in node else "any"
+        branches = []
+        for child in node[group]:
+            if not isinstance(child, dict) or child.keys() in _NOTE_KEYS:
+                continue
+            result = self.run(child)
+            if result["verdict"] == "not_eligible":
+                branches.append(self.explain_false(child))
+            elif group == "all" and result["verdict"] == "insufficient_data":
+                branches.append(([], list(result["missing"])))
+        if group == "all":
+            return ([item for blockers, _ in branches for item in blockers],
+                    [name for _, missing in branches for name in missing])
+        # any: one branch is enough. A branch the applicant can fully fix comes first, then the
+        # fewest blockers, then rule order.
+        chosen = min(
+            range(len(branches)),
+            key=lambda index: (not all(item["kind"] == "fix" for item in branches[index][0]),
+                               len(branches[index][0]), index),
+        )
+        return branches[chosen]
+
+    # ---- provide -------------------------------------------------------------------------------
+
+    def provide(self, names: list[str], removed: dict[str, str]) -> list[dict]:
+        items = []
+        for name in dict.fromkeys(names):
+            label = self.label(name)
+            item = {"field": name, "label": label, "classification": self.classification(name)}
+            if name in removed:
+                metadata = self.fields.get(name, {})
+                needs = []
+                if "min_source" in metadata:
+                    needs.append(f"from a {metadata['min_source']} or stronger source")
+                if "max_age_days" in metadata:
+                    needs.append(f"dated within {metadata['max_age_days']} days of the evaluation date")
+                item["message"] = f"Provide {label} again, {' and '.join(needs)}."
+                item["provenance_note"] = removed[name]
+            else:
+                item["message"] = f"Provide {label}."
+            items.append(item)
+        return items
+
+
+def path_to_eligible(
+    facts: dict, envelope: dict, evaluation_date: str, registry: dict,
+    *, provenance: dict | None = None, other_rules=(),
+) -> dict:
+    """Explain what would honestly change the verdict. Never mutates its arguments.
+
+    other_rules: (scheme_id, version, envelope) triples evaluated on the same trusted facts.
+    Raises InvalidApplicantInput / InvalidProvenance / UnsupportedRuleError for the main rule,
+    exactly as evaluation would.
+    """
+    evaluate = build_evaluator(registry)
+    trusted, notes = apply_provenance(facts, provenance, registry, evaluation_date)
+    result = evaluate(trusted, envelope, evaluation_date)
+    if result["verdict"] == "eligible":
+        return {"eligible": True}
+
+    # apply_provenance writes one note per removed fact, in facts order.
+    removed = dict(zip([name for name in facts if name not in trusted], notes))
+    explainer = _Explainer(registry, evaluate, trusted, envelope, evaluation_date)
+    answer = {"eligible": False, "verdict": result["verdict"], "blockers": [], "provide": []}
+    missing = list(result["missing"])
+    closed = [item for item in result["decided_by"] if "reason" in item]
+    if closed:
+        answer["scheme_not_open"] = dict(closed[0])
+    elif result["verdict"] == "not_eligible":
+        answer["blockers"], extra = explainer.explain_false(envelope["rule"])
+        missing += extra
+    answer["provide"] = explainer.provide(missing, removed)
+    info = notes + list(result["info"])
+
+    eligible_elsewhere, needs_data = [], []
+    for scheme_id, version, other in sorted(other_rules, key=lambda rule: (rule[0], rule[1])):
+        try:
+            other_result = evaluate(trusted, other, evaluation_date)
+        except UnsupportedRuleError:
+            info.append(f"Scheme {scheme_id} version {version} could not be checked.")
+            continue
+        if other_result["verdict"] == "eligible":
+            eligible_elsewhere.append({"scheme_id": scheme_id, "version": version})
+        elif other_result["verdict"] == "insufficient_data":
+            needs_data.append({"scheme_id": scheme_id, "version": version,
+                               "provide": explainer.provide(other_result["missing"], removed)})
+    answer["other_schemes"] = {"eligible": eligible_elsewhere, "insufficient_data": needs_data}
+    answer["info"] = info
+    return answer

@@ -32,6 +32,7 @@ from .evaluate import (
     InvalidApplicantInput, UnsupportedRuleError, build_evaluator, parse_evaluation_date,
 )
 from .prepass import book_prepass
+from .path import path_to_eligible
 from .provenance import InvalidProvenance, apply_provenance
 from .registry import RegistryLoadError, load as load_registry
 
@@ -553,6 +554,54 @@ def evaluate_scheme(
 
 
 @production_router.post(
+    "/path-to-eligible", response_model=dict[str, Any],
+    responses={
+        **NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES,
+        409: {"model": ErrorResponse, "description":
+              "The latest revision is quarantined, awaiting officer approval, or rejected."},
+    },
+    summary="Explain what would change the verdict, and which other approved schemes fit",
+)
+def path_to_eligible_scheme(body: EvaluateRequest, request: Request) -> dict | JSONResponse:
+    """Advice, not a decision: nothing is stored and the proof log is untouched.
+
+    Uses the same revision /evaluate would (the latest, which must be officer-approved; no
+    fallback). Other schemes are listed only when their latest revision is approved.
+    """
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        registry = load_registry()
+        _reject_computed_facts(registry, [body.facts])
+        stored = database.get_scheme(body.scheme_id, with_review=True)
+        if stored is None:
+            return error_response(404, "Scheme not found.")
+        if stored["review_state"] != "approved":
+            return _not_approved(stored["review_state"], stored["reviewer"])
+        latest = {}
+        for scheme in database.list_schemes(with_review=True):  # version descending per scheme
+            latest.setdefault(scheme["scheme_id"], scheme)
+        other_rules = [
+            (scheme["scheme_id"], scheme["version"], scheme["envelope"]) for scheme in latest.values()
+            if scheme["scheme_id"] != body.scheme_id and scheme["review_state"] == "approved"
+        ]
+        return path_to_eligible(body.facts, stored["envelope"], body.evaluation_date.isoformat(), registry,
+                                provenance=body.provenance, other_rules=other_rules)
+    except InvalidSchemeRecordError:
+        return error_response(422, "Scheme identifier is invalid.")
+    except InvalidApplicantInput as exc:
+        return error_response(422, str(exc))
+    except RegistryLoadError:
+        return error_response(503, "Fact registry is unavailable.")
+    except UnsupportedRuleError:
+        LOGGER.error("The stored scheme rule could not be explained.")
+        return error_response(500, "Stored scheme rule is unsupported.")
+    except DatabaseError as exc:
+        return _database_error(exc)
+
+
+@production_router.post(
     "/compare", response_model=dict[str, Any],
     responses={
         **NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES,
@@ -961,7 +1010,7 @@ def create_app(
             # Keep exception messages and request data out of logs and API responses.
             LOGGER.error("Unexpected error while handling an API request.")
             response = error_response(500, "An unexpected server error occurred.")
-        if request.url.path in ("/evaluate", "/compare", "/batch") or request.url.path.startswith("/evaluations/"):
+        if request.url.path in ("/evaluate", "/compare", "/batch", "/path-to-eligible") or request.url.path.startswith("/evaluations/"):
             response.headers["Cache-Control"] = "no-store"
         return response
 
