@@ -11,6 +11,7 @@ from dishari import api, db, registry
 from dishari.evaluate import evaluate
 from test_api_integration import BASE_FACTS, SCHEME as API_SCHEME, compile_scheme, evaluate_scheme, synthetic_adapters
 from test_db import DATE, INCOME, SCHEME, TEST_SALT, approve, scheme_record, store, url
+from conftest import ADMIN_HEADERS
 
 
 def save(database, envelope, income):
@@ -149,7 +150,8 @@ def api_database(tmp_path):
 def client(api_database):
     with TestClient(api.create_app(database=api_database, compilation=synthetic_adapters())) as test_client:
         assert compile_scheme(test_client).status_code == 200
-        assert test_client.post(f"/schemes/{API_SCHEME}/1/approve", json={"reviewer": "Officer A. Sen"}).status_code == 200
+        assert test_client.post(f"/schemes/{API_SCHEME}/1/approve", json={"reviewer": "Officer A. Sen"},
+                                headers=ADMIN_HEADERS).status_code == 200
         yield test_client
 
 

@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dishari import api, registry
+from conftest import ADMIN_HEADERS
 
 
 SCHEME = "wb-post-matric-sc"
@@ -21,7 +22,7 @@ SENSITIVE = "private-test-marker"
 def client(monkeypatch):
     for variable in ("ALLOWED_ORIGINS", "DATABASE_URL", "FACTS_SALT", "GROQ_API_KEY"):
         monkeypatch.delenv(variable, raising=False)
-    with TestClient(api.create_app()) as test_client:
+    with TestClient(api.create_app(), headers=ADMIN_HEADERS) as test_client:
         yield test_client
 
 

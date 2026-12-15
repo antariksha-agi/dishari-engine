@@ -1,0 +1,29 @@
+# Render blueprint for the Dishari API. Secrets are marked sync: false: Render asks for them
+# when the blueprint is applied, and they are set by hand in the dashboard, never in this file.
+services:
+  - type: web
+    name: dishari-api
+    runtime: python
+    region: singapore
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn dishari.api:create_production_app --factory --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    # SQLite lives on the persistent disk; the app creates its tables on first start (init_db).
+    disk:
+      name: dishari-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: DATABASE_URL
+        value: sqlite:////var/data/dishari.db
+      - key: FACTS_SALT
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: DISHARI_ADMIN_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
