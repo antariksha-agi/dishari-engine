@@ -146,7 +146,7 @@ CREATE TABLE IF NOT EXISTS proof_log (
 _SCHEMA = (_SCHEMES_SQL, _EVALUATIONS_SQL, _EVALUATION_INDEX_SQL, _APPROVALS_SQL, _PROOF_LOG_SQL)
 GENESIS_HASH = "0" * 64
 _PROOF_SOURCE_SELECT = """
-SELECT e.*, s.source_hash AS source_hash
+SELECT e.*, s.source_hash AS source_hash, s.envelope AS envelope
 FROM evaluations AS e LEFT JOIN schemes AS s ON s.scheme_id = e.scheme_id AND s.version = e.version
 """
 REVIEW_STATES = ("quarantined", "awaiting_approval", "approved", "rejected")
@@ -293,12 +293,20 @@ def _check_schema(connection: sqlite3.Connection, *, allow_missing: bool = False
         raise DatabaseInitializationError("Database schema is missing or incompatible. Initialize or migrate it explicitly.")
 
 
+def _rule_hash(envelope_text: str) -> str:
+    """SHA-256 of the stored envelope as canonical JSON, so any edit to the stored rule changes it."""
+    canonical = _json_text(json.loads(envelope_text), DatabaseOperationError, "Stored envelope is invalid.",
+                           canonical=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _entry_hash(seq: int, prev_hash: str, evaluation: sqlite3.Row | dict) -> str:
     """sha256 over canonical JSON of the entry position and every stored part of the decision."""
     record = dict(evaluation)
     payload = {
         "seq": seq, "prev_hash": prev_hash, "evaluation_id": record["id"],
         "scheme_id": record["scheme_id"], "version": record["version"], "source_hash": record["source_hash"],
+        "rule_hash": _rule_hash(record["envelope"]),
         "evaluation_date": record["evaluation_date"], "facts_hash": record["facts_hash"],
         "verdict": record["verdict"], "decided_by": json.loads(record["decided_by"]),
         "missing": json.loads(record["missing"]), "created_at": record["created_at"],
@@ -732,7 +740,8 @@ class Database:
         """Recompute every proof entry and report the first break as a short code only."""
         with self._connection() as connection:
             entries = connection.execute(
-                f"""SELECT p.seq, p.evaluation_id, p.prev_hash, p.entry_hash, e.*, s.source_hash AS source_hash
+                f"""SELECT p.seq, p.evaluation_id, p.prev_hash, p.entry_hash, e.*, s.source_hash AS source_hash,
+                       s.envelope AS envelope
                     FROM proof_log AS p
                     LEFT JOIN evaluations AS e ON e.id = p.evaluation_id
                     LEFT JOIN schemes AS s ON s.scheme_id = e.scheme_id AND s.version = e.version

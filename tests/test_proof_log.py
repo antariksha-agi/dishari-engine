@@ -73,6 +73,13 @@ def test_edited_scheme_source_hash_is_detected(database, fifty, path):
     assert database.verify_chain()["first_break"] == {"seq": 1, "reason": "hash_mismatch"}
 
 
+def test_edited_stored_rule_is_detected(database, fifty, path):
+    # The envelope stays valid JSON with a consistent status; only the rule's limit is loosened.
+    raw(path, "UPDATE schemes SET envelope = json_set(envelope, '$.rule.value', 999999)")
+    assert database.get_scheme(SCHEME)["envelope"]["rule"]["value"] == 999999
+    assert database.verify_chain()["first_break"] == {"seq": 1, "reason": "hash_mismatch"}
+
+
 def test_deleted_middle_entry_reports_gap(database, fifty, path):
     raw(path, "DELETE FROM proof_log WHERE seq = 20")
     result = database.verify_chain()
