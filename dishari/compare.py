@@ -36,16 +36,7 @@ def compare(
     prepare: optional pre-pass over the whole batch (e.g. aggregate facts across rows). It gets
     a deep copy of the rows and must return rows with the same ids.
     """
-    parse_evaluation_date(evaluation_date)
-    ids = _check_rows(rows)
-    # Probe both rules with no facts: a broken rule fails here even when the batch is empty.
-    evaluator({}, rule_a, evaluation_date)
-    evaluator({}, rule_b, evaluation_date)
-
-    if prepare is not None:
-        rows = prepare(copy.deepcopy(rows))
-        if _check_rows(rows) != ids:
-            raise InvalidRowsError("prepare must return the same row ids it was given.")
+    rows = _checked_and_prepared([rule_a, rule_b], rows, evaluation_date, prepare, evaluator)
 
     changes, errors, unchanged = [], [], 0
     transitions: Counter[str] = Counter()
@@ -76,6 +67,61 @@ def compare(
         "errors": errors,
         "rule_diff": rule_diff(rule_a, rule_b),
     }
+
+
+FLAGGED_VERDICTS = ("not_eligible", "insufficient_data")
+
+
+def flag_rows(
+    rule: dict, rows: list[Row], evaluation_date: str, *,
+    prepare: Prepare | None = None, evaluator: Evaluator = evaluate,
+) -> dict:
+    """Evaluate every row under one rule and keep those that are not_eligible or insufficient_data.
+
+    The single-rule counterpart of compare(), with the same checks: a malformed batch raises
+    InvalidRowsError, a bad date InvalidApplicantInput, a broken rule UnsupportedRuleError, and a
+    row with invalid facts is reported in "errors" while the batch continues. prepare runs once,
+    over a deep copy of the whole batch, before any row is evaluated. Flagged rows are sorted by id.
+    """
+    rows = _checked_and_prepared([rule], rows, evaluation_date, prepare, evaluator)
+
+    flagged, errors = [], []
+    verdicts: Counter[str] = Counter()
+    for row in sorted(rows, key=lambda item: item["id"]):
+        try:
+            result = evaluator(row["facts"], rule, evaluation_date)
+        except InvalidApplicantInput as exc:
+            errors.append({"id": row["id"], "message": str(exc)})
+            continue
+        verdicts[result["verdict"]] += 1
+        if result["verdict"] in FLAGGED_VERDICTS:
+            flagged.append({"id": row["id"], "verdict": result["verdict"],
+                            "decided_by": result["decided_by"], "missing": result["missing"]})
+
+    return {
+        "summary": {
+            "total": len(rows), "flagged": len(flagged), "errors": len(errors),
+            "verdicts": {verdict: verdicts[verdict]
+                         for verdict in ("eligible", "not_eligible", "insufficient_data")},
+        },
+        "flagged": flagged,
+        "errors": errors,
+    }
+
+
+def _checked_and_prepared(
+    rules: list[dict], rows: list[Row], evaluation_date: str, prepare: Prepare | None, evaluator: Evaluator,
+) -> list[Row]:
+    parse_evaluation_date(evaluation_date)
+    ids = _check_rows(rows)
+    # Probe each rule with no facts: a broken rule fails here even when the batch is empty.
+    for rule in rules:
+        evaluator({}, rule, evaluation_date)
+    if prepare is not None:
+        rows = prepare(copy.deepcopy(rows))
+        if _check_rows(rows) != ids:
+            raise InvalidRowsError("prepare must return the same row ids it was given.")
+    return rows
 
 
 def _check_rows(rows: object) -> list[str]:

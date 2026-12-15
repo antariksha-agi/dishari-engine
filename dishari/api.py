@@ -10,7 +10,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Body, FastAPI, Path as PathParameter, Request
+from fastapi import APIRouter, Body, FastAPI, Path as PathParameter, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -19,7 +19,8 @@ from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.responses import Response
 
-from .compare import InvalidRowsError, compare
+from .batch import BookError, parse_book, report_rows, to_csv
+from .compare import InvalidRowsError, compare, flag_rows
 from .compilation import CompilationAdapters, CompilationError, prepare_compilation
 from .db import (
     Database, DatabaseConfigurationError, DatabaseDeadlineError, DatabaseError,
@@ -243,6 +244,15 @@ FIELD_ERRORS = {
     "rows": "rows must be a list of {id, facts} objects.",
 }
 PATH_ERRORS = {"version": "version must be a positive integer."}
+QUERY_ERRORS = {
+    "scheme_a": "scheme_a must be a scheme identifier.",
+    "version_a": "version_a must be a positive integer.",
+    "scheme_b": "scheme_b must be a scheme identifier.",
+    "version_b": "version_b must be a positive integer.",
+    "evaluation_date": "evaluation_date must be a valid date in YYYY-MM-DD format.",
+    "format": "format must be json or csv.",
+}
+MAX_BOOK_BYTES = 5 * 1024 * 1024
 HTTP_ERRORS = {404: "Route not found.", 405: "HTTP method not allowed."}
 router = APIRouter()
 production_router = APIRouter()
@@ -520,6 +530,117 @@ def compare_schemes(body: CompareRequest, request: Request) -> dict | JSONRespon
     }
 
 
+@production_router.post(
+    "/batch", response_model=dict[str, Any],
+    responses={
+        **NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES,
+        200: {"content": {"application/json": {}, "text/csv": {}},
+              "description": "Flagged accounts as JSON, or as CSV when format=csv."},
+        409: {"model": ErrorResponse, "description": "A requested revision is quarantined."},
+        413: {"model": ErrorResponse, "description": f"Book is larger than {MAX_BOOK_BYTES} bytes."},
+        415: {"model": ErrorResponse, "description": "Body is not text/csv."},
+    },
+    summary="Screen an exported loan book (CSV) against one or two stored revisions",
+    openapi_extra={"requestBody": {"required": True, "content": {"text/csv": {
+        "schema": {"type": "string"},
+        "example": "account_id,state_of_residence,annual_family_income\nACC-1,WB,200000\nACC-2,WB,\n",
+    }}}},
+)
+async def batch_book(
+    request: Request,
+    scheme_a: Annotated[str, Query(description="Scheme to screen against.")],
+    version_a: Annotated[int, Query(gt=0, description="Exact revision of scheme_a.")],
+    evaluation_date: Annotated[str, Query(description="YYYY-MM-DD.")],
+    scheme_b: Annotated[str | None, Query(description="Optional second scheme: report flipped rows.")] = None,
+    version_b: Annotated[int | None, Query(gt=0, description="Exact revision of scheme_b.")] = None,
+    output_format: Annotated[Literal["json", "csv"], Query(alias="format")] = "json",
+) -> Response:
+    """Body: the book as UTF-8 CSV text, account_id first, every other column a registered field.
+
+    One revision: every not_eligible or insufficient_data account, with its clause. Two revisions:
+    every account whose verdict flips. Book-level facts (e.g. a farmer's total across accounts) are
+    computed by the pre-pass over the whole book. Analysis, not a decision: nothing is stored.
+    """
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    if (scheme_b is None) != (version_b is None):
+        return error_response(422, "scheme_b and version_b must be given together.")
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "text/csv":
+        return error_response(415, "Content-Type must be text/csv.")
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_BOOK_BYTES:
+        return _book_too_large()
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_BOOK_BYTES:
+            return _book_too_large()
+        chunks.append(chunk)
+    try:
+        text = b"".join(chunks).decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return error_response(422, "Book must be UTF-8 text.")
+    refs = [(scheme_a, version_a)] + ([(scheme_b, version_b)] if scheme_b is not None else [])
+    # 10,000 rows of evaluation is CPU work: keep it off the event loop.
+    return await asyncio.to_thread(_run_batch, database, text, refs, evaluation_date, output_format)
+
+
+def _book_too_large() -> JSONResponse:
+    return error_response(413, f"Book is larger than {MAX_BOOK_BYTES:,} bytes.")
+
+
+def _run_batch(
+    database: Database, text: str, refs: list[tuple[str, int]], evaluation_date: str, output_format: str,
+) -> Response:
+    two_rules = len(refs) == 2
+    try:
+        parse_evaluation_date(evaluation_date)
+        registry = load_registry()  # Once, for the pre-pass and the evaluator alike.
+        rows = parse_book(text, registry, check_columns=lambda columns: _reject_computed_facts(
+            registry, [dict.fromkeys(columns)]))
+        stored = []
+        for scheme_id, version in refs:
+            scheme = database.get_scheme(scheme_id, version, with_review=True)
+            if scheme is None:
+                return error_response(404, f"Scheme not found: {scheme_id} version {version}.")
+            if scheme["review_state"] == "quarantined":
+                return error_response(409, f"Scheme {scheme_id} version {version} is quarantined by the verifier.")
+            stored.append(scheme)
+        evaluate = build_evaluator(registry)
+        options = {"evaluator": evaluate, "prepare": lambda batch: book_prepass(batch, registry)}
+        if two_rules:
+            result = compare(stored[0]["envelope"], stored[1]["envelope"], rows, evaluation_date, **options)
+        else:
+            result = flag_rows(stored[0]["envelope"], rows, evaluation_date, **options)
+    except InvalidSchemeRecordError:
+        return error_response(422, "Scheme identifier is invalid.")
+    except (BookError, InvalidRowsError, InvalidApplicantInput) as exc:
+        return error_response(422, str(exc))
+    except RegistryLoadError:
+        return error_response(503, "Fact registry is unavailable.")
+    except UnsupportedRuleError:
+        LOGGER.error("A stored scheme rule could not be used for a batch.")
+        return error_response(500, "Stored scheme rule is unsupported.")
+    except DatabaseError as exc:
+        return _database_error(exc)
+
+    reported = report_rows(result, two_rules=two_rules)
+    errors = [{"account_id": error["id"], "message": error["message"]} for error in result["errors"]]
+    if output_format == "csv":
+        return Response(to_csv(reported, errors), media_type="text/csv",
+                        headers={"Content-Disposition": 'attachment; filename="dishari-batch.csv"'})
+    body = {
+        "summary": result["summary"], "rows": reported, "errors": errors,
+        **{f"scheme_{side}": {"scheme_id": scheme["scheme_id"], "version": scheme["version"],
+                              "review_state": scheme["review_state"]}
+           for side, scheme in zip("ab", stored)},
+    }
+    if two_rules:
+        body["rule_diff"] = result["rule_diff"]
+    return JSONResponse(body)
+
+
 def _not_approved(review_state: str, reviewer: str | None) -> JSONResponse:
     if review_state == "quarantined":
         return error_response(409, "Scheme is not live: quarantined by the verifier.")
@@ -671,6 +792,10 @@ def create_app(
                 return error_response(422, message)
             if len(location) == 2 and location[0] == "path" and location[1] in PATH_ERRORS:
                 return error_response(422, PATH_ERRORS[location[1]])
+            if len(location) == 2 and location[0] == "query" and location[1] in QUERY_ERRORS:
+                field = location[1]
+                message = f"{field} is required." if issue["type"] == "missing" else QUERY_ERRORS[field]
+                return error_response(422, message)
         return error_response(422, "Request body must be a valid JSON object.")
 
     @application.exception_handler(HTTPException)
@@ -689,7 +814,7 @@ def create_app(
             # Keep exception messages and request data out of logs and API responses.
             LOGGER.error("Unexpected error while handling an API request.")
             response = error_response(500, "An unexpected server error occurred.")
-        if request.url.path in ("/evaluate", "/compare"):
+        if request.url.path in ("/evaluate", "/compare", "/batch"):
             response.headers["Cache-Control"] = "no-store"
         return response
 

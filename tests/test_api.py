@@ -250,6 +250,7 @@ def test_swagger_and_openapi_match_the_endpoint_contract(client):
         "/schemes/{scheme_id}/{version}/approve": "post",
         "/schemes/{scheme_id}/{version}/reject": "post",
         "/compare": "post",
+        "/batch": "post",
     }
     assert {path: list(operations) for path, operations in paths.items()} == {
         path: [method] for path, method in methods.items()
@@ -273,6 +274,11 @@ def test_swagger_and_openapi_match_the_endpoint_contract(client):
         body = paths[path]["post"]["requestBody"]["content"]["application/json"]
         assert body["schema"] == {"$ref": f"#/components/schemas/{request_model}"}
         assert schemas[request_model]["examples"]
+    batch = paths["/batch"]["post"]
+    assert batch["requestBody"]["content"]["text/csv"]["schema"] == {"type": "string"}
+    assert {(p["name"], p["required"]) for p in batch["parameters"]} == {
+        ("scheme_a", True), ("version_a", True), ("evaluation_date", True),
+        ("scheme_b", False), ("version_b", False), ("format", False)}
     assert set(schemas["CompileRequest"]["required"]) == {"name", "source_text"}
     assert set(schemas["EvaluateRequest"]["required"]) == {"scheme_id", "facts", "evaluation_date"}
     assert schemas["EvaluateRequest"]["properties"]["facts"]["type"] == "object"
