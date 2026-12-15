@@ -124,6 +124,16 @@ def _verification_result(output: object) -> dict:
         raise CompilationError(502, invalid)
     if output["status"] == "live" and (output["review_reasons"] or not all(check["passed"] for check in checks)):
         raise CompilationError(502, invalid)
+    # Optional, and never part of the live/quarantined decision above.
+    if "advisories" in output and (
+        not isinstance(output["advisories"], list)
+        or any(
+            not isinstance(item, dict) or not isinstance(item.get("check"), str)
+            or type(item.get("passed")) is not bool or not isinstance(item.get("detail"), list)
+            for item in output["advisories"]
+        )
+    ):
+        raise CompilationError(502, invalid)
     _json_fingerprint(output, invalid)
     return deepcopy(output)
 

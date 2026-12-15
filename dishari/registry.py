@@ -59,6 +59,33 @@ def _validate_field_definitions(definitions: dict, *, document_templates: bool =
                 raise ValueError("Invalid allowed values.")
         if "min_source" in metadata or "max_age_days" in metadata:
             _validate_provenance_rules(metadata)
+        if "unit" in metadata and metadata["unit"] not in UNITS:
+            raise ValueError("Invalid unit.")
+        if "keywords" in metadata:
+            _validate_keywords(metadata["keywords"])
+
+
+# Optional "unit" on a field. rupees and rupees_per_year predate this list (registry.json uses
+# them); all three rupee names are one unit family, inr.
+UNITS = frozenset({"years", "inr", "rupees", "rupees_per_year", "acres", "hectares", "percent", "days", "count"})
+INR_UNITS = frozenset({"inr", "rupees", "rupees_per_year"})
+
+
+def unit_family(unit: object) -> str | None:
+    """The unit with the rupee names folded into "inr"; None for a field without a unit."""
+    if unit is None:
+        return None
+    return "inr" if unit in INR_UNITS else unit
+
+
+def _validate_keywords(words: object) -> None:
+    """Optional "keywords": words that name the field in scheme text (age: ["age", "aged", ...])."""
+    if (
+        not isinstance(words, list) or not words
+        or not all(_is_nonblank_string(word) for word in words)
+        or len({word.strip().lower() for word in words}) != len(words)
+    ):
+        raise ValueError("Invalid keywords.")
 
 
 # Weakest first: a fact from a stronger source satisfies a weaker min_source.
@@ -211,3 +238,45 @@ def label(name: str) -> str:
 def documents() -> list[str]:
     """Return the registered document identifiers in registry order."""
     return load()["documents"]
+
+
+# --- field keywords -----------------------------------------------------------
+# contracts/field_keywords.json maps a registered base field to the words that name it in
+# scheme text. It sits beside registry.json so keywords can be kept without editing the
+# shared contract; a field's own "keywords" in the registry, if any, are added to them.
+
+_KEYWORDS_PATH = _REGISTRY_PATH.with_name("field_keywords.json")
+
+
+def load_keywords(data: dict | None = None) -> dict[str, list[str]]:
+    """Return {field: keywords} from the keywords file merged with registry keywords.
+
+    A missing file means no file keywords. Raise RegistryLoadError if the file is unreadable or
+    invalid, including a key that is not a registered base field.
+    """
+    data = load() if data is None else data
+    try:
+        try:
+            text = _KEYWORDS_PATH.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            stored = {}
+        else:
+            stored = json.loads(text, object_pairs_hook=_object_from_pairs,
+                                parse_float=_finite_float, parse_constant=_finite_float)
+        if not isinstance(stored, dict):
+            raise ValueError("Invalid keywords file.")
+        for name, words in stored.items():
+            if not _is_identifier(name) or name not in data["fields"]:
+                raise ValueError("Keywords for an unregistered field.")
+            _validate_keywords(words)
+    except OSError:
+        raise RegistryLoadError("Field keywords file could not be read.") from None
+    except (ValueError, RecursionError):
+        raise RegistryLoadError("Field keywords file is invalid.") from None
+    merged = {}
+    for name, metadata in data["fields"].items():
+        words = list(stored.get(name, []))
+        words += [word for word in metadata.get("keywords", []) if word.lower() not in map(str.lower, words)]
+        if words:
+            merged[name] = words
+    return merged

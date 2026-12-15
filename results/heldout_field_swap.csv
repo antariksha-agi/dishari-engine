@@ -1,0 +1,57 @@
+rule_id,change,seeded,core,review,units,full
+FIN-07,rule.all[0].any[0]: age gte 60 -> disability_percent gte 60,no,,,unit_mismatch,unit_mismatch;wrong_field
+FIN-07,rule.all[0].any[0]: age gte 60 -> annual_family_income gte 60,no,,,unit_mismatch,unit_mismatch;wrong_field
+FIN-07,rule.all[0].any[0]: age gte 60 -> annual_individual_income gte 60,no,,,unit_mismatch,unit_mismatch;wrong_field
+FIN-07,rule.all[0].any[0]: age gte 60 -> marks_percent gte 60,no,,,unit_mismatch,unit_mismatch;wrong_field
+FIN-07,rule.all[0].any[0]: age gte 60 -> land_holding_acres gte 60,no,,,unit_mismatch,unit_mismatch;wrong_field
+FIN-07,rule.all[0].any[0]: age gte 60 -> project_cost gte 60,yes,,,unit_mismatch,unit_mismatch;wrong_field
+FIN-07,rule.all[0].any[0]: age gte 60 -> loan_amount_requested gte 60,no,,,unit_mismatch,unit_mismatch;wrong_field
+GJ-04,rule.all[0]: age gte 18 -> disability_percent gte 18,no,,,unit_mismatch,unit_mismatch;wrong_field
+GJ-04,rule.all[0]: age gte 18 -> annual_family_income gte 18,yes,,,unit_mismatch,unit_mismatch;wrong_field
+GJ-04,rule.all[0]: age gte 18 -> annual_individual_income gte 18,no,,,unit_mismatch,unit_mismatch;wrong_field
+GJ-04,rule.all[0]: age gte 18 -> marks_percent gte 18,no,,,unit_mismatch,unit_mismatch;wrong_field
+GJ-04,rule.all[0]: age gte 18 -> land_holding_acres gte 18,no,,,unit_mismatch,unit_mismatch;wrong_field
+GJ-04,rule.all[0]: age gte 18 -> project_cost gte 18,no,,,unit_mismatch,unit_mismatch;wrong_field
+GJ-04,rule.all[0]: age gte 18 -> loan_amount_requested gte 18,no,,,unit_mismatch,unit_mismatch;wrong_field
+GJ-04,rule.all[1]: annual_family_income lte 200000 -> age lte 200000,no,,,,wrong_field
+GJ-04,rule.all[1]: annual_family_income lte 200000 -> disability_percent lte 200000,no,,,,wrong_field
+GJ-04,rule.all[1]: annual_family_income lte 200000 -> annual_individual_income lte 200000,no,,,,
+GJ-04,rule.all[1]: annual_family_income lte 200000 -> marks_percent lte 200000,no,,,,wrong_field
+GJ-04,rule.all[1]: annual_family_income lte 200000 -> land_holding_acres lte 200000,no,,,,wrong_field
+GJ-04,rule.all[1]: annual_family_income lte 200000 -> project_cost lte 200000,no,,,,wrong_field
+GJ-04,rule.all[1]: annual_family_income lte 200000 -> loan_amount_requested lte 200000,no,,,,wrong_field
+GJ-05,rule.all[1].any[0]: annual_family_income lte 120000 -> age lte 120000,yes,,,,wrong_field
+GJ-05,rule.all[1].any[0]: annual_family_income lte 120000 -> disability_percent lte 120000,no,,,,wrong_field
+GJ-05,rule.all[1].any[0]: annual_family_income lte 120000 -> annual_individual_income lte 120000,no,,,,
+GJ-05,rule.all[1].any[0]: annual_family_income lte 120000 -> marks_percent lte 120000,no,,,,wrong_field
+GJ-05,rule.all[1].any[0]: annual_family_income lte 120000 -> land_holding_acres lte 120000,no,,,,wrong_field
+GJ-05,rule.all[1].any[0]: annual_family_income lte 120000 -> project_cost lte 120000,no,,,,wrong_field
+GJ-05,rule.all[1].any[0]: annual_family_income lte 120000 -> loan_amount_requested lte 120000,no,,,,wrong_field
+GJ-05,rule.all[1].any[1]: annual_family_income lte 150000 -> age lte 150000,no,,,,
+GJ-05,rule.all[1].any[1]: annual_family_income lte 150000 -> disability_percent lte 150000,no,,,,
+GJ-05,rule.all[1].any[1]: annual_family_income lte 150000 -> annual_individual_income lte 150000,no,,,,
+GJ-05,rule.all[1].any[1]: annual_family_income lte 150000 -> marks_percent lte 150000,no,,,,
+GJ-05,rule.all[1].any[1]: annual_family_income lte 150000 -> land_holding_acres lte 150000,no,,,,
+GJ-05,rule.all[1].any[1]: annual_family_income lte 150000 -> project_cost lte 150000,no,,,,
+GJ-05,rule.all[1].any[1]: annual_family_income lte 150000 -> loan_amount_requested lte 150000,no,,,,
+WEL-10,rule.all[0].any[2]: disability_percent gte 40 -> age gte 40,no,,,unit_mismatch,unit_mismatch;wrong_field
+WEL-10,rule.all[0].any[2]: disability_percent gte 40 -> annual_family_income gte 40,no,,,unit_mismatch,unit_mismatch;wrong_field
+WEL-10,rule.all[0].any[2]: disability_percent gte 40 -> annual_individual_income gte 40,no,,,unit_mismatch,unit_mismatch;wrong_field
+WEL-10,rule.all[0].any[2]: disability_percent gte 40 -> marks_percent gte 40,no,,,,wrong_field
+WEL-10,rule.all[0].any[2]: disability_percent gte 40 -> land_holding_acres gte 40,no,,,unit_mismatch,unit_mismatch;wrong_field
+WEL-10,rule.all[0].any[2]: disability_percent gte 40 -> project_cost gte 40,no,,,unit_mismatch,unit_mismatch;wrong_field
+WEL-10,rule.all[0].any[2]: disability_percent gte 40 -> loan_amount_requested gte 40,no,,,unit_mismatch,unit_mismatch;wrong_field
+WEL-10,rule.all[0].any[4]: annual_family_income lt 800000 -> age lt 800000,no,,,unit_mismatch,unit_mismatch;wrong_field
+WEL-10,rule.all[0].any[4]: annual_family_income lt 800000 -> disability_percent lt 800000,no,,,unit_mismatch,unit_mismatch;wrong_field
+WEL-10,rule.all[0].any[4]: annual_family_income lt 800000 -> annual_individual_income lt 800000,no,,,,
+WEL-10,rule.all[0].any[4]: annual_family_income lt 800000 -> marks_percent lt 800000,no,,,unit_mismatch,unit_mismatch;wrong_field
+WEL-10,rule.all[0].any[4]: annual_family_income lt 800000 -> land_holding_acres lt 800000,yes,,,unit_mismatch,unit_mismatch;wrong_field
+WEL-10,rule.all[0].any[4]: annual_family_income lt 800000 -> project_cost lt 800000,no,,,,wrong_field
+WEL-10,rule.all[0].any[4]: annual_family_income lt 800000 -> loan_amount_requested lt 800000,no,,,,wrong_field
+WEL-11,"rule.all[0]: age between [18, 40] -> disability_percent between [18, 40]",no,,,unit_mismatch,unit_mismatch;wrong_field
+WEL-11,"rule.all[0]: age between [18, 40] -> annual_family_income between [18, 40]",no,,,unit_mismatch,unit_mismatch;wrong_field
+WEL-11,"rule.all[0]: age between [18, 40] -> annual_individual_income between [18, 40]",yes,,,unit_mismatch,unit_mismatch;wrong_field
+WEL-11,"rule.all[0]: age between [18, 40] -> marks_percent between [18, 40]",no,,,unit_mismatch,unit_mismatch;wrong_field
+WEL-11,"rule.all[0]: age between [18, 40] -> land_holding_acres between [18, 40]",no,,,unit_mismatch,unit_mismatch;wrong_field
+WEL-11,"rule.all[0]: age between [18, 40] -> project_cost between [18, 40]",no,,,unit_mismatch,unit_mismatch;wrong_field
+WEL-11,"rule.all[0]: age between [18, 40] -> loan_amount_requested between [18, 40]",no,,,unit_mismatch,unit_mismatch;wrong_field

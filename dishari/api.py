@@ -19,6 +19,7 @@ from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.responses import Response
 
+from .advisories import stored_advisories
 from .batch import BookError, parse_book, report_rows, to_csv
 from .compare import InvalidRowsError, compare, flag_rows
 from .compilation import CompilationAdapters, CompilationError, prepare_compilation
@@ -238,6 +239,12 @@ class SchemeDetails(CompilationResponse):
     source_text: str
     version: int
     review_state: ReviewState
+    advisories: list[dict[str, Any]] = []
+
+
+class ReviewQueueItem(SchemeSummary):
+    """A revision awaiting approval, with the verifier's advisories for the officer to read first."""
+    advisories: list[dict[str, Any]]
 
 
 class ReviewDecision(BaseModel):
@@ -497,7 +504,7 @@ def get_scheme(
         return _database_error(exc)
     if stored is None:
         return error_response(404, "Scheme not found.")
-    return stored
+    return {**stored, "advisories": stored_advisories(stored["verification"])}
 
 
 @production_router.post(
@@ -779,16 +786,16 @@ def _not_approved(review_state: str, reviewer: str | None) -> JSONResponse:
 
 
 @production_router.get(
-    "/review/queue", response_model=list[SchemeSummary], responses=SERVICE_RESPONSES,
+    "/review/queue", response_model=list[ReviewQueueItem], responses=SERVICE_RESPONSES,
     summary="List revisions awaiting officer approval",
 )
 def review_queue(request: Request) -> list[dict] | JSONResponse:
-    """Verifier-passed revisions that no officer has approved or rejected yet."""
+    """Verifier-passed revisions that no officer has approved or rejected yet, with their advisories."""
     database = request.app.state.database
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
-        return database.review_queue()
+        return [{**row, "advisories": stored_advisories(row["verification"])} for row in database.review_queue()]
     except DatabaseError as exc:
         return _database_error(exc)
 
@@ -1053,7 +1060,7 @@ def create_production_app() -> FastAPI:
     Imported here, not at module top, so the default app never loads the compiler's dependencies.
     """
     from .adapters import compile_text, lookup_source
-    from .verify_backup import verify
+    from .advisories import verify  # the five core checks, plus boundary and field_unit advisories
 
     return create_app(compilation=CompilationAdapters(
         compiler=compile_text, verifier=verify, lookup_source=lookup_source,

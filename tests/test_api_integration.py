@@ -108,7 +108,7 @@ def test_full_workflow_lists_details_and_persists_the_three_verdicts(configured_
         {"scheme_id": SCHEME, "name": NAME, "version": 1, "status": "live", "review_state": "approved"},
     ]
     assert client.get(f"/schemes/{SCHEME}").json() == {
-        **expected, "source_text": SOURCE, "version": 1, "review_state": "approved",
+        **expected, "source_text": SOURCE, "version": 1, "review_state": "approved", "advisories": [],
     }
 
     for facts, verdict in (
@@ -173,7 +173,7 @@ def test_quarantine_preserves_verification_and_latest_never_falls_back(database,
         assert second.json()["verification"] == synthetic_verifier(second.json()["envelope"], SOURCE, failed=True)
         assert [row["version"] for row in client.get("/schemes").json()] == [2, 1]
         assert client.get(f"/schemes/{SCHEME}").json() == {
-            **second.json(), "source_text": SOURCE, "version": 2, "review_state": "quarantined",
+            **second.json(), "source_text": SOURCE, "version": 2, "review_state": "quarantined", "advisories": [],
         }
         monkeypatch.setattr(api, "build_evaluator", lambda _: pytest.fail("Invoked evaluator for quarantined revision."))
         response = evaluate_scheme(client, {**BASE_FACTS, "annual_family_income": 200000})
