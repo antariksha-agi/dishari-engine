@@ -57,6 +57,25 @@ def _validate_field_definitions(definitions: dict, *, document_templates: bool =
                 or (metadata["type"] == "enum" and not values)
             ):
                 raise ValueError("Invalid allowed values.")
+        if "min_source" in metadata or "max_age_days" in metadata:
+            _validate_provenance_rules(metadata)
+
+
+# Weakest first: a fact from a stronger source satisfies a weaker min_source.
+SOURCES = ("self_declared", "bank_record", "verified_document")
+PROVENANCE_KEYS = ("min_source", "max_age_days")
+
+
+def _validate_provenance_rules(metadata: dict) -> None:
+    """min_source and max_age_days are optional; only facts an applicant supplies may carry them."""
+    if "min_source" in metadata and metadata["min_source"] not in SOURCES:
+        raise ValueError("Invalid min_source.")
+    if "max_age_days" in metadata:
+        days = metadata["max_age_days"]
+        if type(days) is not int or days <= 0:
+            raise ValueError("Invalid max_age_days.")
+    if "computed_by" in metadata or "derived_from" in metadata or metadata.get("applicant_supplied") is False:
+        raise ValueError("Provenance rules apply only to applicant-supplied fields.")
 
 
 COMPUTED_KEYS = ("computed_by", "group_by", "reduce", "of")

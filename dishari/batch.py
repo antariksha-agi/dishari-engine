@@ -12,9 +12,10 @@ from collections.abc import Callable
 from datetime import date
 
 from .compare import MAX_ROWS
+from .registry import SOURCES
 
 ID_COLUMN = "account_id"
-CSV_COLUMNS = ("account_id", "verdict_a", "verdict_b", "changed", "clause_a", "clause_b", "missing")
+CSV_COLUMNS = ("account_id", "verdict_a", "verdict_b", "changed", "clause_a", "clause_b", "missing", "notes")
 CLAUSE_SEPARATOR = " | "
 TRUE_TEXT = frozenset({"true", "yes", "y", "1"})
 FALSE_TEXT = frozenset({"false", "no", "n", "0"})
@@ -23,6 +24,8 @@ FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 _INTEGER = re.compile(r"[+-]?[0-9]+")
 _DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+# <field>__source and <field>__as_of columns carry provenance for <field>, not facts.
+PROVENANCE_SUFFIXES = {"__source": "source", "__as_of": "as_of"}
 
 
 class BookError(ValueError):
@@ -44,7 +47,9 @@ def parse_book(
     """Parse CSV text into [{"id": account_id, "facts": {...}}] in file order.
 
     Header: account_id first, then registered fact columns, each once. An empty cell leaves that
-    fact out (missing), never zero or false. Row numbers in errors count the header as row 1,
+    fact out (missing), never zero or false. A column <field>__source or <field>__as_of, whose
+    <field> is a registered column, is provenance: then every row also gets
+    "provenance": {field: {"source"?, "as_of"?}}, empty cells giving no provenance. Row numbers in errors count the header as row 1,
     as a spreadsheet does; errors name rows and columns, never cell values. check_columns, if
     given, sees the fact columns before any cell is converted and may raise.
     """
@@ -66,7 +71,16 @@ def parse_book(
         if name in seen:
             raise BookError(f"Column appears more than once: {name}.")
         seen.add(name)
-    columns = header[1:]
+    columns, provenance_columns = [], {}
+    for name in header[1:]:
+        suffix = next((suffix for suffix in PROVENANCE_SUFFIXES if name.endswith(suffix)), None)
+        if name not in types and suffix is not None:
+            base = name[: -len(suffix)]
+            if base not in types:
+                raise BookError(f"Unknown column: {name}. Its field {base} is not a registered field.")
+            provenance_columns[name] = (base, PROVENANCE_SUFFIXES[suffix])
+        else:
+            columns.append(name)
     for name in columns:
         if name not in types:
             raise BookError(f"Unknown column: {name}. Every column after account_id must be a registered field.")
@@ -91,13 +105,35 @@ def parse_book(
         if account_id in first_seen:
             raise BookError(f"Row {number}: duplicate account_id (first used in row {first_seen[account_id]}).")
         first_seen[account_id] = number
-        facts = {}
-        for name, cell in zip(columns, record[1:]):
+        facts, provenance = {}, {}
+        for name, cell in zip(header[1:], record[1:]):
             cell = cell.strip()
-            if cell:
+            if not cell:
+                continue
+            if name in provenance_columns:
+                base, key = provenance_columns[name]
+                provenance.setdefault(base, {})[key] = _provenance_cell(cell, key, number, name)
+            else:
                 facts[name] = _convert(cell, types[name], number, name)
-        rows.append({"id": account_id, "facts": facts})
+        row = {"id": account_id, "facts": facts}
+        if provenance_columns:
+            row["provenance"] = provenance
+        rows.append(row)
     return rows
+
+
+def _provenance_cell(cell: str, key: str, number: int, name: str) -> str:
+    if key == "source":
+        if cell in SOURCES:
+            return cell
+        raise BookError(f"Row {number}, column {name}: expected one of {', '.join(SOURCES)}.")
+    if _DATE.fullmatch(cell):
+        try:
+            date.fromisoformat(cell)
+            return cell
+        except ValueError:
+            pass
+    raise BookError(f"Row {number}, column {name}: expected a date in YYYY-MM-DD format.")
 
 
 def _convert(cell: str, metadata: dict, number: int, name: str):
@@ -159,17 +195,24 @@ def escape_cell(value: str) -> str:
     return "'" + value if value.startswith(FORMULA_PREFIXES) else value
 
 
-def to_csv(rows: list[dict], errors: list[dict]) -> str:
+def to_csv(rows: list[dict], errors: list[dict], notes: dict[str, list[str]] | None = None) -> str:
     """CSV_COLUMNS for every reported row, then each row error as verdict_a "error" with its message
-    in clause_a, so nothing silently drops out of the spreadsheet. Sorted by account_id."""
+    in clause_a, so nothing silently drops out of the spreadsheet. Sorted by account_id.
+
+    notes: {account_id: [provenance note, ...]}, written to that account's notes cell.
+    """
+    notes = notes or {}
     lines = [{
         "account_id": row["account_id"], "verdict_a": row["verdict_a"], "verdict_b": row["verdict_b"] or "",
         "changed": "" if row["changed"] is None else str(row["changed"]).lower(),
         "clause_a": clause(row["decided_by_a"]), "clause_b": clause(row["decided_by_b"] or []),
         "missing": CLAUSE_SEPARATOR.join(row["missing"]),
     } for row in rows]
+    for line in lines:
+        line["notes"] = CLAUSE_SEPARATOR.join(notes.get(line["account_id"], []))
     lines += [{"account_id": error["account_id"], "verdict_a": "error", "verdict_b": "", "changed": "",
-               "clause_a": error["message"], "clause_b": "", "missing": ""} for error in errors]
+               "clause_a": error["message"], "clause_b": "", "missing": "",
+               "notes": CLAUSE_SEPARATOR.join(notes.get(error["account_id"], []))} for error in errors]
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer)
     writer.writerow(CSV_COLUMNS)

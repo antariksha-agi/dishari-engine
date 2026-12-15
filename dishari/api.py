@@ -32,6 +32,7 @@ from .evaluate import (
     InvalidApplicantInput, UnsupportedRuleError, build_evaluator, parse_evaluation_date,
 )
 from .prepass import book_prepass
+from .provenance import InvalidProvenance, apply_provenance
 from .registry import RegistryLoadError, load as load_registry
 
 
@@ -43,6 +44,36 @@ def _reject_computed_facts(registry: dict, facts_list: list) -> None:
             for name in facts:
                 if name in computed:
                     raise InvalidApplicantInput(f"Computed field cannot be supplied: {name}.")
+
+
+def _evaluate_trusted(evaluate, registry: dict, facts: dict, provenance: dict | None,
+                      envelope: dict, evaluation_date: str) -> dict:
+    """Evaluate only the facts whose provenance meets their field's rules; say why others were dropped."""
+    trusted, notes = apply_provenance(facts, provenance, registry, evaluation_date)
+    result = evaluate(trusted, envelope, evaluation_date)
+    return {**result, "info": notes + result["info"]}
+
+
+def _trusted_rows(rows: list, registry: dict, evaluation_date: str) -> tuple[list, list[dict]]:
+    """Apply each row's optional "provenance" before compare(), so the book pre-pass sees only
+    trusted facts. Return ({id, facts} rows, [{id, info}] for rows that lost a fact)."""
+    trusted_rows, notes = [], []
+    for index, row in enumerate(rows):
+        if isinstance(row, dict) and isinstance(row.get("facts"), dict):
+            row = dict(row)
+            provenance = row.pop("provenance", None)
+            try:
+                row["facts"], row_notes = apply_provenance(row["facts"], provenance, registry, evaluation_date)
+            except InvalidProvenance as exc:
+                label = row["id"] if isinstance(row.get("id"), str) and row["id"] else index
+                raise InvalidProvenance(f"Row {label}: {exc}") from None
+            except InvalidApplicantInput:
+                # A bad fact value stays in place: compare() reports it as this row's error.
+                row_notes = []
+            if row_notes:
+                notes.append({"id": row.get("id"), "info": row_notes})
+        trusted_rows.append(row)
+    return trusted_rows, sorted(notes, key=lambda item: str(item["id"]))
 
 
 DEVELOPMENT_ENVELOPE_PATH = (
@@ -77,6 +108,7 @@ class EvaluateRequest(BaseModel):
     scheme_id: StrictStr
     facts: dict[str, Any]
     evaluation_date: date
+    provenance: dict[str, Any] | None = None
 
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
         "scheme_id": "wb-post-matric-sc",
@@ -147,6 +179,7 @@ class RejectRequest(ApproveRequest):
 
 class ReplayRequest(BaseModel):
     facts: dict[str, Any]
+    provenance: dict[str, Any] | None = None
 
     model_config = ConfigDict(extra="forbid")
 
@@ -278,6 +311,7 @@ FIELD_ERRORS = {
     "scheme_a": "scheme_a must be an object with scheme_id and a positive integer version.",
     "scheme_b": "scheme_b must be an object with scheme_id and a positive integer version.",
     "rows": "rows must be a list of {id, facts} objects.",
+    "provenance": "provenance must be a JSON object.",
 }
 PATH_ERRORS = {
     "version": "version must be a positive integer.",
@@ -495,8 +529,10 @@ def evaluate_scheme(
             return _not_approved(stored["review_state"], stored["reviewer"])
         evaluation_date = body.evaluation_date.isoformat()
         evaluate = build_evaluator(registry)
-        result = evaluate(body.facts, stored["envelope"], evaluation_date)
-        database.save_evaluation(body.scheme_id, stored["version"], evaluation_date, body.facts, result)
+        result = _evaluate_trusted(evaluate, registry, body.facts, body.provenance, stored["envelope"],
+                                   evaluation_date)
+        database.save_evaluation(body.scheme_id, stored["version"], evaluation_date, body.facts, result,
+                                 provenance=body.provenance)
     except InvalidSchemeRecordError:
         return error_response(422, "Scheme identifier is invalid.")
     except InvalidApplicantInput as exc:
@@ -546,7 +582,8 @@ def compare_schemes(body: CompareRequest, request: Request) -> dict | JSONRespon
                     409, f"Scheme {ref.scheme_id} version {ref.version} is quarantined by the verifier.")
             stored.append(scheme)
         evaluate = build_evaluator(registry)
-        result = compare(stored[0]["envelope"], stored[1]["envelope"], body.rows,
+        rows, provenance_notes = _trusted_rows(body.rows, registry, body.evaluation_date.isoformat())
+        result = compare(stored[0]["envelope"], stored[1]["envelope"], rows,
                          body.evaluation_date.isoformat(), evaluator=evaluate,
                          prepare=lambda rows: book_prepass(rows, registry))
     except InvalidSchemeRecordError:
@@ -566,6 +603,7 @@ def compare_schemes(body: CompareRequest, request: Request) -> dict | JSONRespon
                      "review_state": stored[0]["review_state"]},
         "scheme_b": {"scheme_id": stored[1]["scheme_id"], "version": stored[1]["version"],
                      "review_state": stored[1]["review_state"]},
+        "provenance_notes": provenance_notes,
     }
 
 
@@ -647,6 +685,7 @@ def _run_batch(
                 return error_response(409, f"Scheme {scheme_id} version {version} is quarantined by the verifier.")
             stored.append(scheme)
         evaluate = build_evaluator(registry)
+        rows, provenance_notes = _trusted_rows(rows, registry, evaluation_date)
         options = {"evaluator": evaluate, "prepare": lambda batch: book_prepass(batch, registry)}
         if two_rules:
             result = compare(stored[0]["envelope"], stored[1]["envelope"], rows, evaluation_date, **options)
@@ -667,10 +706,12 @@ def _run_batch(
     reported = report_rows(result, two_rules=two_rules)
     errors = [{"account_id": error["id"], "message": error["message"]} for error in result["errors"]]
     if output_format == "csv":
-        return Response(to_csv(reported, errors), media_type="text/csv",
+        notes = {item["id"]: item["info"] for item in provenance_notes}
+        return Response(to_csv(reported, errors, notes), media_type="text/csv",
                         headers={"Content-Disposition": 'attachment; filename="dishari-batch.csv"'})
     body = {
         "summary": result["summary"], "rows": reported, "errors": errors,
+        "provenance_notes": provenance_notes,
         **{f"scheme_{side}": {"scheme_id": scheme["scheme_id"], "version": scheme["version"],
                               "review_state": scheme["review_state"]}
            for side, scheme in zip("ab", stored)},
@@ -803,7 +844,7 @@ def replay_evaluation(body: ReplayRequest, request: Request, evaluation_id: Eval
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
-        return database.replay_evaluation(evaluation_id, body.facts)
+        return database.replay_evaluation(evaluation_id, body.facts, body.provenance)
     except EvaluationNotFoundError:
         return error_response(404, "Evaluation not found.")
     except FactsMismatchError:
@@ -846,7 +887,8 @@ def evaluate_development_scheme(
         registry = load_registry()
         _reject_computed_facts(registry, [request.facts])
         evaluate = build_evaluator(registry)
-        return evaluate(request.facts, envelope, request.evaluation_date.isoformat())
+        return _evaluate_trusted(evaluate, registry, request.facts, request.provenance, envelope,
+                                 request.evaluation_date.isoformat())
     except RegistryLoadError as exc:
         LOGGER.error("%s", exc)
         return error_response(500, str(exc))

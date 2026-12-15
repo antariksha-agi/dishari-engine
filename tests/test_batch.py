@@ -159,7 +159,8 @@ def test_csv_round_trips_through_the_csv_module():
     parsed = read_csv(to_csv(reported, []))
     assert [line["account_id"] for line in parsed] == [row["account_id"] for row in reported]
     assert parsed[0] == {"account_id": 'a1, "quoted"\nline', "verdict_a": "not_eligible", "verdict_b": "",
-                         "changed": "", "clause_a": SOURCE, "clause_b": "", "missing": ""}
+                         "changed": "", "clause_a": SOURCE, "clause_b": "", "missing": "",
+                         "notes": ""}
     assert parsed[-1]["missing"] == "farmer_total_sanctioned_inr"
 
 
@@ -215,7 +216,8 @@ def test_api_csv_output_escapes_formulas_and_round_trips(kcc_client):  # noqa: F
     assert response.headers["content-type"].startswith("text/csv")
     assert response.headers["cache-control"] == "no-store"
     lines = read_csv(response.text)
-    assert list(lines[0]) == ["account_id", "verdict_a", "verdict_b", "changed", "clause_a", "clause_b", "missing"]
+    assert list(lines[0]) == ["account_id", "verdict_a", "verdict_b", "changed", "clause_a", "clause_b", "missing",
+                              "notes"]
     ids = [line["account_id"] for line in lines]
     assert ids == sorted(ids)
     assert "'=HYPERLINK(\"http://evil.example\",\"click\")" in ids
