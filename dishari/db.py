@@ -271,6 +271,37 @@ def hash_facts(facts: dict, salt: str | None = None) -> str:
     return digest.hexdigest()
 
 
+PROVENANCE_HASH_PREFIX = "dishari-facts-with-provenance-v1\n"
+
+
+def hash_evaluation_input(facts: dict, provenance: dict | None, salt: str | None = None) -> str:
+    """hash_facts(facts) when no provenance was given, so earlier rows still replay. Otherwise the
+    hash covers facts and provenance; the prefix keeps the two forms from ever colliding."""
+    if not provenance:
+        return hash_facts(facts, salt)
+    if type(facts) is not dict or type(provenance) is not dict:
+        raise InvalidEvaluationRecordError("Applicant facts and provenance must be JSON objects.")
+    canonical = _json_text({"facts": facts, "provenance": provenance}, InvalidEvaluationRecordError,
+                           "Applicant facts must be valid JSON.", canonical=True)
+    return _salted_hash(PROVENANCE_HASH_PREFIX + canonical, salt)
+
+
+def _salted_hash(text: str, salt: str | None) -> str:
+    configured = os.environ.get("FACTS_SALT") if salt is None else salt
+    if not _is_text(configured):
+        raise DatabaseConfigurationError("FACTS_SALT must contain a nonempty secret.")
+    digest = hashlib.sha256(text.encode("utf-8"))
+    digest.update(configured.encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _trusted_facts(facts: dict, provenance: dict | None, contract: dict, evaluation_date: str) -> dict:
+    """The facts evaluate() actually saw: those whose provenance meets the registry's rules."""
+    from .provenance import apply_provenance
+
+    return apply_provenance(facts, provenance, contract, evaluation_date)[0]
+
+
 def _registry_data() -> dict:
     try:
         return registry.load()
@@ -670,18 +701,26 @@ class Database:
 
     def save_evaluation(
         self, scheme_id: str, version: int, evaluation_date: str, facts: dict, result: dict,
-        *, created_at: str | None = None,
+        *, provenance: dict | None = None, created_at: str | None = None,
     ) -> int:
-        """Persist a trusted evaluator result for an exact live revision and return its ID."""
+        """Persist a trusted evaluator result for an exact live revision and return its ID.
+
+        facts are the applicant's facts as given; provenance, if any, is hashed with them, and
+        facts it disqualifies count as absent when result["missing"] is checked.
+        """
         _require_identity(scheme_id, version, InvalidEvaluationRecordError, _BAD_EVALUATION)
         if not _positive_int(version) or not _is_date(evaluation_date):
             raise InvalidEvaluationRecordError(_BAD_EVALUATION)
         timestamp = datetime.now(UTC).isoformat() if created_at is None else created_at
         if not _is_timestamp(timestamp):
             raise InvalidEvaluationRecordError("Evaluation creation timestamp is invalid.")
-        facts_hash = hash_facts(facts, self._facts_salt)
+        facts_hash = hash_evaluation_input(facts, provenance, self._facts_salt)
         contract = _registry_data()
-        verdict, decisions, missing = _validate_evaluation(result, facts, contract)
+        try:
+            trusted = _trusted_facts(facts, provenance, contract, evaluation_date)
+        except ValueError:
+            raise InvalidEvaluationRecordError(_BAD_EVALUATION) from None
+        verdict, decisions, missing = _validate_evaluation(result, trusted, contract)
 
         with self._connection(write=True) as connection:
             row = connection.execute(
@@ -790,12 +829,12 @@ class Database:
             row = connection.execute("SELECT seq, entry_hash FROM proof_log ORDER BY seq DESC LIMIT 1").fetchone()
         return {"seq": 0, "head": GENESIS_HASH} if row is None else {"seq": row["seq"], "head": row["entry_hash"]}
 
-    def replay_evaluation(self, evaluation_id: int, facts: dict) -> dict:
-        """Re-run a stored decision with the applicant's original facts. Never writes."""
+    def replay_evaluation(self, evaluation_id: int, facts: dict, provenance: dict | None = None) -> dict:
+        """Re-run a stored decision with the applicant's original facts and provenance. Never writes."""
         stored = self.get_evaluation(evaluation_id)
         if stored is None:
             raise EvaluationNotFoundError("Evaluation was not found.")
-        if hash_facts(facts, self._facts_salt) != stored["facts_hash"]:
+        if hash_evaluation_input(facts, provenance, self._facts_salt) != stored["facts_hash"]:
             raise FactsMismatchError("facts do not match the stored decision")
         scheme = self.get_scheme(stored["scheme_id"], stored["version"])
         if scheme is None:
@@ -808,8 +847,9 @@ class Database:
         from .evaluate import build_evaluator
 
         evaluation_date = stored["evaluation_date"]
-        result = build_evaluator(contract)(facts, scheme["envelope"], evaluation_date)
-        verdict, decisions, missing = _validate_evaluation(result, facts, contract)
+        trusted = _trusted_facts(facts, provenance, contract, evaluation_date)
+        result = build_evaluator(contract)(trusted, scheme["envelope"], evaluation_date)
+        verdict, decisions, missing = _validate_evaluation(result, trusted, contract)
         # Sanitized exactly as save_evaluation stores it, so the two sides compare like for like.
         evidence = json.loads(_json_text(
             _sanitize_evidence(scheme["envelope"], evaluation_date, verdict, decisions),
