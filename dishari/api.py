@@ -35,7 +35,7 @@ from .db import (
 )
 from .dmn import DmnExportRefused, to_dmn
 from .evaluate import (
-    FactSchemaVersionUnavailable, InvalidApplicantInput, UnsupportedRuleError, build_evaluator, build_pinned_evaluator, parse_evaluation_date,
+    FactSchemaVersionUnavailable, InvalidApplicantInput, UnsupportedRuleError, build_evaluator, build_pinned_evaluator, parse_evaluation_date, recompile_message,
 )
 from .mapping import (
     PRIMARY, MappingError, TemplateError, apply_template, load_keywords, read_sample, require_confirmed,
@@ -1179,10 +1179,7 @@ def _not_approved(review_state: str, reviewer: str | None) -> JSONResponse:
     return error_response(409, _not_approved_message(review_state, reviewer))
 
 
-def _recompile_message(scheme_id: str, rule_version: object, registry_version: str) -> str:
-    """For a rule compiled against a registry the current one cannot rebuild (e.g. "2" under "3")."""
-    return (f"Scheme {scheme_id} was compiled against fact registry version {rule_version}, "
-            f"which the current registry (version {registry_version}) does not support. Recompile the scheme.")
+_recompile_message = recompile_message
 
 
 def _recompile(scheme_id: str, rule_version: object, registry_version: str) -> JSONResponse:

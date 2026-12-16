@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from conftest import ADMIN_HEADERS
 from dishari import api, db, registry
 from dishari.compilation import CompilationAdapters
+from test_db import scheme_record, store
 from test_api_integration import (  # Synthetic fake compiler, verifier and source index; no network.
     BASE_FACTS, DATE, SCHEME, SOURCE, TEST_SALT, compile_approved, compile_scheme, evaluate_scheme,
     synthetic_compiler, synthetic_source, synthetic_verifier,
@@ -471,12 +472,12 @@ def test_dmn_export_uses_the_rule_registry_snapshot(client):
 
 # --- no v2 rules under a v3 registry --------------------------------------------------------------
 
-def test_a_rule_stored_under_registry_2_is_refused_once_the_base_is_3(client, database, monkeypatch):
-    """A rule compiled before v3 is not used against v3: it is refused with a clear error, not a crash.
+RECOMPILE = (f"Scheme {SCHEME} was compiled against fact registry version 2, which the current registry "
+             "(version 3) does not support. Recompile the scheme.")
 
-    v2 rules are not supported under a v3 registry; the scheme must be recompiled. /evaluate,
-    /path-to-eligible, /compare, /batch and the DMN export all give the same 409.
-    """
+
+def compile_approved_under_registry_2(client, monkeypatch):
+    """Compile and approve SCHEME while the base registry is still 2, then return to 3."""
     legacy = {**copy.deepcopy(BASE), "version": "2"}  # stands in for the registry before v3 was merged
     with monkeypatch.context() as before_v3:
         before_v3.setattr(registry, "load", lambda: copy.deepcopy(legacy))
@@ -486,10 +487,17 @@ def test_a_rule_stored_under_registry_2_is_refused_once_the_base_is_3(client, da
                           lambda text, scheme_id: {**compile_v2(text, scheme_id), "fact_schema_version": "2"})
         assert compile_approved(client).json()["envelope"]["fact_schema_version"] == "2"
         assert evaluate_scheme(client, ELIGIBLE).status_code == 200
-
     assert client.get("/registry").json()["version"] == "3"
-    recompile = (f"Scheme {SCHEME} was compiled against fact registry version 2, which the current registry "
-                 "(version 3) does not support. Recompile the scheme.")
+
+
+def test_a_rule_stored_under_registry_2_is_refused_once_the_base_is_3(client, database, monkeypatch):
+    """A rule compiled before v3 is not used against v3: it is refused with a clear error, not a crash.
+
+    v2 rules are not supported under a v3 registry; the scheme must be recompiled. /evaluate,
+    /path-to-eligible, /compare, /batch and the DMN export all give the same 409.
+    """
+    compile_approved_under_registry_2(client, monkeypatch)
+    recompile = RECOMPILE
     response = evaluate_scheme(client, ELIGIBLE)
     assert (response.status_code, response.json()) == (409, {"error": recompile})
     assert len(database.list_evaluations()) == 1  # the refusal stored nothing
@@ -504,3 +512,21 @@ def test_a_rule_stored_under_registry_2_is_refused_once_the_base_is_3(client, da
     assert (batch.status_code, batch.json()) == (409, {"error": recompile})
     exported = client.get(f"/schemes/{SCHEME}/1/dmn")
     assert (exported.status_code, exported.json()) == (409, {"error": recompile, "review_state": "approved"})
+
+
+def test_an_other_scheme_stored_under_registry_2_is_skipped_by_path_to_eligible(client, database, monkeypatch):
+    """The main scheme is v3 and still answered (200); the v2 scheme among the others is skipped, never guessed."""
+    compile_approved_under_registry_2(client, monkeypatch)
+    main = scheme_record("citizens-only", rule={"field": "indian_citizen", "op": "is_true", "source": "Citizens only."})
+    store(database, main)
+    database.decide("citizens-only", 1, reviewer="Officer", decision="approved")
+    head = database.proof_head()
+
+    advice = client.post("/path-to-eligible",
+                         json={"scheme_id": "citizens-only", "facts": ELIGIBLE, "evaluation_date": DATE})
+    assert advice.status_code == 200, advice.text
+    body = advice.json()
+    assert body["verdict"] == "insufficient_data"
+    assert body["other_schemes"] == {"ranked": [], "skipped": [
+        {"scheme_id": SCHEME, "version": 1, "reason": "recompile", "message": RECOMPILE}]}
+    assert database.proof_head() == head
