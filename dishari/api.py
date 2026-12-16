@@ -41,6 +41,7 @@ from .mapping import (
 from .prepass import book_prepass
 from .path import path_to_eligible
 from .provenance import InvalidProvenance, apply_provenance
+from .readiness import HeaderError, fields_from_header, fields_from_template, readiness
 from .registry import RegistryLoadError, load as load_registry
 
 
@@ -1037,6 +1038,66 @@ def get_mapping(request: Request, name: Annotated[str, PathParameter(description
             "created_by": stored["created_by"], "created_at": stored["created_at"], "template": stored["json"]}
 
 
+
+# ---- readiness: which approved rules a bank's data can run, and what is missing ------------
+
+READINESS_RESPONSES = {**MAPPING_RESPONSES, 404: {"model": ErrorResponse, "description": "Not found."}}
+
+
+def _readiness(database: Database | None, available: set[str]) -> dict | JSONResponse:
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        return readiness(available, database.list_schemes(with_review=True), load_registry())
+    except RegistryLoadError:
+        return error_response(503, "Fact registry is unavailable.")
+    except DatabaseError as exc:
+        return _database_error(exc)
+
+
+@production_router.get(
+    "/mappings/{name}/readiness", response_model=dict[str, Any], responses=READINESS_RESPONSES,
+    summary="Which approved schemes a saved template's fields can run, and what the rest need",
+)
+def mapping_readiness(
+    request: Request, name: Annotated[str, PathParameter(description="Template name.")],
+) -> dict | JSONResponse:
+    """Read-only. Uses field names only: the fields mapped in every file of the template,
+    including booleans a membership list sets. Only schemes whose latest revision is approved."""
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        stored = database.get_mapping_template(name)
+    except InvalidMappingTemplateError:
+        return error_response(422, "Mapping template name is invalid.")
+    except DatabaseError as exc:
+        return _database_error(exc)
+    if stored is None:
+        return error_response(404, "Mapping template not found.")
+    return _readiness(database, fields_from_template(stored["json"]))
+
+
+@production_router.post(
+    "/readiness", response_model=dict[str, Any],
+    responses={**READINESS_RESPONSES, 413: {"model": ErrorResponse, "description": f"Body is larger than {MAX_BODY_BYTES} bytes."},
+               415: {"model": ErrorResponse, "description": "Body is not text/csv."}},
+    summary="Which approved schemes a canonical CSV header can run, and what the rest need",
+    openapi_extra={"requestBody": {"required": True, "content": {"text/csv": {
+        "schema": {"type": "string"}, "example": "account_id,person_key,sanctioned_limit_inr,dob\n"}}}},
+)
+async def header_readiness(request: Request) -> Response:
+    """Read-only. The body is the header line only; a body with data rows is refused (422)."""
+    text = await _read_csv_body(request)
+    if isinstance(text, Response):
+        return text
+    try:
+        available = fields_from_header(text)
+    except HeaderError as exc:
+        return error_response(422, str(exc))
+    result = await asyncio.to_thread(_readiness, request.app.state.database, available)
+    return result if isinstance(result, Response) else JSONResponse(result)
+
 def _not_approved(review_state: str, reviewer: str | None) -> JSONResponse:
     if review_state == "quarantined":
         return error_response(409, "Scheme is not live: quarantined by the verifier.")
@@ -1293,7 +1354,7 @@ def create_app(
             # Keep exception messages and request data out of logs and API responses.
             LOGGER.error("Unexpected error while handling an API request.")
             response = error_response(500, "An unexpected server error occurred.")
-        if request.url.path in ("/evaluate", "/compare", "/batch", "/path-to-eligible") or request.url.path.startswith(
+        if request.url.path in ("/evaluate", "/compare", "/batch", "/path-to-eligible", "/readiness") or request.url.path.startswith(
                 ("/evaluations/", "/mappings")):
             response.headers["Cache-Control"] = "no-store"
         return response
