@@ -438,10 +438,10 @@ def _evaluate(facts: dict, envelope: dict, evaluation_date: str, version: str,
 
 
 def build_evaluator(registry: dict) -> Callable[[dict, dict, str], dict]:
-    """Bind a loaded v1 or v2 registry to a pure three-argument evaluator."""
+    """Bind a loaded v1, v2 or v3 registry to a pure three-argument evaluator."""
     try:
         # An effective registry ("2.3") is its base version plus approved extension fields.
-        if registry.get("base_version", registry["version"]) not in ("1", "2"):
+        if registry.get("base_version", registry["version"]) not in ("1", "2", "3"):
             raise RegistryLoadError("Evaluator does not support this registry version.")
         computed_fields(registry["fields"])
         if any("computed_by" in metadata for metadata in registry["document_fields"].values()):

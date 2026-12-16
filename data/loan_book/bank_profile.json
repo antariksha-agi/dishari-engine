@@ -1,0 +1,9 @@
+{
+  "bank": "Synthetic Gramin Co-operative Bank (fictional)",
+  "capital_funds_inr": 10000000,
+  "capital_funds_as_of": "2026-03-31",
+  "group_exposure_limit_percent": 15,
+  "evaluation_date": "2026-12-21",
+  "note": "Synthetic. Exposure limit for a borrower group = capital_funds_inr x group_exposure_limit_percent / 100.",
+  "seed": 2026
+}
