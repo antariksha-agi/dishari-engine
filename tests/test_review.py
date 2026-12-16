@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dishari import api, db
+from conftest import ADMIN_HEADERS
 from test_api_integration import (  # Synthetic fake compiler, verifier and source index; no network.
     BASE_FACTS, NAME, SCHEME, TEST_SALT, compile_scheme, evaluate_scheme, synthetic_adapters, synthetic_verifier,
 )
@@ -40,11 +41,13 @@ def quarantining_client(database):
 
 
 def approve(client, version=1, reviewer=OFFICER, scheme_id=SCHEME):
-    return client.post(f"/schemes/{scheme_id}/{version}/approve", json={"reviewer": reviewer})
+    return client.post(f"/schemes/{scheme_id}/{version}/approve", json={"reviewer": reviewer},
+                       headers=ADMIN_HEADERS)
 
 
 def reject(client, version=1, reviewer=OFFICER, reason="Income limit does not match the notification."):
-    return client.post(f"/schemes/{SCHEME}/{version}/reject", json={"reviewer": reviewer, "reason": reason})
+    return client.post(f"/schemes/{SCHEME}/{version}/reject", json={"reviewer": reviewer, "reason": reason},
+                       headers=ADMIN_HEADERS)
 
 
 def review_state(client):
@@ -138,7 +141,7 @@ def test_second_decision_is_a_conflict_and_first_stands(client, first, second):
 )
 def test_invalid_decisions_are_422_and_record_nothing(client, path, body, message):
     compile_scheme(client)
-    response = client.post(f"/schemes/{SCHEME}/1/{path}", json=body)
+    response = client.post(f"/schemes/{SCHEME}/1/{path}", json=body, headers=ADMIN_HEADERS)
     assert (response.status_code, response.json()) == (422, {"error": message})
     assert review_state(client) == "awaiting_approval"
 

@@ -26,7 +26,9 @@ For local development with automatic reload:
 python -m uvicorn dishari.api:create_production_app --factory --reload
 ```
 
-**`/compile` has no authentication.** Every accepted request spends Groq tokens. Bind to `127.0.0.1` or put the server behind administrative ingress controls. `dishari.api:app` (no `--factory`) is the same API with compilation disabled: `/compile` returns 503.
+**Admin actions need a key.** `POST /compile`, `POST /schemes/{id}/{version}/approve` and `/reject` require the `X-Admin-Key` header to equal `DISHARI_ADMIN_KEY`. A wrong or missing key returns 401 with one message for both cases. If `DISHARI_ADMIN_KEY` is unset or blank, those three routes return 503 (`Admin actions are disabled.`), so they never run unprotected. Every other route, including `/evaluate`, `/compare`, `/batch`, `/path-to-eligible`, `/review/queue` and `/proof/*`, needs no key. In Swagger, use **Authorize** to send the key. Every accepted compile spends Groq tokens. `dishari.api:app` (no `--factory`) is the same API with compilation disabled: `/compile` returns 503.
+
+Request bodies over 1 MiB (1,048,576 bytes) are refused with 413 before they are read whole. `/batch` keeps its own 5 MiB cap.
 
 | Resource | Local URL |
 | --- | --- |
@@ -315,12 +317,14 @@ An evaluation request may omit unknown facts. Do not send `null`, a derived age,
 | HTTP status | Meaning |
 | --- | --- |
 | 200 | Success, including all three verdicts and compilation with a completed quarantined verification. |
+| 401 | `X-Admin-Key` is missing or wrong on `/compile`, `/approve` or `/reject`. |
 | 404 | Unknown scheme. |
 | 409 | Latest revision is quarantined, compilation source is unapproved or mismatched, or the revision conflicts. |
+| 413 | Request body over 1 MiB (over 5 MiB for `/batch`). |
 | 422 | Invalid request or applicant facts. For example, `{"error":"Invalid applicant fact: annual_family_income."}`. |
 | 500 | Unexpected, persistence, or stored-rule failure. |
 | 502 | Compiler, verifier, or source adapter failure or invalid upstream result. |
-| 503 | Required service or configuration unavailable. |
+| 503 | Required service or configuration unavailable, including admin actions when `DISHARI_ADMIN_KEY` is unset. |
 | 504 | Compilation timed out. |
 
 ### Deployment handoff
@@ -335,7 +339,35 @@ python -c "from dishari.db import Database; Database().init_db()"
 python -m uvicorn dishari.api:create_production_app --factory --host 127.0.0.1 --port 8000
 ```
 
-Open [Swagger](http://127.0.0.1:8000/docs). The production factory enables database-backed routes once configured and wires the real adapters. `/compile` has no authentication: keep it behind administrative ingress controls before exposing the server. CORS only controls browser origins. Shared-contract approval and administrative authorization for `/compile` remain deployment blockers.
+Open [Swagger](http://127.0.0.1:8000/docs). The production factory enables database-backed routes once configured and wires the real adapters. Set `DISHARI_ADMIN_KEY` before exposing the server, or compile and officer decisions stay disabled (503). CORS only controls browser origins. Shared-contract approval remains a deployment blocker.
+
+### Deploy on Render
+
+`render.yaml` is a Render blueprint for a Python web service in Singapore on the Starter plan. It has a 1 GB persistent disk at `/var/data`, and `DATABASE_URL=sqlite:////var/data/dishari.db`. Render health-checks `GET /health`. On every start, the app runs `init_db`, which creates the tables on a fresh disk and keeps the existing rows on later starts.
+
+1. In the Render dashboard, choose **New → Blueprint** and select this repository and branch.
+2. Render asks for the variables marked `sync: false`. Set them there, never in the file or the repository:
+   - `FACTS_SALT`: a long random secret. Keep it stable, because changing it breaks replay of stored decisions.
+   - `GROQ_API_KEY`: the compiler's key.
+   - `DISHARI_ADMIN_KEY`: a long random secret for officers and compile, for example the output of `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+   - `ALLOWED_ORIGINS`: the frontend's exact origins.
+3. After the deploy, check that `GET https://<service>.onrender.com/health` returns `{"ok":true}`.
+
+**Restart test.** Run this once after the first deploy, to prove that approved rules survive a restart on the disk:
+
+```bash
+BASE=https://<service>.onrender.com
+KEY='<DISHARI_ADMIN_KEY>'   # paste from the dashboard; do not commit it
+python -c "import json; print(json.dumps({'name': 'Atal Pension Yojana', 'scheme_id': 'fin-04', 'source_text': open('sources/text/FIN-04.txt', encoding='utf-8').read()}))" > compile.json
+curl -s -X POST "$BASE/compile" -H "X-Admin-Key: $KEY" -H "Content-Type: application/json" --data @compile.json
+curl -s "$BASE/review/queue"            # note the version of fin-04 awaiting approval
+curl -s -X POST "$BASE/schemes/fin-04/<version>/approve" -H "X-Admin-Key: $KEY" \
+     -H "Content-Type: application/json" -d '{"reviewer": "Officer A. Sen"}'
+# Dashboard: the service's Manual Deploy menu → Restart service. Wait for /health.
+curl -s "$BASE/schemes/fin-04"          # review_state must still be "approved", same version
+```
+
+If `review_state` is missing or the scheme is gone after the restart, the database is not on the disk. Check `DATABASE_URL` and the disk mount path. Without the key, `/compile` and `/approve` must return 401. Try it once to confirm.
 
 Run the isolated integration demonstration with the current virtual environment. It uses a temporary file and synthetic test adapters.
 
@@ -352,6 +384,7 @@ Supply variables in the process environment before starting Uvicorn. The names a
 | --- | --- |
 | `ALLOWED_ORIGINS` | Optional comma-separated list of exact frontend origins, including scheme and port. Whitespace is trimmed. An empty setting allows no cross-origin browser access. Wildcard entries are ignored. |
 | `DATABASE_URL` | Absolute SQLite file URL for the persistence utility. |
+| `DISHARI_ADMIN_KEY` | Secret that callers send as `X-Admin-Key` for `/compile`, `/approve` and `/reject`. Unset or blank: those routes return 503. |
 | `FACTS_SALT` | Secret used by the persistence utility for applicant facts hashing. |
 | `GROQ_API_KEY` | Reserved for compiler integration. |
 

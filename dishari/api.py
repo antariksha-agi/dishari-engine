@@ -1,6 +1,7 @@
 """FastAPI entry point for Dishari."""
 
 import asyncio
+import hmac
 import json
 import logging
 import os
@@ -10,10 +11,11 @@ from pathlib import Path
 from time import monotonic
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Body, FastAPI, Path as PathParameter, Query, Request
+from fastapi import APIRouter, Body, FastAPI, Path as PathParameter, Query, Request, Security
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
@@ -142,8 +144,8 @@ class CompareRequest(BaseModel):
     evaluation_date: date
 
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
-        "scheme_a": {"scheme_id": "apy", "version": 1},
-        "scheme_b": {"scheme_id": "apy", "version": 2},
+        "scheme_a": {"scheme_id": "fin-04", "version": 1},
+        "scheme_b": {"scheme_id": "fin-04", "version": 2},
         "rows": [{"id": "applicant-1", "facts": {"dob": "1984-05-01", "indian_citizen": True}}],
         "evaluation_date": "2026-11-29",
     }]})
@@ -334,7 +336,79 @@ QUERY_ERRORS = {
     "format": "format must be json or csv.",
 }
 MAX_BOOK_BYTES = 5 * 1024 * 1024
+MAX_BODY_BYTES = 1024 * 1024
 HTTP_ERRORS = {404: "Route not found.", 405: "HTTP method not allowed."}
+
+
+def _body_limit(path: str) -> tuple[int, str]:
+    """Largest accepted request body for a path, and the 413 message. /batch keeps its own cap."""
+    if path == "/batch":
+        return MAX_BOOK_BYTES, f"Book is larger than {MAX_BOOK_BYTES:,} bytes."
+    return MAX_BODY_BYTES, f"Request body is larger than {MAX_BODY_BYTES:,} bytes."
+
+
+class BodySizeLimitMiddleware:
+    """Refuse an oversized body with 413 before it is read whole.
+
+    A declared Content-Length over the limit is refused before the app runs. Otherwise each
+    received chunk is counted, and the first chunk past the limit raises HTTPException(413);
+    FastAPI re-raises it from body parsing, and the app's handler turns it into the error body.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        limit, message = _body_limit(scope["path"])
+        declared = Headers(scope=scope).get("content-length", "")
+        if declared.isdigit() and int(declared) > limit:
+            await error_response(413, message)(scope, receive, send)
+            return
+        received = 0
+
+        async def limited_receive():
+            nonlocal received
+            event = await receive()
+            if event["type"] == "http.request":
+                received += len(event.get("body", b""))
+                if received > limit:
+                    raise HTTPException(413, message)
+            return event
+
+        await self.app(scope, limited_receive, send)
+
+
+ADMIN_KEY_ENV = "DISHARI_ADMIN_KEY"
+ADMIN_KEY_HEADER = APIKeyHeader(
+    name="X-Admin-Key", auto_error=False, scheme_name="AdminKey",
+    description="Officer and compile actions only. Read-only and analysis routes need no key.",
+)
+
+
+class AdminKeyError(Exception):
+    def __init__(self, status_code: int, message: str) -> None:
+        self.status_code, self.message = status_code, message
+
+
+def require_admin_key(supplied: Annotated[str | None, Security(ADMIN_KEY_HEADER)]) -> None:
+    """Fail closed: no configured key disables admin actions; a wrong or missing key is one 401."""
+    expected = os.environ.get(ADMIN_KEY_ENV, "").strip()
+    if not expected:
+        raise AdminKeyError(503, "Admin actions are disabled.")
+    # Compare bytes: compare_digest rejects non-ASCII str, and a header may carry any byte.
+    if supplied is None or not hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8")):
+        raise AdminKeyError(401, "Admin key is missing or invalid.")
+
+
+ADMIN_ONLY = [Security(require_admin_key)]
+ADMIN_RESPONSES = {
+    401: {"model": ErrorResponse, "description": "X-Admin-Key is missing or invalid."},
+    503: {"model": ErrorResponse, "description":
+          "Required service or configuration unavailable, or admin actions are disabled (no admin key set)."},
+}
 router = APIRouter()
 production_router = APIRouter()
 development_router = APIRouter()
@@ -428,9 +502,9 @@ def _discard_compilation(task: asyncio.Task) -> None:
 
 
 @production_router.post(
-    "/compile", response_model=CompilationResponse,
+    "/compile", response_model=CompilationResponse, dependencies=ADMIN_ONLY,
     responses={
-        **VALIDATION_RESPONSES, **SERVICE_RESPONSES,
+        **VALIDATION_RESPONSES, **SERVICE_RESPONSES, **ADMIN_RESPONSES,
         409: {"model": ErrorResponse, "description": "Source approval or revision conflict."},
         502: {"model": ErrorResponse, "description": "Compiler, verifier, or source adapter failure."},
         504: {"model": ErrorResponse, "description": "Compilation deadline exceeded."},
@@ -801,7 +875,7 @@ def review_queue(request: Request) -> list[dict] | JSONResponse:
 
 
 REVIEW_RESPONSES = {
-    **NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES,
+    **NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES, **ADMIN_RESPONSES,
     409: {"model": ErrorResponse, "description": "Revision is quarantined or already has a decision."},
 }
 
@@ -832,6 +906,7 @@ VersionPath = Annotated[int, PathParameter(gt=0, description="Exact scheme revis
 
 @production_router.post(
     "/schemes/{scheme_id}/{version}/approve", response_model=ReviewDecision, responses=REVIEW_RESPONSES,
+    dependencies=ADMIN_ONLY,
     summary="Approve a verifier-passed revision",
 )
 def approve_scheme(
@@ -843,6 +918,7 @@ def approve_scheme(
 
 @production_router.post(
     "/schemes/{scheme_id}/{version}/reject", response_model=ReviewDecision, responses=REVIEW_RESPONSES,
+    dependencies=ADMIN_ONLY,
     summary="Reject a verifier-passed revision",
 )
 def reject_scheme(
@@ -1001,13 +1077,25 @@ def create_app(
                 return error_response(422, message)
         return error_response(422, "Request body must be a valid JSON object.")
 
+    @application.exception_handler(AdminKeyError)
+    async def admin_key_error(_: Request, exc: AdminKeyError) -> JSONResponse:
+        # Never echo or log the supplied or configured key.
+        return error_response(exc.status_code, exc.message)
+
     @application.exception_handler(HTTPException)
     async def http_error(_: Request, exc: HTTPException) -> JSONResponse:
         if exc.status_code == 400 and exc.detail == "There was an error parsing the body":
             return error_response(422, "Request body must be a valid JSON object.")
+        if exc.status_code == 413:  # Raised only by BodySizeLimitMiddleware, with its own message.
+            return error_response(413, exc.detail)
         return error_response(
             exc.status_code, HTTP_ERRORS.get(exc.status_code, "Request failed."), exc.headers
         )
+
+    # Innermost (added first), so FastAPI calls limited_receive directly: BaseHTTPMiddleware below
+    # wraps receive in a task group, which would turn the 413 into an exception group. Still inside
+    # CORS, so a 413 carries the headers a browser needs to read it.
+    application.add_middleware(BodySizeLimitMiddleware)
 
     @application.middleware("http")
     async def handle_unexpected_errors(request: Request, call_next) -> Response:
@@ -1026,7 +1114,7 @@ def create_app(
         APIErrorCORSMiddleware,
         allow_origins=[origin for origin in origins if origin and "*" not in origin],
         allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "X-Admin-Key"],
     )
     application.include_router(router)
     if development_evaluation:
