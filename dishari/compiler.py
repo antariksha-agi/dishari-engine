@@ -79,6 +79,49 @@ Documents: income_certificate, caste_certificate, domicile_certificate, disabili
 "reference_date": the date for age calculations if the text gives one, else null.
 "conversions": unit changes you made, e.g. {"from": 10000, "to": 120000, "kind": "monthly_to_annual"}; else []."""
 
+# Officer-approved registry extensions (dishari.registry) are not in the hand-written list above:
+# their lines are generated from the effective registry and inserted after the base fields. With no
+# approved extension the system prompt is SYSTEM_PROMPT byte for byte; with some, it changes only
+# when another is approved, and the envelope's fact_schema_version says which ones it listed.
+_EXTENSION_ANCHOR = "- holds.<document>: boolean\n"
+assert SYSTEM_PROMPT.count(_EXTENSION_ANCHOR) == 1
+
+
+def _one_line(text):
+    return " ".join(str(text).split())
+
+
+def extension_field_lines(effective):
+    """One prompt line per approved extension field, in approval order: name, type, unit, label, definition."""
+    lines = []
+    for name, metadata in effective.get("fields", {}).items():
+        if "extension_seq" not in metadata:
+            continue  # a base field: already in the hand-written list
+        kind = metadata["type"] + (f", {metadata['unit'].replace('_', ' ')}" if metadata.get("unit") else "")
+        lines.append(f"- {name}: {kind}; {_one_line(metadata['label'])}: {_one_line(metadata['definition'])}")
+    return lines
+
+
+def _current_registry():
+    try:
+        from .registry import load
+    except ImportError:  # run as a script (python dishari/compiler.py): registry.json alone
+        from registry import load
+    return load()
+
+
+def system_prompt(effective=None):
+    """SYSTEM_PROMPT plus the approved extension fields of effective (default: the registry in use).
+
+    Inside /compile that is the effective registry (dishari.registry.using); elsewhere registry.json,
+    so the offline pipeline and its prompt cache are unchanged.
+    """
+    lines = extension_field_lines(_current_registry() if effective is None else effective)
+    if not lines:
+        return SYSTEM_PROMPT
+    return SYSTEM_PROMPT.replace(_EXTENSION_ANCHOR, _EXTENSION_ANCHOR + "".join(line + "\n" for line in lines), 1)
+
+
 # Only the parts that change per document. Always last, after the cached prefix.
 USER_PROMPT = """Extract eligibility rules only for: {title}
 
@@ -228,7 +271,7 @@ def ask_llm(chunk, title):
     user_message = USER_PROMPT.replace("{title}", title).replace("{chunk}", chunk)
     # System message first and unchanged -> cacheable prefix. Retries only append at the end.
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt()},
         {"role": "user", "content": user_message},
     ]
 

@@ -167,15 +167,16 @@ class _Explainer:
 
 def path_to_eligible(
     facts: dict, envelope: dict, evaluation_date: str, registry: dict,
-    *, provenance: dict | None = None, other_rules=(),
+    *, provenance: dict | None = None, other_rules=(), evaluator=None,
 ) -> dict:
     """Explain what would honestly change the verdict. Never mutates its arguments.
 
     other_rules: (scheme_id, version, envelope) triples evaluated on the same trusted facts.
     Raises InvalidApplicantInput / InvalidProvenance / UnsupportedRuleError for the main rule,
-    exactly as evaluation would.
+    exactly as evaluation would. evaluator: optional, e.g. one that pins each rule to its own
+    registry snapshot; by default every rule is evaluated against registry.
     """
-    evaluate = build_evaluator(registry)
+    evaluate = build_evaluator(registry) if evaluator is None else evaluator
     trusted, notes = apply_provenance(facts, provenance, registry, evaluation_date)
     result = evaluate(trusted, envelope, evaluation_date)
     if result["verdict"] == "eligible":

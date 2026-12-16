@@ -28,11 +28,12 @@ from .compilation import CompilationAdapters, CompilationError, prepare_compilat
 from .db import (
     Database, DatabaseConfigurationError, DatabaseDeadlineError, DatabaseError,
     DuplicateMappingTemplateError, DuplicateReviewError, DuplicateSchemeVersionError, EvaluationNotFoundError,
-    FactsMismatchError, InvalidMappingTemplateError, InvalidReviewError, InvalidSchemeRecordError, RegistryChangedError,
+    FactsMismatchError, InvalidMappingTemplateError, InvalidRegistryExtensionError, InvalidReviewError,
+    InvalidSchemeRecordError, RegistryChangedError, RegistryExtensionConflictError, RegistryExtensionNotFoundError,
     SchemeNotApprovedError, SchemeNotFoundError, SchemeNotReviewableError,
 )
 from .evaluate import (
-    InvalidApplicantInput, UnsupportedRuleError, build_evaluator, parse_evaluation_date,
+    InvalidApplicantInput, UnsupportedRuleError, build_evaluator, build_pinned_evaluator, parse_evaluation_date,
 )
 from .mapping import (
     PRIMARY, MappingError, TemplateError, apply_template, load_keywords, read_sample, require_confirmed,
@@ -53,6 +54,17 @@ def _reject_computed_facts(registry: dict, facts_list: list) -> None:
             for name in facts:
                 if name in computed:
                     raise InvalidApplicantInput(f"Computed field cannot be supplied: {name}.")
+
+
+def _registries(database: Database) -> tuple[dict, Any]:
+    """(effective registry now, an evaluator that runs each rule against its own registry snapshot).
+
+    Facts, provenance, pre-pass and mapping use the effective registry; a rule compiled before an
+    extension was approved still evaluates exactly as it did. Raise RegistryLoadError.
+    """
+    base = load_registry()
+    latest = database.effective_registry(base)
+    return latest, build_pinned_evaluator(latest, lambda version: database.registry_snapshot(version, base))
 
 
 def _evaluate_trusted(evaluate, registry: dict, facts: dict, provenance: dict | None,
@@ -184,6 +196,27 @@ class RejectRequest(ApproveRequest):
     }]})
 
     _reason = field_validator("reason")(_nonempty_text)
+
+
+class ExtensionProposalRequest(BaseModel):
+    """A new registry field. Unknown keys (computed_by, derived_from, allowed_values ...) are refused."""
+    name: StrictStr
+    type: StrictStr
+    unit: StrictStr | None = None
+    classification: StrictStr
+    label: StrictStr
+    definition: StrictStr
+    source_sentence: StrictStr
+    doc_id: StrictStr
+    proposed_by: StrictStr
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
+        "name": "fishing_boat_owner", "type": "boolean", "classification": "not_suggestible",
+        "label": "Owns a registered fishing boat",
+        "definition": "The applicant is the registered owner of a fishing boat.",
+        "source_sentence": "The applicant must own a registered fishing boat.",
+        "doc_id": "fis-01", "proposed_by": "Analyst R. Das",
+    }]})
 
 
 class ReplayRequest(BaseModel):
@@ -345,6 +378,9 @@ FIELD_ERRORS = {
     "rows": "rows must be a list of {id, facts} objects.",
     "provenance": "provenance must be a JSON object.",
     "template": "template must be a JSON object.",
+    **{key: f"{key} must be text." for key in (
+        "type", "classification", "label", "definition", "source_sentence", "doc_id", "proposed_by")},
+    "unit": "unit must be text or null.",
     "created_by": "created_by must be nonempty text.",
     "confirmed_columns": "confirmed_columns must be an object {role: [column, ...]} (or, for a single-file "
                          "template, a list of column names).",
@@ -352,6 +388,7 @@ FIELD_ERRORS = {
 PATH_ERRORS = {
     "version": "version must be a positive integer.",
     "evaluation_id": "evaluation_id must be a positive integer.",
+    "seq": "seq must be a positive integer.",
 }
 QUERY_ERRORS = {
     "scheme_a": "scheme_a must be a scheme identifier.",
@@ -449,9 +486,16 @@ def health() -> dict[str, bool]:
 
 
 @router.get("/registry", response_model=dict[str, Any], summary="Get the fact registry")
-def registry() -> JSONResponse:
-    """Return the complete shared registry JSON for building applicant forms and rules."""
+def registry(request: Request) -> JSONResponse:
+    """Return the effective registry: registry.json plus officer-approved extension fields.
+
+    "version" is the base version with no approved extensions, else "<base>.<n>" (and
+    "base_version" is added). Without a database, registry.json alone.
+    """
+    database = request.app.state.database
     try:
+        if database is not None:
+            return JSONResponse(database.effective_registry(load_registry()))
         return JSONResponse(load_registry())
     except RegistryLoadError as exc:
         LOGGER.error("%s", exc)
@@ -459,6 +503,8 @@ def registry() -> JSONResponse:
     except (ValueError, RecursionError):
         LOGGER.error("The fact registry file is invalid.")
         return error_response(500, "Fact registry file is invalid.")
+    except DatabaseError as exc:
+        return _database_error(exc)
 
 
 @development_router.post(
@@ -630,7 +676,7 @@ def evaluate_scheme(
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
-        registry = load_registry()
+        registry, evaluate = _registries(database)
         _reject_computed_facts(registry, [body.facts])
         stored = database.get_scheme(body.scheme_id, with_review=True)
         if stored is None:
@@ -638,7 +684,6 @@ def evaluate_scheme(
         if stored["review_state"] != "approved":
             return _not_approved(stored["review_state"], stored["reviewer"])
         evaluation_date = body.evaluation_date.isoformat()
-        evaluate = build_evaluator(registry)
         result = _evaluate_trusted(evaluate, registry, body.facts, body.provenance, stored["envelope"],
                                    evaluation_date)
         database.save_evaluation(body.scheme_id, stored["version"], evaluation_date, body.facts, result,
@@ -681,7 +726,7 @@ def path_to_eligible_scheme(body: EvaluateRequest, request: Request) -> dict | J
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
-        registry = load_registry()
+        registry, evaluate = _registries(database)
         _reject_computed_facts(registry, [body.facts])
         stored = database.get_scheme(body.scheme_id, with_review=True)
         if stored is None:
@@ -696,7 +741,7 @@ def path_to_eligible_scheme(body: EvaluateRequest, request: Request) -> dict | J
             if scheme["scheme_id"] != body.scheme_id and scheme["review_state"] == "approved"
         ]
         return path_to_eligible(body.facts, stored["envelope"], body.evaluation_date.isoformat(), registry,
-                                provenance=body.provenance, other_rules=other_rules)
+                                provenance=body.provenance, other_rules=other_rules, evaluator=evaluate)
     except InvalidSchemeRecordError:
         return error_response(422, "Scheme identifier is invalid.")
     except InvalidApplicantInput as exc:
@@ -728,7 +773,7 @@ def compare_schemes(body: CompareRequest, request: Request) -> dict | JSONRespon
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
-        registry = load_registry()
+        registry, evaluate = _registries(database)
         _reject_computed_facts(registry, [row.get("facts") for row in body.rows if isinstance(row, dict)])
         stored = []
         for ref in (body.scheme_a, body.scheme_b):
@@ -739,7 +784,6 @@ def compare_schemes(body: CompareRequest, request: Request) -> dict | JSONRespon
                 return error_response(
                     409, f"Scheme {ref.scheme_id} version {ref.version} is quarantined by the verifier.")
             stored.append(scheme)
-        evaluate = build_evaluator(registry)
         rows, provenance_notes = _trusted_rows(body.rows, registry, body.evaluation_date.isoformat())
         result = compare(stored[0]["envelope"], stored[1]["envelope"], rows,
                          body.evaluation_date.isoformat(), evaluator=evaluate,
@@ -873,7 +917,7 @@ def _run_batch(
     applied, text = None, files.get(PRIMARY, "")
     try:
         parse_evaluation_date(evaluation_date)
-        registry = load_registry()  # Once, for the pre-pass and the evaluator alike.
+        registry, evaluate = _registries(database)  # Once, for mapping, pre-pass and evaluator alike.
         if mapping is not None:
             stored_template = database.get_mapping_template(mapping)
             if stored_template is None:
@@ -895,7 +939,6 @@ def _run_batch(
             if scheme["review_state"] == "quarantined":
                 return error_response(409, f"Scheme {scheme_id} version {version} is quarantined by the verifier.")
             stored.append(scheme)
-        evaluate = build_evaluator(registry)
         rows, provenance_notes = _trusted_rows(rows, registry, evaluation_date)
         options = {"evaluator": evaluate, "prepare": lambda batch: book_prepass(batch, registry)}
         if two_rules:
@@ -970,11 +1013,16 @@ async def suggest_mapping_route(
         return text
     try:
         header, rows = read_sample(text)
-        result = suggest_mapping(header, rows, load_registry(), load_keywords(), role=role)
+        database = request.app.state.database
+        registry = load_registry() if database is None else await asyncio.to_thread(
+            database.effective_registry, load_registry())
+        result = suggest_mapping(header, rows, registry, load_keywords(), role=role)
     except TemplateError as exc:
         return error_response(422, str(exc))
     except (RegistryLoadError, OSError, ValueError):
         return error_response(503, "Fact registry or field keywords are unavailable.")
+    except DatabaseError as exc:
+        return _database_error(exc)
     return JSONResponse(result)
 
 
@@ -991,7 +1039,7 @@ def save_mapping(body: SaveMappingRequest, request: Request) -> dict | JSONRespo
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
-        validate_template(body.template, load_registry())
+        validate_template(body.template, database.effective_registry(load_registry()))
         require_confirmed(body.template, body.confirmed_columns)
         stored = database.save_mapping_template(body.template, created_by=body.created_by)
     except TemplateError as exc:
@@ -1048,7 +1096,9 @@ def _readiness(database: Database | None, available: set[str]) -> dict | JSONRes
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
-        return readiness(available, database.list_schemes(with_review=True), load_registry())
+        # The effective registry: an approved extension field can block or unblock a scheme.
+        return readiness(available, database.list_schemes(with_review=True),
+                         database.effective_registry(load_registry()))
     except RegistryLoadError:
         return error_response(503, "Fact registry is unavailable.")
     except DatabaseError as exc:
@@ -1175,6 +1225,78 @@ def reject_scheme(
     return _record_decision(request, scheme_id, version, "rejected", body.reviewer, body.reason)
 
 
+# ---- registry extensions: officer-approved fields beyond contracts/registry.json -------------
+
+EXTENSION_RESPONSES = {
+    **VALIDATION_RESPONSES, **SERVICE_RESPONSES, **ADMIN_RESPONSES,
+    409: {"model": ErrorResponse, "description":
+          "The field name is already approved or awaiting a decision, or the proposal is decided."},
+}
+
+
+EXTENSION_NOT_FOUND = {404: {"model": ErrorResponse, "description": "Proposal not found."}}
+
+
+def _extension_call(request: Request, action) -> dict | list | JSONResponse:
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        return action(database)
+    except InvalidRegistryExtensionError as exc:
+        return error_response(422, str(exc))
+    except RegistryExtensionNotFoundError:
+        return error_response(404, "Registry extension proposal not found.")
+    except RegistryExtensionConflictError as exc:
+        return error_response(409, str(exc))
+    except RegistryLoadError:
+        return error_response(503, "Fact registry is unavailable.")
+    except DatabaseError as exc:
+        return _database_error(exc)
+
+
+@production_router.post(
+    "/registry/proposals", status_code=201, response_model=dict[str, Any], dependencies=ADMIN_ONLY,
+    responses=EXTENSION_RESPONSES, summary="Propose a new registry field (X-Admin-Key)",
+)
+def propose_extension(body: ExtensionProposalRequest, request: Request) -> dict | JSONResponse:
+    """Nothing changes until an officer approves. A base or approved name, a computed or derived
+    field, the classification "actionable", or a name ending in __source or __as_of is refused."""
+    return _extension_call(request, lambda database: database.propose_extension(body.model_dump()))
+
+
+@production_router.get(
+    "/registry/proposals", response_model=list[dict[str, Any]], responses=SERVICE_RESPONSES,
+    summary="List registry field proposals and their decisions",
+)
+def list_extensions(request: Request) -> list[dict] | JSONResponse:
+    return _extension_call(request, lambda database: database.list_extensions())
+
+
+ExtensionSeqPath = Annotated[int, PathParameter(gt=0, description="Proposal sequence number.")]
+
+
+@production_router.post(
+    "/registry/proposals/{seq}/approve", response_model=dict[str, Any], dependencies=ADMIN_ONLY,
+    responses={**EXTENSION_RESPONSES, **EXTENSION_NOT_FOUND}, summary="Approve a registry field (X-Admin-Key)",
+)
+def approve_extension(body: ApproveRequest, request: Request, seq: ExtensionSeqPath) -> dict | JSONResponse:
+    """Final. The field joins the effective registry and its version becomes "<base>.<n>". Rules
+    compiled earlier keep the snapshot they were compiled with."""
+    return _extension_call(request, lambda database: database.decide_extension(
+        seq, reviewer=body.reviewer, decision="approved"))
+
+
+@production_router.post(
+    "/registry/proposals/{seq}/reject", response_model=dict[str, Any], dependencies=ADMIN_ONLY,
+    responses={**EXTENSION_RESPONSES, **EXTENSION_NOT_FOUND}, summary="Reject a registry field (X-Admin-Key)",
+)
+def reject_extension(body: RejectRequest, request: Request, seq: ExtensionSeqPath) -> dict | JSONResponse:
+    """Final, with a reason. The name may be proposed again."""
+    return _extension_call(request, lambda database: database.decide_extension(
+        seq, reviewer=body.reviewer, decision="rejected", reason=body.reason))
+
+
 @production_router.get(
     "/proof/verify", response_model=ProofVerification, responses=SERVICE_RESPONSES,
     summary="Verify the tamper-evident proof log",
@@ -1213,7 +1335,8 @@ EvaluationIdPath = Annotated[int, PathParameter(gt=0, description="Stored evalua
     responses={
         **VALIDATION_RESPONSES, **SERVICE_RESPONSES,
         404: {"model": ErrorResponse, "description": "Evaluation not found."},
-        409: {"model": ErrorResponse, "description": "Facts do not match, or the registry version changed."},
+        409: {"model": ErrorResponse, "description":
+              "Facts do not match, or the decision's registry snapshot can no longer be rebuilt."},
     },
     summary="Replay a stored decision with its original facts",
 )
