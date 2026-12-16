@@ -1,0 +1,16 @@
+{
+  "person_key": {"type": "string", "classification": "immutable", "label": "Person key"},
+  "land_parcel_id": {"type": "string", "classification": "immutable", "label": "Land parcel"},
+  "sanctioned_limit_inr": {"type": "integer", "classification": "not_suggestible", "label": "Sanctioned limit",
+                           "unit": "rupees", "minimum": 0},
+  "drawing_power_inr": {"type": "integer", "classification": "not_suggestible", "label": "Drawing power",
+                        "unit": "rupees", "minimum": 0},
+  "outstanding_inr": {"type": "integer", "classification": "not_suggestible", "label": "Outstanding balance",
+                      "unit": "rupees", "minimum": 0},
+  "related_party": {"type": "boolean", "classification": "immutable", "label": "Related party of the bank"},
+  "farmer_total_sanctioned_inr": {
+    "type": "integer", "classification": "not_suggestible", "label": "Farmer total sanctioned", "unit": "rupees",
+    "applicant_supplied": false,
+    "computed_by": "book_prepass", "group_by": "person_key", "reduce": "sum", "of": "sanctioned_limit_inr"
+  }
+}
