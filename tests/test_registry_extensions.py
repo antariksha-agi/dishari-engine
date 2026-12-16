@@ -431,7 +431,7 @@ def test_compiler_prompt_lists_approved_extensions_only(database, monkeypatch):
     class FakeResponse:
         choices = [type("Choice", (), {"message": FakeMessage()})()]
 
-    def fake_call_groq(client, messages, usage):
+    def fake_call_groq(client, messages, usage, model=compiler.MODEL):
         sent.append(copy.deepcopy(messages))
         return FakeResponse()
 
