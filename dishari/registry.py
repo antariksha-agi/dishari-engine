@@ -1,12 +1,20 @@
 """Read the shared fact registry and resolve its field metadata."""
 
+import copy
 import json
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from math import isfinite
 from pathlib import Path
 from typing import Any
 
 
 _REGISTRY_PATH = Path(__file__).resolve().parents[1] / "contracts" / "registry.json"
+# While set, load() returns this effective registry (base + approved extensions) instead of the
+# file alone. Only /compile sets it, around the compiler and verifier adapters, which take no registry.
+_ACTIVE: ContextVar[dict | None] = ContextVar("dishari_active_registry", default=None)
 
 
 class RegistryLoadError(ValueError):
@@ -167,7 +175,28 @@ def _validate_structure(data: object) -> None:
 
 
 def load() -> dict[str, Any]:
-    """Return a fresh parsed registry. Raise RegistryLoadError on read or format failure."""
+    """Return a fresh parsed registry. Raise RegistryLoadError on read or format failure.
+
+    Inside using(effective), return a copy of that effective registry instead.
+    """
+    active = _ACTIVE.get()
+    if active is not None:
+        return copy.deepcopy(active)
+    return load_base()
+
+
+@contextmanager
+def using(effective: dict) -> Iterator[None]:
+    """Make load() (and every lookup built on it) see an effective registry for this context."""
+    token = _ACTIVE.set(copy.deepcopy(effective))
+    try:
+        yield
+    finally:
+        _ACTIVE.reset(token)
+
+
+def load_base() -> dict[str, Any]:
+    """Return a fresh parse of contracts/registry.json alone, never an extension."""
     try:
         data = json.loads(
             _REGISTRY_PATH.read_text(encoding="utf-8"),
@@ -280,3 +309,102 @@ def load_keywords(data: dict | None = None) -> dict[str, list[str]]:
         if words:
             merged[name] = words
     return merged
+
+
+# --- officer-approved extensions ------------------------------------------------------------
+# New fields arrive as proposals (dishari.db, table registry_extensions); an officer approves or
+# rejects each. The effective registry is registry.json plus the approved ones in approval order,
+# versioned "<base>.<n>" for n approved extensions, and exactly the base when n is 0. Approved
+# fields are append-only and immutable, so snapshot n is always a prefix of snapshot n + 1.
+
+EXTENSION_TYPES = frozenset({"integer", "decimal", "boolean", "date", "string"})
+EXTENSION_CLASSIFICATIONS = frozenset({"not_suggestible", "immutable"})
+EXTENSION_TEXT_LIMITS = {"label": 200, "definition": 2000, "source_sentence": 2000, "doc_id": 200, "proposed_by": 200}
+_EXTENSION_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_RESERVED_SUFFIXES = ("__source", "__as_of")
+_NUMERIC_TYPES = frozenset({"integer", "decimal"})
+
+
+class RegistryVersionUnavailable(RegistryLoadError):
+    """The named registry version is not base + approved extensions, so it cannot be rebuilt."""
+
+
+class ExtensionRejected(ValueError):
+    """A proposal that can never be a registry field (HTTP 422)."""
+
+
+class ExtensionConflict(ValueError):
+    """A proposal whose name is already approved or already awaiting a decision (HTTP 409)."""
+
+
+def check_extension(proposal: dict, effective: dict) -> None:
+    """Raise ExtensionRejected unless proposal can become a field of effective; never mutates."""
+    name, kind, unit = proposal.get("name"), proposal.get("type"), proposal.get("unit")
+    if not isinstance(name, str) or not _EXTENSION_NAME.fullmatch(name):
+        raise ExtensionRejected("name must be lowercase letters, digits and underscores, starting with a letter.")
+    if name.endswith(_RESERVED_SUFFIXES):
+        raise ExtensionRejected("name cannot end in __source or __as_of.")
+    if name in effective["fields"] and "extension_seq" not in effective["fields"][name]:
+        raise ExtensionRejected(f"name {name} is a base registry field.")
+    if name in effective["document_fields"] or name in effective["documents"]:
+        raise ExtensionRejected(f"name {name} is a registry document name.")
+    if kind not in EXTENSION_TYPES:
+        raise ExtensionRejected("type must be one of: " + ", ".join(sorted(EXTENSION_TYPES)) + ".")
+    if proposal.get("classification") not in EXTENSION_CLASSIFICATIONS:
+        raise ExtensionRejected("classification must be not_suggestible or immutable.")
+    if unit is not None and (kind not in _NUMERIC_TYPES or unit not in UNITS):
+        raise ExtensionRejected("unit must be a registry unit, and only on an integer or decimal field.")
+    for key, limit in EXTENSION_TEXT_LIMITS.items():
+        value = proposal.get(key)
+        if not _is_nonblank_string(value) or "\x00" in value or len(value) > limit:
+            raise ExtensionRejected(f"{key} must be nonempty text of at most {limit} characters.")
+    if name in effective["fields"]:
+        raise ExtensionConflict(f"Field {name} is already approved; a change needs a new field name.")
+
+
+def extension_metadata(row: dict) -> dict:
+    """The registry field an approved row adds. No computed_by, derived_from or provenance rules."""
+    metadata = {"type": row["type"], "classification": row["classification"], "label": row["label"]}
+    if row["type"] == "date":
+        metadata["format"] = "date"
+    if row.get("unit") is not None:
+        metadata["unit"] = row["unit"]
+    metadata.update(definition=row["definition"], source_sentence=row["source_sentence"],
+                    doc_id=row["doc_id"], extension_seq=row["seq"])
+    return metadata
+
+
+def merge_extensions(base: dict, approved: list[dict]) -> dict:
+    """base plus approved rows, in the order given. Deterministic; never mutates its arguments.
+
+    With no rows the result equals base exactly. Raise RegistryLoadError if a row would shadow a
+    field or break the registry.
+    """
+    effective = copy.deepcopy(base)
+    if not approved:
+        return effective
+    for row in approved:
+        if row["name"] in effective["fields"]:
+            raise RegistryLoadError("Registry extensions are invalid.")
+        try:
+            check_extension(row, effective)
+        except ValueError:
+            raise RegistryLoadError("Registry extensions are invalid.") from None
+        effective["fields"][row["name"]] = extension_metadata(row)
+    effective["base_version"] = base["version"]
+    effective["version"] = f"{base['version']}.{len(approved)}"
+    try:
+        _validate_structure(effective)
+    except (ValueError, RecursionError):
+        raise RegistryLoadError("Registry extensions are invalid.") from None
+    return effective
+
+
+def extension_count(version: object, base_version: str) -> int | None:
+    """n for "<base>.<n>" (0 for exactly base); None when version is not of this base."""
+    if version == base_version:
+        return 0
+    if not isinstance(version, str) or not version.startswith(base_version + "."):
+        return None
+    suffix = version[len(base_version) + 1:]
+    return int(suffix) if re.fullmatch(r"[1-9][0-9]{0,8}", suffix) else None

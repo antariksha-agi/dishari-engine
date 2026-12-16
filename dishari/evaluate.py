@@ -440,7 +440,8 @@ def _evaluate(facts: dict, envelope: dict, evaluation_date: str, version: str,
 def build_evaluator(registry: dict) -> Callable[[dict, dict, str], dict]:
     """Bind a loaded v1 or v2 registry to a pure three-argument evaluator."""
     try:
-        if registry["version"] not in ("1", "2"):
+        # An effective registry ("2.3") is its base version plus approved extension fields.
+        if registry.get("base_version", registry["version"]) not in ("1", "2"):
             raise RegistryLoadError("Evaluator does not support this registry version.")
         computed_fields(registry["fields"])
         if any("computed_by" in metadata for metadata in registry["document_fields"].values()):
@@ -461,6 +462,54 @@ def build_evaluator(registry: dict) -> Callable[[dict, dict, str], dict]:
         return _evaluate(facts, envelope, evaluation_date, version, snapshot)
 
     return evaluate_with_registry
+
+
+def build_pinned_evaluator(latest: dict, snapshot_for: Callable[[str], dict]) -> Callable[[dict, dict, str], dict]:
+    """Evaluate each envelope against the registry snapshot it was compiled with.
+
+    latest: the effective registry now. snapshot_for(version) rebuilds an older snapshot or raises
+    (RegistryLoadError / a database error) when it cannot. Snapshots only ever gain fields, so a
+    fact for a field newer than the rule's snapshot is validated against latest and then left out:
+    the rule cannot refer to it. Every other fact is evaluated exactly as at compile time.
+    """
+    evaluators = {latest["version"]: (build_evaluator(latest), None)}
+    latest_check = build_fact_validator(latest)
+
+    def pinned(version: str):
+        if version not in evaluators:
+            snapshot = snapshot_for(version)
+            names = set(snapshot["fields"]) | {
+                f"{namespace}.{document}" for namespace in snapshot["document_fields"] for document in snapshot["documents"]
+            }
+            evaluators[version] = (build_evaluator(snapshot), frozenset(names))
+        return evaluators[version]
+
+    def evaluate_pinned(facts: dict, envelope: dict, evaluation_date: str) -> dict:
+        version = envelope.get("fact_schema_version", latest["version"]) if isinstance(envelope, dict) else None
+        if not isinstance(version, str):
+            raise UnsupportedRuleError("Envelope uses an unsupported fact schema version.")
+        try:
+            evaluator, names = pinned(version)
+        except RegistryLoadError:
+            raise UnsupportedRuleError("Envelope uses an unsupported fact schema version.") from None
+        if names is not None and isinstance(facts, dict):
+            newer = {name: value for name, value in facts.items() if name not in names}
+            if newer:
+                latest_check(newer)
+                facts = {name: value for name, value in facts.items() if name in names}
+        return evaluator(facts, envelope, evaluation_date)
+
+    return evaluate_pinned
+
+
+def build_fact_validator(registry: dict) -> Callable[[dict], None]:
+    """Raise InvalidApplicantInput for an unregistered, derived or ill-typed fact."""
+    fields = {name: _Field.from_metadata(metadata) for name, metadata in registry["fields"].items()}
+    for namespace, metadata in registry["document_fields"].items():
+        for document in registry["documents"]:
+            fields[f"{namespace}.{document}"] = _Field.from_metadata(metadata)
+    snapshot = MappingProxyType(fields)
+    return lambda facts: _validate_facts(facts, snapshot)
 
 
 try:

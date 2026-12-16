@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 
 from .db import Database
 from .evaluate import parse_evaluation_date
-from .registry import load as load_registry
+from .registry import using as using_registry
 
 
 class CompilationError(Exception):
@@ -76,6 +76,7 @@ def _json_fingerprint(value: object, message: str) -> str:
 
 def _compile_envelope(
     output: object, identifier: str, revision: int, source_hash: str, registry_version: str,
+    base_version: str | None = None,
 ) -> dict:
     invalid = "Scheme compiler returned an invalid envelope."
     if (
@@ -90,7 +91,8 @@ def _compile_envelope(
     if (
         output["scheme_id"] != identifier or type(output["version"]) is not int
         or output["version"] not in (1, revision)
-        or output["source_hash"] != source_hash or output["fact_schema_version"] != registry_version
+        or output["source_hash"] != source_hash
+        or output["fact_schema_version"] not in (registry_version, base_version or registry_version)
     ):
         raise CompilationError(502, "Compiled scheme metadata does not match the approved source or revision.")
     for field in ("reference_date", "valid_from", "valid_to"):
@@ -103,6 +105,9 @@ def _compile_envelope(
     envelope = deepcopy(output)
     # The two-argument compiler can return revision 1 as a placeholder. Stamp before verification.
     envelope["version"] = revision
+    # A compiler that knows only registry.json names base fields, which every later snapshot keeps:
+    # stamp the effective version the rule is compiled, verified and stored against.
+    envelope["fact_schema_version"] = registry_version
     return envelope
 
 
@@ -159,12 +164,17 @@ async def prepare_compilation(
         raise CompilationError(409, "Submitted source does not match the approved source.")
 
     version = (await asyncio.to_thread(database.get_latest_version, identifier) or 0) + 1
-    registry_version = (await asyncio.to_thread(load_registry))["version"]
+    effective = await asyncio.to_thread(database.effective_registry)
+    registry_version = effective["version"]
     source_hash = f"sha256:{source.normalized_sha256}"
-    compiled = await _call(adapters.compiler, source_text, identifier, failure="Scheme compiler failed.")
-    envelope = _compile_envelope(compiled, identifier, version, source_hash, registry_version)
-    verifier_input = deepcopy(envelope)
-    output = await _call(adapters.verifier, verifier_input, source_text, failure="Scheme verifier failed.")
+    # The adapters take no registry argument: inside this block their registry lookups see the
+    # effective registry, so approved extension fields are usable and checked like base ones.
+    with using_registry(effective):
+        compiled = await _call(adapters.compiler, source_text, identifier, failure="Scheme compiler failed.")
+        envelope = _compile_envelope(compiled, identifier, version, source_hash, registry_version,
+                                     effective.get("base_version"))
+        verifier_input = deepcopy(envelope)
+        output = await _call(adapters.verifier, verifier_input, source_text, failure="Scheme verifier failed.")
     if _json_fingerprint(verifier_input, "Scheme verifier changed the rule envelope.") != _json_fingerprint(
         envelope, "Scheme compiler returned an invalid envelope.",
     ):

@@ -84,6 +84,18 @@ class DuplicateMappingTemplateError(DatabaseError):
     """A mapping template with this name already exists; names are unique and templates immutable."""
 
 
+class InvalidRegistryExtensionError(DatabaseError):
+    """A registry extension proposal or decision is invalid; the message names keys, never values."""
+
+
+class RegistryExtensionConflictError(DatabaseError):
+    """The field name is already approved or awaiting a decision, or the proposal was decided already."""
+
+
+class RegistryExtensionNotFoundError(DatabaseError):
+    """No registry extension proposal has this seq."""
+
+
 class SchemeNotApprovedError(DatabaseError):
     """The revision cannot decide applicants: it is quarantined, awaiting approval, or rejected."""
 
@@ -163,8 +175,55 @@ CREATE TABLE IF NOT EXISTS mapping_templates (
     created_at TEXT NOT NULL
 )
 """
+# Officer-approved registry fields (dishari.registry, "officer-approved extensions"). A decided row
+# never changes and an approved one is never deleted: the triggers refuse it even to direct SQL, and
+# row_hash, set at approval, is re-checked every time the effective registry is built.
+_REGISTRY_EXTENSIONS_SQL = f"""
+CREATE TABLE IF NOT EXISTS registry_extensions (
+    seq INTEGER PRIMARY KEY,
+    name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+    type TEXT NOT NULL CHECK (type IN ('integer', 'decimal', 'boolean', 'date', 'string')),
+    unit TEXT,
+    classification TEXT NOT NULL CHECK (classification IN ('not_suggestible', 'immutable')),
+    label TEXT NOT NULL CHECK (length(trim(label)) > 0),
+    definition TEXT NOT NULL CHECK (length(trim(definition)) > 0),
+    source_sentence TEXT NOT NULL CHECK (length(trim(source_sentence)) > 0),
+    doc_id TEXT NOT NULL CHECK (length(trim(doc_id)) > 0),
+    status TEXT NOT NULL CHECK (status IN ('proposed', 'approved', 'rejected')),
+    proposed_by TEXT NOT NULL CHECK (length(trim(proposed_by)) > 0),
+    decided_by TEXT CHECK (decided_by IS NULL OR length(trim(decided_by)) > 0),
+    reason TEXT,
+    decided_at TEXT,
+    approved_index INTEGER UNIQUE CHECK (approved_index IS NULL OR approved_index > 0),
+    row_hash TEXT CHECK (row_hash IS NULL OR ({_HEX64.format("row_hash")})),
+    CHECK ((status = 'proposed') = (decided_by IS NULL AND decided_at IS NULL)),
+    CHECK ((status = 'approved') = (approved_index IS NOT NULL AND row_hash IS NOT NULL)),
+    CHECK (status != 'rejected' OR (reason IS NOT NULL AND length(trim(reason)) > 0))
+)
+"""
+_REGISTRY_EXTENSIONS_NAME_SQL = """
+CREATE UNIQUE INDEX IF NOT EXISTS registry_extensions_approved_name ON registry_extensions (name)
+WHERE status = 'approved'
+"""
+_REGISTRY_EXTENSIONS_FINAL_SQL = """
+CREATE TRIGGER IF NOT EXISTS registry_extensions_final BEFORE UPDATE ON registry_extensions
+WHEN OLD.status != 'proposed' OR NEW.seq IS NOT OLD.seq OR NEW.name IS NOT OLD.name
+  OR NEW.type IS NOT OLD.type OR NEW.unit IS NOT OLD.unit OR NEW.classification IS NOT OLD.classification
+  OR NEW.label IS NOT OLD.label OR NEW.definition IS NOT OLD.definition
+  OR NEW.source_sentence IS NOT OLD.source_sentence OR NEW.doc_id IS NOT OLD.doc_id
+  OR NEW.proposed_by IS NOT OLD.proposed_by
+BEGIN SELECT RAISE(ABORT, 'Registry extension is immutable.'); END
+"""
+_REGISTRY_EXTENSIONS_KEEP_SQL = """
+CREATE TRIGGER IF NOT EXISTS registry_extensions_keep BEFORE DELETE ON registry_extensions
+WHEN OLD.status != 'proposed'
+BEGIN SELECT RAISE(ABORT, 'Decided registry extensions cannot be deleted.'); END
+"""
 _SCHEMA = (_SCHEMES_SQL, _EVALUATIONS_SQL, _EVALUATION_INDEX_SQL, _APPROVALS_SQL, _PROOF_LOG_SQL,
-           _MAPPING_TEMPLATES_SQL)
+           _MAPPING_TEMPLATES_SQL, _REGISTRY_EXTENSIONS_SQL, _REGISTRY_EXTENSIONS_NAME_SQL,
+           _REGISTRY_EXTENSIONS_FINAL_SQL, _REGISTRY_EXTENSIONS_KEEP_SQL)
+_EXTENSION_KEYS = ("name", "type", "unit", "classification", "label", "definition", "source_sentence", "doc_id",
+                   "proposed_by")
 GENESIS_HASH = "0" * 64
 _PROOF_SOURCE_SELECT = """
 SELECT e.*, s.source_hash AS source_hash, s.envelope AS envelope
@@ -324,10 +383,48 @@ def _trusted_facts(facts: dict, provenance: dict | None, contract: dict, evaluat
 
 
 def _registry_data() -> dict:
+    """registry.json: the base every effective registry is built on."""
     try:
-        return registry.load()
+        data = registry.load()
+        return registry.load_base() if "base_version" in data else data
     except registry.RegistryLoadError:
         raise DatabaseConfigurationError("The fact registry is unavailable or invalid.") from None
+
+
+def _extension_row_hash(row: sqlite3.Row | dict) -> str:
+    """sha256 of the canonical approved row: everything that defines the field and its approval."""
+    record = dict(row)
+    payload = {key: record[key] for key in ("seq", *_EXTENSION_KEYS, "status", "decided_by", "decided_at",
+                                            "approved_index")}
+    canonical = _json_text(payload, DatabaseOperationError, "Registry extension is invalid.", canonical=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _approved_extensions(connection: sqlite3.Connection, limit: int | None = None) -> list[dict]:
+    """Approved rows in approval order, each re-hashed. Raise RegistryLoadError if any was altered."""
+    rows = [dict(row) for row in connection.execute(
+        "SELECT * FROM registry_extensions WHERE status = 'approved' ORDER BY approved_index")]
+    if [row["approved_index"] for row in rows] != list(range(1, len(rows) + 1)) or any(
+        _extension_row_hash(row) != row["row_hash"] for row in rows
+    ):
+        raise registry.RegistryLoadError("Registry extensions are invalid.")
+    return rows if limit is None else rows[:limit]
+
+
+def _effective(connection: sqlite3.Connection, version: str | None = None, base: dict | None = None) -> dict:
+    """The effective registry now, or the exact snapshot named by version.
+
+    Raise RegistryLoadError if registry.json or the extensions cannot be read, or if version is not
+    base + n approved extensions with n no larger than what has been approved.
+    """
+    base = _registry_data() if base is None else base
+    approved = _approved_extensions(connection)
+    if version is not None:
+        count = registry.extension_count(version, base["version"])
+        if count is None or count > len(approved):
+            raise registry.RegistryVersionUnavailable("Fact registry version cannot be rebuilt.")
+        approved = approved[:count]
+    return registry.merge_extensions(base, approved)
 
 
 def _sql_signature(sql: str) -> str:
@@ -338,7 +435,8 @@ def _check_schema(connection: sqlite3.Connection, *, allow_missing: bool = False
     definitions = connection.execute(
         """SELECT sql FROM sqlite_master
            WHERE name IN ('schemes', 'evaluations', 'evaluations_scheme_version_idx', 'approvals', 'proof_log',
-                          'mapping_templates')"""
+                          'mapping_templates', 'registry_extensions', 'registry_extensions_approved_name',
+                          'registry_extensions_final', 'registry_extensions_keep')"""
     )
     observed = {_sql_signature(row[0]) for row in definitions if row[0] is not None}
     expected = {_sql_signature(sql) for sql in _SCHEMA}
@@ -355,6 +453,13 @@ def _rule_hash(envelope_text: str) -> str:
 
 def _entry_hash(seq: int, prev_hash: str, evaluation: sqlite3.Row | dict) -> str:
     """sha256 over canonical JSON of the entry position and every stored part of the decision."""
+    canonical = _json_text(_entry_payload(seq, prev_hash, evaluation), DatabaseOperationError,
+                           "Proof entry is invalid.", canonical=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _entry_payload(seq: int, prev_hash: str, evaluation: sqlite3.Row | dict) -> dict:
+    """What a proof entry hashes."""
     record = dict(evaluation)
     payload = {
         "seq": seq, "prev_hash": prev_hash, "evaluation_id": record["id"],
@@ -364,8 +469,12 @@ def _entry_hash(seq: int, prev_hash: str, evaluation: sqlite3.Row | dict) -> str
         "verdict": record["verdict"], "decided_by": json.loads(record["decided_by"]),
         "missing": json.loads(record["missing"]), "created_at": record["created_at"],
     }
-    canonical = _json_text(payload, DatabaseOperationError, "Proof entry is invalid.", canonical=True)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    # The registry snapshot the decision used. A plain base version ("2") is left out so entries
+    # written before extensions existed hash exactly as they always did; it is also in rule_hash.
+    registry_version = json.loads(record["envelope"]).get("fact_schema_version")
+    if isinstance(registry_version, str) and "." in registry_version:
+        payload["registry_version"] = registry_version
+    return payload
 
 
 def _append_proof_entry(connection: sqlite3.Connection, evaluation_id: int, created_at: str) -> None:
@@ -603,11 +712,16 @@ class Database:
         envelope, verification = json.loads(envelope_text), json.loads(verification_text)
         if "rule" not in envelope or verification.get("status") != status:
             raise InvalidSchemeRecordError(_BAD_SCHEME)
-        contract = _registry_data()
+        _registry_data()
+        try:
+            # The exact registry snapshot the rule was compiled against (base + n approved extensions).
+            contract = self.registry_snapshot(envelope.get("fact_schema_version"))
+        except registry.RegistryVersionUnavailable:
+            contract = None
         if (
             envelope.get("scheme_id") != scheme_id or type(envelope.get("version")) is not int
             or envelope["version"] != version or envelope.get("source_hash") != source_hash
-            or envelope.get("fact_schema_version") != contract["version"]
+            or contract is None
         ):
             raise InvalidSchemeRecordError("Scheme metadata does not match the envelope.")
         if status == "live":
@@ -737,12 +851,7 @@ class Database:
         if not _is_timestamp(timestamp):
             raise InvalidEvaluationRecordError("Evaluation creation timestamp is invalid.")
         facts_hash = hash_evaluation_input(facts, provenance, self._facts_salt)
-        contract = _registry_data()
-        try:
-            trusted = _trusted_facts(facts, provenance, contract, evaluation_date)
-        except ValueError:
-            raise InvalidEvaluationRecordError(_BAD_EVALUATION) from None
-        verdict, decisions, missing = _validate_evaluation(result, trusted, contract)
+        _registry_data()
 
         with self._connection(write=True) as connection:
             row = connection.execute(
@@ -756,8 +865,17 @@ class Database:
             if row["review_state"] != "approved":
                 raise SchemeNotApprovedError(row["review_state"], row["reviewer"])
             envelope = _decode_row(row, "envelope")["envelope"]
-            if envelope.get("fact_schema_version") != contract["version"]:
-                raise InvalidEvaluationRecordError("Scheme fact schema does not match the active registry.")
+            try:
+                # Facts are checked against the registry now; the result against the rule's own snapshot.
+                latest = _effective(connection)
+                pinned = _effective(connection, envelope.get("fact_schema_version"))
+            except registry.RegistryVersionUnavailable:
+                raise InvalidEvaluationRecordError("Scheme fact schema cannot be rebuilt from the registry.") from None
+            try:
+                trusted = _trusted_facts(facts, provenance, latest, evaluation_date)
+            except ValueError:
+                raise InvalidEvaluationRecordError(_BAD_EVALUATION) from None
+            verdict, decisions, missing = _validate_evaluation(result, trusted, pinned)
             evidence = _sanitize_evidence(envelope, evaluation_date, verdict, decisions)
             cursor = connection.execute(
                 """INSERT INTO evaluations (scheme_id, version, evaluation_date, facts_hash, verdict,
@@ -891,6 +1009,93 @@ class Database:
             row = connection.execute("SELECT seq, entry_hash FROM proof_log ORDER BY seq DESC LIMIT 1").fetchone()
         return {"seq": 0, "head": GENESIS_HASH} if row is None else {"seq": row["seq"], "head": row["entry_hash"]}
 
+    # ---- registry extensions -------------------------------------------------------------------
+
+    def effective_registry(self, base: dict | None = None) -> dict:
+        """base (default registry.json) plus every approved extension, in approval order.
+
+        Raise RegistryLoadError if an approved row was altered or no longer fits the base.
+        """
+        with self._connection() as connection:
+            return _effective(connection, base=base)
+
+    def registry_snapshot(self, version: object, base: dict | None = None) -> dict:
+        """The exact effective registry that carried this version. Raise RegistryVersionUnavailable."""
+        if not isinstance(version, str):
+            raise registry.RegistryVersionUnavailable("Fact registry version cannot be rebuilt.")
+        with self._connection() as connection:
+            return _effective(connection, version, base)
+
+    def propose_extension(self, proposal: dict) -> dict:
+        """Store a new field proposal. 422-type errors for a field that can never be added; a conflict
+        if the name is approved or awaiting a decision already."""
+        if type(proposal) is not dict or not set(proposal) <= set(_EXTENSION_KEYS):
+            raise InvalidRegistryExtensionError("Registry extension proposal is invalid.")
+        record = {key: proposal.get(key) for key in _EXTENSION_KEYS}
+        with self._connection(write=True) as connection:
+            effective = _effective(connection)
+            try:
+                registry.check_extension(record, effective)
+            except registry.ExtensionConflict as exc:
+                raise RegistryExtensionConflictError(str(exc)) from None
+            except registry.ExtensionRejected as exc:
+                raise InvalidRegistryExtensionError(str(exc)) from None
+            if connection.execute("SELECT 1 FROM registry_extensions WHERE name = ? AND status = 'proposed'",
+                                  (record["name"],)).fetchone():
+                raise RegistryExtensionConflictError(f"Field {record['name']} is already awaiting a decision.")
+            cursor = connection.execute(
+                f"""INSERT INTO registry_extensions ({", ".join(_EXTENSION_KEYS)}, status)
+                    VALUES ({", ".join("?" for _ in _EXTENSION_KEYS)}, 'proposed')""",
+                tuple(record[key] for key in _EXTENSION_KEYS),
+            )
+            return dict(connection.execute("SELECT * FROM registry_extensions WHERE seq = ?",
+                                           (cursor.lastrowid,)).fetchone())
+
+    def list_extensions(self) -> list[dict]:
+        """Every proposal, decided or not, by seq."""
+        with self._connection() as connection:
+            return [dict(row) for row in connection.execute("SELECT * FROM registry_extensions ORDER BY seq")]
+
+    def decide_extension(
+        self, seq: int, *, reviewer: str, decision: str, reason: str | None = None, decided_at: str | None = None,
+    ) -> dict:
+        """One final officer decision. Approval appends the field to the effective registry."""
+        timestamp = datetime.now(UTC).isoformat() if decided_at is None else decided_at
+        if (
+            not _positive_int(seq) or not _is_text(reviewer) or decision not in ("approved", "rejected")
+            or not _is_timestamp(timestamp) or (reason is not None and not _is_text(reason))
+            or (decision == "rejected" and reason is None)
+        ):
+            raise InvalidRegistryExtensionError("Registry extension decision is invalid.")
+        with self._connection(write=True) as connection:
+            row = connection.execute("SELECT * FROM registry_extensions WHERE seq = ?", (seq,)).fetchone()
+            if row is None:
+                raise RegistryExtensionNotFoundError("Registry extension proposal was not found.")
+            if row["status"] != "proposed":
+                raise RegistryExtensionConflictError("Registry extension proposal already has a decision.")
+            record = {**dict(row), "status": decision, "decided_by": reviewer.strip(), "decided_at": timestamp,
+                      "reason": reason}
+            if decision == "approved":
+                effective = _effective(connection)
+                try:
+                    registry.check_extension(record, effective)
+                except registry.ExtensionConflict as exc:
+                    raise RegistryExtensionConflictError(str(exc)) from None
+                except registry.ExtensionRejected as exc:
+                    raise InvalidRegistryExtensionError(str(exc)) from None
+                record["approved_index"] = registry.extension_count(
+                    effective["version"], effective.get("base_version", effective["version"])) + 1
+                record["row_hash"] = _extension_row_hash(record)
+            connection.execute(
+                """UPDATE registry_extensions SET status = ?, decided_by = ?, reason = ?, decided_at = ?,
+                          approved_index = ?, row_hash = ? WHERE seq = ?""",
+                (record["status"], record["decided_by"], record["reason"], record["decided_at"],
+                 record["approved_index"], record["row_hash"], seq),
+            )
+            if decision == "approved":
+                _effective(connection)  # The new effective registry must still build, or nothing commits.
+            return dict(connection.execute("SELECT * FROM registry_extensions WHERE seq = ?", (seq,)).fetchone())
+
     def replay_evaluation(self, evaluation_id: int, facts: dict, provenance: dict | None = None) -> dict:
         """Re-run a stored decision with the applicant's original facts and provenance. Never writes."""
         stored = self.get_evaluation(evaluation_id)
@@ -901,17 +1106,21 @@ class Database:
         scheme = self.get_scheme(stored["scheme_id"], stored["version"])
         if scheme is None:
             raise SchemeNotFoundError("Scheme version was not found.")
-        contract = _registry_data()
-        if scheme["envelope"].get("fact_schema_version") != contract["version"]:
+        _registry_data()
+        try:
+            # Rebuild the exact snapshot the decision used; only an unrebuildable one stops a replay.
+            pinned = self.registry_snapshot(scheme["envelope"].get("fact_schema_version"))
+        except registry.RegistryVersionUnavailable:
             raise RegistryChangedError(
                 "The fact registry version changed since this decision; replay would not be faithful."
-            )
-        from .evaluate import build_evaluator
+            ) from None
+        from .evaluate import build_pinned_evaluator
 
+        latest = self.effective_registry()
         evaluation_date = stored["evaluation_date"]
-        trusted = _trusted_facts(facts, provenance, contract, evaluation_date)
-        result = build_evaluator(contract)(trusted, scheme["envelope"], evaluation_date)
-        verdict, decisions, missing = _validate_evaluation(result, trusted, contract)
+        trusted = _trusted_facts(facts, provenance, latest, evaluation_date)
+        result = build_pinned_evaluator(latest, lambda _version: pinned)(trusted, scheme["envelope"], evaluation_date)
+        verdict, decisions, missing = _validate_evaluation(result, trusted, pinned)
         # Sanitized exactly as save_evaluation stores it, so the two sides compare like for like.
         evidence = json.loads(_json_text(
             _sanitize_evidence(scheme["envelope"], evaluation_date, verdict, decisions),
