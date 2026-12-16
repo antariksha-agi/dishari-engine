@@ -157,6 +157,11 @@ def _leaves(node: object, negated: bool = False) -> list[dict]:
     return [leaf for child in children for leaf in _leaves(child, negated)] if isinstance(children, list) else []
 
 
+def fields_used(envelope: dict) -> set[str]:
+    """Every fact field the envelope's rule compares, at any depth."""
+    return {str(leaf["field"]) for leaf in _leaves(envelope.get("rule"))}
+
+
 def _key(leaf: dict) -> str:
     return json.dumps(leaf, sort_keys=True)
 

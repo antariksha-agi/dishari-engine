@@ -41,13 +41,16 @@ import csv
 import json
 import re
 import sys
-import unicodedata
 from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from dishari.clauses import (  # noqa: E402
+    AROGYA_SANJEEVANI, CLASS_NAMES, COVERAGE, POLARITY_CLAUSE, compile_catalog, encode, evidence,
+    flatten, normalise, tag as tag_with,
+)
 from dishari.verify_backup import verify  # noqa: E402
 
 INDEX = ROOT / "sources" / "index.csv"
@@ -57,70 +60,9 @@ OUT = ROOT / "results" / "cross_issuer.csv"
 
 TITLE_PATTERN = re.compile(r"arogya\s+sanjeevani", re.IGNORECASE)
 
-ELIGIBILITY, COVERAGE = "eligibility", "coverage"
-POLARITY_CLAUSE = "independent_child_ineligible"
-
-# clause id -> (label, pattern, scope, note). One pattern serves both the rule
-# leaf's source sentence and the insurer's full text. The patterns tolerate
-# the PDF-extraction noise seen in these texts ("65years", "3months",
-# "financially in dependent", a dropped "fi" ligature, "Parents- in -law").
-CLAUSES = {
-    "proposer_age_18_65": (
-        "Proposer / insured person aged 18-65",
-        r"\b18\b(?: years)? (?:and|to) 65", ELIGIBILITY, "",
-    ),
-    "child_3m_25": (
-        "Dependent children 3 months to 25 years",
-        r"\b3 ?months? (?:to|-|–) ?25\b", ELIGIBILITY, "",
-    ),
-    "child_3m_18_with_parent": (
-        "Children 3 months-18 years covered if a parent is covered",
-        r"\b3 months and 18 years\b", ELIGIBILITY, "",
-    ),
-    "child_18_25_dependent": (
-        "Children 18-25 covered if financially dependent and a parent is covered",
-        r"\b18 years to 25 years\b", ELIGIBILITY, "",
-    ),
-    POLARITY_CLAUSE: (
-        "Financially independent child above 18 ineligible at renewal",
-        r"child above 18 years of age is \W?\w{0,2}nancially", ELIGIBILITY,
-        "Polarity: the wording is an ineligibility, so NOT review is the faithful encoding; a bare review "
-        "leaf in an any-branch reads it as a route to eligibility. The reference is the majority, not the correct one.",
-    ),
-    "spouse": (
-        "Legally wedded spouse may be covered",
-        r"wedded spouse|\byour spouse\b|\b\d+ spouse\b", ELIGIBILITY, "",
-    ),
-    "parents_in_law": (
-        "Parents and parents-in-law may be covered",
-        r"parents\s*-?\s*in\s*-?\s*law", ELIGIBILITY, "",
-    ),
-    "older_proposer_family_only": (
-        "Proposer above 65 may buy for family without covering self",
-        r"higher age can obtain", ELIGIBILITY, "",
-    ),
-    "upper_age_exemption": (
-        "Upper age limit waived for mentally challenged children / unmarried daughters",
-        r"upper age limit will not apply", ELIGIBILITY, "",
-    ),
-    "continue_beyond_65": (
-        "Persons beyond 65 may continue if insured without break",
-        r"beyond 65 years can continue", ELIGIBILITY, "",
-    ),
-    "bariatric_surgery": (
-        "Bariatric surgery: member 18 or older; BMI >= 40, or >= 35 with comorbidities",
-        r"member has to be 18 years|body mass index", COVERAGE,
-        "Bariatric-surgery treatment condition compiled as an entry condition.",
-    ),
-}
-COMPILED = {cid: re.compile(spec[1], re.IGNORECASE) for cid, spec in CLAUSES.items()}
-
-CLASS_NAMES = {
-    "a": "compiler inconsistency",
-    "b": "genuine wording difference",
-    "c": "missed condition",
-    "d": "scope error",
-}
+# The catalog and leaf helpers are shared with the API's POST /compare/cross-issuer.
+CLAUSES = AROGYA_SANJEEVANI
+COMPILED = compile_catalog(CLAUSES)
 
 DOC_KIND_NAMES = {
     "policy_wording": "policy wording",
@@ -131,53 +73,18 @@ DOC_KIND_NAMES = {
 UIN_PATTERN = re.compile(r"\bUIN[:\s]+([A-Z0-9]+)")
 
 
-def normalise(text):
-    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text or "")).strip()
-
-
 def load_rows():
     with INDEX.open(encoding="utf-8", newline="") as f:
         rows = [r for r in csv.DictReader(f) if TITLE_PATTERN.search(r["title"])]
     return [r for r in rows if (RULES / f"{r['source_id']}.json").exists()]
 
 
-def flatten(node, negated=False):
-    """Yield (leaf, negated) for every condition leaf in a rule tree."""
-    if isinstance(node, list):
-        for child in node:
-            yield from flatten(child, negated)
-    elif isinstance(node, dict):
-        if "not" in node:
-            yield from flatten(node["not"], not negated)
-        elif "all" in node or "any" in node:
-            yield from flatten(node.get("all", node.get("any")), negated)
-        else:
-            yield node, negated
 
 
-def encode(leaf, negated):
-    if "field" in leaf:
-        body = f"{leaf['field']} {leaf.get('op')} {json.dumps(leaf.get('value'))}"
-    else:
-        body = "review"
-    return f"NOT {body}" if negated else body
 
 
-def tag(sentence):
-    text = normalise(sentence)
-    return [cid for cid, pattern in COMPILED.items() if pattern.search(text)]
 
 
-def evidence(text, clause_id):
-    """Return the sentence-ish window around the clause in an insurer's text."""
-    m = COMPILED[clause_id].search(text)
-    if not m:
-        return None
-    start = text.rfind(". ", max(0, m.start() - 220), m.start())
-    start = start + 2 if start >= 0 else max(0, m.start() - 120)
-    end = text.find(". ", m.end(), m.end() + 260)
-    end = end + 1 if end >= 0 else min(len(text), m.end() + 160)
-    return text[start:end].strip()
 
 
 def version_of(row):
@@ -203,7 +110,7 @@ def analyse(rows):
         clauses = {}  # clause id -> list of (encoding, source sentence, other clause ids in same leaf)
         for leaf, negated in flatten(envelope.get("rule")):
             sentence = normalise(leaf.get("source", ""))
-            ids = tag(sentence)
+            ids = tag_with(sentence, COMPILED)
             if not ids:
                 unmatched.append((sid, encode(leaf, negated), sentence))
             for cid in ids:
@@ -260,7 +167,7 @@ def compare(insurers):
                     notes.append(f"{ins['id']} encodes this in one leaf together with: {', '.join(merged)}.")
             else:
                 other_enc = "(absent from rule)"
-                found = evidence(ins["text"], cid)
+                found = evidence(ins["text"], COMPILED[cid])
                 if found:
                     cls, other_sentence = "c", found
                     notes.append(f"Sentence taken from {ins['id']} source text; its rule omits it.")
