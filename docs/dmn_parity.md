@@ -3,6 +3,7 @@
 Checks by hand that the exported DMN table for APY gives the same verdicts as Dishari. For the
 automated version against Camunda 7 in Docker, see "DMN export" in the README
 (`scripts/dmn_parity.py`).
+`dmn.env` sets `enforceHistoryTimeToLive=false` (via `SPRING_APPLICATION_JSON`) so the throwaway test engine accepts the exported DMN, which declares no history time to live.
 
 ## Steps
 
