@@ -48,6 +48,7 @@ Request bodies over 1 MiB (1,048,576 bytes) are refused with 413 before they are
 | `GET /schemes` | With SQLite configured, lists all revisions as `scheme_id`, `name`, `version`, and `status`. An empty catalog returns `[]`. |
 | `GET /schemes/{scheme_id}` | Returns `envelope`, `verification`, and `source_text` for the latest stored revision. An absent scheme returns 404. |
 | `POST /evaluate` | Uses the latest stored live revision, validates registered facts, calls the pure evaluator, and stores the privacy-safe result before returning `verdict`, `decided_by`, `missing`, and `info`. The latest quarantined revision returns 409. |
+| `GET /schemes/{scheme_id}/{version}/dmn` | Exports an officer-approved revision as a DMN 1.3 decision table (`application/xml`, downloaded as `<scheme_id>-v<version>.dmn`). Any other review state returns 409 with `review_state`. A rule DMN cannot express faithfully returns 422 with `reasons`. See "DMN export". |
 
 Errors contain one plain-English `error` string. Validation errors can name a field and omit its supplied value. The API validates applicant facts against the registry and keeps raw facts in request memory.
 
@@ -394,11 +395,34 @@ For a local frontend served at `http://localhost:5173`, set the origin before ru
 $env:ALLOWED_ORIGINS = "http://localhost:5173"
 ```
 
+## DMN export
+
+`dishari/dmn.py` turns an approved rule into a standard DMN 1.3 decision table that a bank's own rule engine can run. It uses only the standard library. The table has one decision, hit policy FIRST, one input per field (typed from the registry), an output `verdict` (`eligible`, `not_eligible` or `insufficient_data`) and a `source` annotation column on every row. Exclusion rows come first. Then comes one eligible row per way of satisfying the rule: `all` gives one row, `any` gives one row per branch, and `not` is pushed down to the cells. Then come the `insufficient_data` rows, then a catch-all `not_eligible`. The input `age` is computed by the caller from `dob`, in whole years at the scheme's reference date or the evaluation date, as Dishari does it. Document fields such as `holds.income_certificate` become FEEL variables named `holds__income_certificate`.
+
+The table is three-valued like Dishari. Pass a missing fact as null. A false fact still decides an `all`, and a true branch still decides an `any`. Only when nothing decides does a missing fact give `insufficient_data`, so the verdict always equals `evaluate()`. This is why the `insufficient_data` rows come after the eligible rows. Each one matches a way of qualifying where every test is either true or null. The export refuses, listing every reason, anything it cannot express faithfully: computed (book pre-pass) fields, fields with provenance rules, `needs_human_review` nodes, discretion and preference notes, `issued_within`, and `valid_from`/`valid_to` windows. Today, of the stored rules, only FIN-04 (APY) and WEL-06 export.
+
+Manual check in Camunda Modeler: [docs/dmn_parity.md](docs/dmn_parity.md).
+
+Automated check against Camunda 7 in Docker. The script talks only to `http://localhost:8080`:
+
+```powershell
+docker run -d --name camunda7 -p 8080:8080 camunda/camunda-bpm-platform:run-latest
+# wait until http://localhost:8080/engine-rest/engine answers, then:
+python scripts/dmn_parity.py
+# or as a test:
+$env:RUN_DMN_PARITY = "1"; python -m pytest -q tests/test_dmn_parity.py; Remove-Item Env:RUN_DMN_PARITY
+docker rm -f camunda7
+```
+
+It deploys the APY table and evaluates the 3 demo applicants. It also runs the `dishari/boundary.py` probes (value-1, value and value+1 on each numeric bound, plus each exclusion on and off), and compares each verdict with `evaluate()`. It writes `results/dmn_parity.csv` and prints the match count. Every verdict must match exactly, including `insufficient_data` for demo C, whose savings-account fact is missing and is sent as null. Any difference is a mismatch, and the script exits with status 1.
+
 ## Testing
 
 ```powershell
 python -m pytest -q
 ```
+
+The live DMN parity test is skipped unless `RUN_DMN_PARITY=1` is set (see "DMN export").
 
 ## Team handover
 

@@ -5,6 +5,7 @@ import hmac
 import json
 import logging
 import os
+import re
 from contextlib import asynccontextmanager, suppress
 from datetime import date
 from pathlib import Path
@@ -32,6 +33,7 @@ from .db import (
     InvalidSchemeRecordError, RegistryChangedError, RegistryExtensionConflictError, RegistryExtensionNotFoundError,
     SchemeNotApprovedError, SchemeNotFoundError, SchemeNotReviewableError,
 )
+from .dmn import DmnExportRefused, to_dmn
 from .evaluate import (
     InvalidApplicantInput, UnsupportedRuleError, build_evaluator, build_pinned_evaluator, parse_evaluation_date,
 )
@@ -1148,12 +1150,18 @@ async def header_readiness(request: Request) -> Response:
     result = await asyncio.to_thread(_readiness, request.app.state.database, available)
     return result if isinstance(result, Response) else JSONResponse(result)
 
-def _not_approved(review_state: str, reviewer: str | None) -> JSONResponse:
+
+
+def _not_approved_message(review_state: str, reviewer: str | None) -> str:
     if review_state == "quarantined":
-        return error_response(409, "Scheme is not live: quarantined by the verifier.")
+        return "Scheme is not live: quarantined by the verifier."
     if review_state == "rejected":
-        return error_response(409, f"Scheme is not live: rejected by {reviewer}.")
-    return error_response(409, "Scheme is not live: awaiting officer approval.")
+        return f"Scheme is not live: rejected by {reviewer}."
+    return "Scheme is not live: awaiting officer approval."
+
+
+def _not_approved(review_state: str, reviewer: str | None) -> JSONResponse:
+    return error_response(409, _not_approved_message(review_state, reviewer))
 
 
 @production_router.get(
@@ -1223,6 +1231,55 @@ def reject_scheme(
 ) -> dict | JSONResponse:
     """A named officer rejects this exact revision with a reason. Final; recompile to retry."""
     return _record_decision(request, scheme_id, version, "rejected", body.reviewer, body.reason)
+
+
+class DmnRefusal(ErrorResponse):
+    reasons: list[str]
+
+
+class DmnNotApproved(ErrorResponse):
+    review_state: ReviewState
+
+
+@production_router.get(
+    "/schemes/{scheme_id}/{version}/dmn",
+    response_class=Response,
+    responses={
+        200: {"content": {"application/xml": {}}, "description": "DMN 1.3 decision table."},
+        **NOT_FOUND_RESPONSE, **SERVICE_RESPONSES,
+        409: {"model": DmnNotApproved, "description": "Revision is not officer-approved."},
+        422: {"model": DmnRefusal, "description": "The rule cannot be expressed faithfully in DMN."},
+    },
+    summary="Export an approved revision as a DMN 1.3 decision table",
+)
+def export_dmn(request: Request, scheme_id: SchemeIdPath, version: VersionPath) -> Response:
+    """Only approved revisions export. A rule DMN cannot express faithfully is refused with every reason."""
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        stored = database.get_scheme(scheme_id, version, with_review=True)
+        if stored is None:
+            return error_response(404, "Scheme not found.")
+        if stored["review_state"] != "approved":
+            state = stored["review_state"]
+            return JSONResponse({"error": _not_approved_message(state, stored["reviewer"]),
+                                 "review_state": state}, status_code=409)
+        # The registry snapshot the rule was compiled with, as /evaluate uses: extension fields included.
+        base = load_registry()
+        snapshot = database.registry_snapshot(stored["envelope"].get("fact_schema_version", base["version"]), base)
+        xml = to_dmn(stored["envelope"], snapshot, name=stored["name"])
+    except InvalidSchemeRecordError:
+        return error_response(422, "Scheme identifier is invalid.")
+    except DmnExportRefused as exc:
+        return JSONResponse({"error": "Rule cannot be exported to DMN.", "reasons": exc.reasons}, status_code=422)
+    except RegistryLoadError:
+        return error_response(503, "Fact registry is unavailable.")
+    except DatabaseError as exc:
+        return _database_error(exc)
+    filename = re.sub(r"[^A-Za-z0-9_-]", "_", scheme_id) + f"-v{version}.dmn"
+    return Response(xml, media_type="application/xml",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 # ---- registry extensions: officer-approved fields beyond contracts/registry.json -------------

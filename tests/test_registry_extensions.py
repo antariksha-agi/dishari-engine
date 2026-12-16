@@ -456,3 +456,14 @@ def test_compiler_prompt_lists_approved_extensions_only(database, monkeypatch):
     adapters.compile_text("Some approved text.", "fis-01")  # outside /compile: registry.json only
     assert sent[0][0]["content"] == compiler.SYSTEM_PROMPT and FIELD not in sent[0][0]["content"]
     assert compiler.system_prompt(registry.load()) == compiler.SYSTEM_PROMPT
+
+
+def test_dmn_export_uses_the_rule_registry_snapshot(client):
+    compile_approved(client)  # revision 1, registry "2"
+    add_field(client)
+    uses_extension["on"] = True
+    compile_approved(client)  # revision 2, registry "2.1", uses the new field
+    response = client.get(f"/schemes/{SCHEME}/2/dmn")
+    assert response.status_code == 200, response.text
+    assert f"<text>{FIELD}</text>" in response.text and 'typeRef="number"' in response.text
+    assert FIELD not in client.get(f"/schemes/{SCHEME}/1/dmn").text
