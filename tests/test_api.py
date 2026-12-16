@@ -258,9 +258,14 @@ def test_swagger_and_openapi_match_the_endpoint_contract(client):
         "/evaluations/{evaluation_id}/replay": "post",
     }
     mapping_methods = {"/mappings": ["get", "post"], "/mappings/suggest": ["post"], "/mappings/{name}": ["get"]}
+    dmn_path = "/schemes/{scheme_id}/{version}/dmn"
     assert {path: list(operations) for path, operations in paths.items()} == {
-        **{path: [method] for path, method in methods.items()}, **mapping_methods,
+        **{path: [method] for path, method in methods.items()}, **mapping_methods, dmn_path: ["get"],
     }
+    dmn = paths[dmn_path]["get"]["responses"]
+    assert "application/xml" in dmn["200"]["content"]
+    assert {"404", "409", "422", "503"} <= set(dmn)
+    assert dmn["422"]["content"]["application/json"]["schema"] == {"$ref": "#/components/schemas/DmnRefusal"}
     model_ref = {"$ref": "#/components/schemas/ErrorResponse"}
 
     for path, method in methods.items():
