@@ -19,6 +19,8 @@ REGISTRY = load()
 APY = json.loads((Path(__file__).resolve().parents[1] / "rules" / "FIN-04.json").read_text(encoding="utf-8"))
 ELIGIBLE = {"indian_citizen": True, "has_savings_bank_account": True, "dob": "1990-01-01",
             "income_tax_payer_ever": False}
+# Registry v3: income_tax_payer_ever needs a bank_record within 365 days. Tests not about provenance supply one.
+TAX_FROM_BANK = {"income_tax_payer_ever": {"source": "bank_record", "as_of": "2026-11-19"}}
 AGE_CLAUSE = "The minimum age of joining APY is 18 years and maximum age is 40 years."
 TAX_CLAUSE = ("Provided that from 1st October,2022, any citizen who is or has been an income-tax payer, "
               "is not eligible to join APY.")
@@ -39,7 +41,7 @@ def only_blocker(answer):
 # ---- pure: APY ---------------------------------------------------------------------------
 
 def test_eligible_applicant_gets_only_eligible():
-    assert path(ELIGIBLE) == {"eligible": True}
+    assert path(ELIGIBLE, provenance=TAX_FROM_BANK) == {"eligible": True}
 
 
 def test_apy_age_43_is_cannot_change_with_its_clause():
@@ -51,7 +53,7 @@ def test_apy_age_43_is_cannot_change_with_its_clause():
 
 
 def test_income_tax_payer_is_requirement_not_met_with_no_advice():
-    blocker = only_blocker(path({**ELIGIBLE, "income_tax_payer_ever": True}))
+    blocker = only_blocker(path({**ELIGIBLE, "income_tax_payer_ever": True}, provenance=TAX_FROM_BANK))
     assert blocker["field"] == "income_tax_payer_ever" and blocker["fact"] is True and blocker["negated"] is True
     assert (blocker["kind"], blocker["classification"], blocker["source"]) == (
         "requirement_not_met", "not_suggestible", TAX_CLAUSE)
@@ -63,7 +65,7 @@ def test_income_tax_payer_is_requirement_not_met_with_no_advice():
 
 def test_missing_savings_account_is_a_provide_item():
     facts = {key: value for key, value in ELIGIBLE.items() if key != "has_savings_bank_account"}
-    answer = path(facts)
+    answer = path(facts, provenance=TAX_FROM_BANK)
     assert (answer["verdict"], answer["blockers"]) == ("insufficient_data", [])
     assert answer["provide"] == [{
         "field": "has_savings_bank_account", "label": "Has a savings bank or Post Office account",
@@ -181,7 +183,7 @@ def days_ago(days):
 
 
 def test_stale_self_declared_fact_asks_for_the_stronger_source():
-    stale = {"has_savings_bank_account": {"source": "self_declared", "as_of": days_ago(400)}}
+    stale = {"has_savings_bank_account": {"source": "self_declared", "as_of": days_ago(400)}, **TAX_FROM_BANK}
     answer = path(ELIGIBLE, registry=strict_registry(), provenance=stale)
     assert (answer["verdict"], answer["blockers"]) == ("insufficient_data", [])
     [item] = answer["provide"]
@@ -195,8 +197,18 @@ def test_stale_self_declared_fact_asks_for_the_stronger_source():
 
 
 def test_fresh_bank_record_is_trusted():
-    fresh = {"has_savings_bank_account": {"source": "bank_record", "as_of": days_ago(10)}}
+    fresh = {"has_savings_bank_account": {"source": "bank_record", "as_of": days_ago(10)}, **TAX_FROM_BANK}
     assert path(ELIGIBLE, registry=strict_registry(), provenance=fresh) == {"eligible": True}
+
+
+def test_tax_status_without_provenance_is_insufficient_data_and_asked_for():
+    """Registry v3: income_tax_payer_ever needs a bank_record within 365 days; a bare fact is not trusted."""
+    answer = path(ELIGIBLE)
+    assert (answer["verdict"], answer["blockers"]) == ("insufficient_data", [])
+    [item] = [item for item in answer["provide"] if item["field"] == "income_tax_payer_ever"]
+    assert item["provenance_note"] == (
+        "income_tax_payer_ever: fact with no source; needs source bank_record or stronger "
+        "and as_of within 365 days of the evaluation date.")
 
 
 # ---- other rules -------------------------------------------------------------------------
@@ -219,7 +231,7 @@ def test_other_rules_lists_eligible_and_insufficient_sorted_by_scheme_id():
 
 def test_inputs_are_not_mutated_and_output_is_deterministic():
     facts = {**ELIGIBLE, "dob": "1983-06-01", "income_tax_payer_ever": True}
-    provenance = {"has_savings_bank_account": {"source": "bank_record", "as_of": days_ago(1)}}
+    provenance = {"has_savings_bank_account": {"source": "bank_record", "as_of": days_ago(1)}, **TAX_FROM_BANK}
     arguments = (facts, copy.deepcopy(APY), strict_registry(), provenance, list(OTHER_RULES))
     before = copy.deepcopy(arguments)
     first = path_to_eligible(arguments[0], arguments[1], DATE, arguments[2], provenance=arguments[3],
@@ -276,8 +288,8 @@ def test_api_lists_only_approved_other_schemes_and_writes_nothing(setup):
 
 def test_api_eligible_and_provenance(setup, monkeypatch):
     client, _ = setup
-    assert ask(client, ELIGIBLE).json() == {"eligible": True}
-    stale = {"has_savings_bank_account": {"source": "self_declared", "as_of": days_ago(400)}}
+    assert ask(client, ELIGIBLE, provenance=TAX_FROM_BANK).json() == {"eligible": True}
+    stale = {"has_savings_bank_account": {"source": "self_declared", "as_of": days_ago(400)}, **TAX_FROM_BANK}
     monkeypatch.setattr(api, "load_registry", strict_registry)
     body = ask(client, ELIGIBLE, provenance=stale).json()
     assert body["verdict"] == "insufficient_data" and "bank_record" in body["provide"][0]["message"]

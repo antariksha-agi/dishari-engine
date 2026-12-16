@@ -13,5 +13,13 @@
                          "hectares", "bigha", "bighas", "guntha", "farmer", "farmers", "holding"],
   "project_cost": ["project", "project cost", "cost", "costs", "investment", "outlay", "capital expenditure"],
   "loan_amount_requested": ["loan", "loans", "credit", "credit facility", "finance", "financing",
-                            "financial assistance", "advance", "borrowing", "term loan", "working capital"]
+                            "financial assistance", "advance", "borrowing", "term loan", "working capital"],
+  "sanctioned_limit_inr": ["sanctioned limit", "sanction limit", "credit limit", "kcc limit", "loan limit"],
+  "drawing_power_inr": ["drawing power", "drawing limit", "drawal"],
+  "outstanding_inr": ["outstanding", "outstanding balance", "balance outstanding", "dues", "principal outstanding"],
+  "interest_rate_charged_pa": ["interest rate", "rate of interest", "roi", "interest charged"],
+  "farmer_total_sanctioned_inr": ["aggregate limit", "total limit", "combined limit", "per farmer"],
+  "farmer_product_count": ["number of accounts", "more than one account", "multiple accounts", "kcc accounts"],
+  "parcel_borrower_count": ["same land", "land parcel", "same parcel", "co-borrowers", "joint borrowers"],
+  "group_total_sanctioned_inr": ["group limit", "joint liability group", "jlg", "self help group", "shg"]
 }

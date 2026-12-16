@@ -2,7 +2,7 @@
   "scheme_id": "apy",
   "version": 1,
   "source_hash": "sha256:766853327cb1f13a012fb3ebc751c117404ca4c6655f0166afc148bfb736a954",
-  "fact_schema_version": "2",
+  "fact_schema_version": "3",
   "compiled_with": {
     "model": "openai/gpt-oss-120b",
     "prompt_version": "p4"

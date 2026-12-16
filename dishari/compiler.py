@@ -325,7 +325,7 @@ def build_envelope(row, text, parsed):
         "scheme_id": row["scheme_key"],
         "version": 1,
         "source_hash": source_hash(text),
-        "fact_schema_version": "2",  # prompt uses registry v2 fields (indian_citizen etc.)
+        "fact_schema_version": "3",  # prompt uses registry v2 fields (indian_citizen etc.), unchanged in v3
         "compiled_with": {"model": MODEL, "prompt_version": PROMPT_VERSION},
         "reference_date": parsed.get("reference_date"),
         "valid_from": row["doc_valid_from"] or None,  # blank in the CSV -> null

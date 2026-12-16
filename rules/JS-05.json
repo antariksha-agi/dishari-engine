@@ -2,7 +2,7 @@
   "scheme_id": "acabc",
   "version": 1,
   "source_hash": "sha256:a1cd8b51d81dd7ec2878110d08d5bf092a1a3ae87416340f30b45af6b75880f9",
-  "fact_schema_version": "2",
+  "fact_schema_version": "3",
   "compiled_with": {
     "model": "openai/gpt-oss-120b",
     "prompt_version": "p3"

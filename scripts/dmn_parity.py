@@ -17,6 +17,10 @@ standard library. Steps:
 
 The table is three-valued like Dishari: a missing fact is passed as null, and every verdict,
 insufficient_data included, must match exactly. Exit status is 1 on any mismatch.
+
+Both sides use the fixed registry tests/fixtures/registry_dmn.json (the live registry without
+provenance rules), as tests/test_dmn.py does. The live registry v3 puts min_source/max_age_days on
+income_tax_payer_ever, which DMN cannot express, so exporting FIN-04 against it is refused.
 """
 
 import csv
@@ -35,12 +39,23 @@ sys.path.insert(0, str(ROOT))
 from demo_apy import APPLICANTS, EVALUATION_DATE  # noqa: E402
 from dishari import boundary, registry  # noqa: E402
 from dishari.dmn import DMN_NS, dmn_variable, to_dmn  # noqa: E402
-from dishari.evaluate import evaluate  # noqa: E402
+from dishari.evaluate import build_evaluator  # noqa: E402
 
 ENGINE = "http://localhost:8080/engine-rest"
 RULE_PATH = ROOT / "rules" / "FIN-04.json"
 OUTPUT = ROOT / "results" / "dmn_parity.csv"
+REGISTRY_PATH = ROOT / "tests" / "fixtures" / "registry_dmn.json"
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # localhost only, never a proxy
+
+
+
+
+def load_registry() -> dict:
+    """The fixed no-provenance registry both the DMN table and Dishari's verdicts use here."""
+    return json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+
+
+evaluate = build_evaluator(load_registry())
 
 
 # --- engine -------------------------------------------------------------------------
@@ -125,6 +140,11 @@ def dmn_variables(facts: dict, envelope: dict, inputs: list[str]) -> dict:
 
 
 def applicants(envelope: dict) -> list[tuple[str, str, dict]]:
+    with registry.using(load_registry()):  # boundary probes read field metadata from the same registry
+        return _applicants(envelope)
+
+
+def _applicants(envelope: dict) -> list[tuple[str, str, dict]]:
     found = [(f"demo {name}", "demo", facts) for name, facts in APPLICANTS.items()]
     base = next((facts for _, _, facts in found if evaluate(facts, envelope, EVALUATION_DATE)["verdict"] == "eligible"),
                 None)
@@ -157,7 +177,7 @@ def applicants(envelope: dict) -> list[tuple[str, str, dict]]:
 
 def main(rule_path: Path = RULE_PATH, output: Path = OUTPUT) -> dict:
     envelope = json.loads(rule_path.read_text(encoding="utf-8"))
-    xml = to_dmn(envelope, registry.load())
+    xml = to_dmn(envelope, load_registry())
     key, inputs = table_inputs(xml)
     deploy(xml, f"{envelope.get('scheme_id', 'scheme')}.dmn")
 

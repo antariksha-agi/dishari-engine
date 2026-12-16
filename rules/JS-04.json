@@ -2,7 +2,7 @@
   "scheme_id": "agri_infra_fund",
   "version": 1,
   "source_hash": "sha256:d6570c7c5f239a51e8d37ee886714f18cb329d1c5edbbc76bdfa9a214cc48eaf",
-  "fact_schema_version": "2",
+  "fact_schema_version": "3",
   "compiled_with": {
     "model": "openai/gpt-oss-120b",
     "prompt_version": "p3"

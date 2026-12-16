@@ -2,7 +2,7 @@
   "scheme_id": "pm_sym",
   "version": 1,
   "source_hash": "sha256:c78e98f836a3536f194faa47e4bf1457063005ca85b92c9fa73cee6fd9441684",
-  "fact_schema_version": "2",
+  "fact_schema_version": "3",
   "compiled_with": {
     "model": "openai/gpt-oss-120b",
     "prompt_version": "p4"

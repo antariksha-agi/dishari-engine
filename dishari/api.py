@@ -35,7 +35,7 @@ from .db import (
 )
 from .dmn import DmnExportRefused, to_dmn
 from .evaluate import (
-    InvalidApplicantInput, UnsupportedRuleError, build_evaluator, build_pinned_evaluator, parse_evaluation_date,
+    FactSchemaVersionUnavailable, InvalidApplicantInput, UnsupportedRuleError, build_evaluator, build_pinned_evaluator, parse_evaluation_date,
 )
 from .mapping import (
     PRIMARY, MappingError, TemplateError, apply_template, load_keywords, read_sample, require_confirmed,
@@ -45,7 +45,7 @@ from .prepass import book_prepass
 from .path import path_to_eligible
 from .provenance import InvalidProvenance, apply_provenance
 from .readiness import HeaderError, fields_from_header, fields_from_template, readiness
-from .registry import RegistryLoadError, load as load_registry
+from .registry import RegistryLoadError, RegistryVersionUnavailable, load as load_registry
 
 
 def _reject_computed_facts(registry: dict, facts_list: list) -> None:
@@ -662,7 +662,8 @@ def get_scheme(
     responses={
         **NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES,
         409: {"model": ErrorResponse, "description":
-              "The latest revision is quarantined, awaiting officer approval, or rejected."},
+              "The latest revision is quarantined, awaiting officer approval, or rejected, or was compiled "
+              "against a fact registry version the current registry does not support."},
     },
 )
 def evaluate_scheme(
@@ -701,6 +702,9 @@ def evaluate_scheme(
         return _not_approved(exc.review_state, exc.reviewer)
     except RegistryLoadError:
         return error_response(503, "Fact registry is unavailable.")
+    except FactSchemaVersionUnavailable as exc:
+        # No fallback: a rule compiled against an older base registry is refused until recompiled.
+        return _recompile(body.scheme_id, exc.rule_version, exc.registry_version)
     except UnsupportedRuleError:
         LOGGER.error("The stored scheme rule could not be evaluated.")
         return error_response(500, "Stored scheme rule is unsupported.")
@@ -714,7 +718,8 @@ def evaluate_scheme(
     responses={
         **NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES,
         409: {"model": ErrorResponse, "description":
-              "The latest revision is quarantined, awaiting officer approval, or rejected."},
+              "The latest revision is quarantined, awaiting officer approval, or rejected, or was compiled "
+              "against a fact registry version the current registry does not support."},
     },
     summary="Explain what would change the verdict, and which other approved schemes fit",
 )
@@ -735,6 +740,8 @@ def path_to_eligible_scheme(body: EvaluateRequest, request: Request) -> dict | J
             return error_response(404, "Scheme not found.")
         if stored["review_state"] != "approved":
             return _not_approved(stored["review_state"], stored["reviewer"])
+        if (refused := _unsupported_registry(database, stored, registry)) is not None:
+            return refused
         latest = {}
         for scheme in database.list_schemes(with_review=True):  # version descending per scheme
             latest.setdefault(scheme["scheme_id"], scheme)
@@ -761,7 +768,9 @@ def path_to_eligible_scheme(body: EvaluateRequest, request: Request) -> dict | J
     "/compare", response_model=dict[str, Any],
     responses={
         **NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES,
-        409: {"model": ErrorResponse, "description": "A requested revision is quarantined."},
+        409: {"model": ErrorResponse, "description":
+              "A requested revision is quarantined, or was compiled against a fact registry version the "
+              "current registry does not support."},
     },
     summary="Compare two stored revisions over the same applicants",
 )
@@ -785,6 +794,8 @@ def compare_schemes(body: CompareRequest, request: Request) -> dict | JSONRespon
             if scheme["review_state"] == "quarantined":
                 return error_response(
                     409, f"Scheme {ref.scheme_id} version {ref.version} is quarantined by the verifier.")
+            if (refused := _unsupported_registry(database, scheme, registry)) is not None:
+                return refused
             stored.append(scheme)
         rows, provenance_notes = _trusted_rows(body.rows, registry, body.evaluation_date.isoformat())
         result = compare(stored[0]["envelope"], stored[1]["envelope"], rows,
@@ -817,7 +828,9 @@ def compare_schemes(body: CompareRequest, request: Request) -> dict | JSONRespon
         **NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES,
         200: {"content": {"application/json": {}, "text/csv": {}},
               "description": "Flagged accounts as JSON, or as CSV when format=csv."},
-        409: {"model": ErrorResponse, "description": "A requested revision is quarantined."},
+        409: {"model": ErrorResponse, "description":
+              "A requested revision is quarantined, or was compiled against a fact registry version the "
+              "current registry does not support."},
         413: {"model": ErrorResponse, "description": f"Book is larger than {MAX_BOOK_BYTES} bytes."},
         415: {"model": ErrorResponse, "description": "Body is not text/csv (or application/json with mapping)."},
     },
@@ -940,6 +953,8 @@ def _run_batch(
                 return error_response(404, f"Scheme not found: {scheme_id} version {version}.")
             if scheme["review_state"] == "quarantined":
                 return error_response(409, f"Scheme {scheme_id} version {version} is quarantined by the verifier.")
+            if (refused := _unsupported_registry(database, scheme, registry)) is not None:
+                return refused
             stored.append(scheme)
         rows, provenance_notes = _trusted_rows(rows, registry, evaluation_date)
         options = {"evaluator": evaluate, "prepare": lambda batch: book_prepass(batch, registry)}
@@ -1164,6 +1179,26 @@ def _not_approved(review_state: str, reviewer: str | None) -> JSONResponse:
     return error_response(409, _not_approved_message(review_state, reviewer))
 
 
+def _recompile_message(scheme_id: str, rule_version: object, registry_version: str) -> str:
+    """For a rule compiled against a registry the current one cannot rebuild (e.g. "2" under "3")."""
+    return (f"Scheme {scheme_id} was compiled against fact registry version {rule_version}, "
+            f"which the current registry (version {registry_version}) does not support. Recompile the scheme.")
+
+
+def _recompile(scheme_id: str, rule_version: object, registry_version: str) -> JSONResponse:
+    return error_response(409, _recompile_message(scheme_id, rule_version, registry_version))
+
+
+def _unsupported_registry(database: Database, scheme: dict, registry: dict) -> JSONResponse | None:
+    """The 409 recompile response when the stored rule's registry snapshot cannot be rebuilt, else None."""
+    stamp = scheme["envelope"].get("fact_schema_version", registry["version"])
+    try:
+        database.registry_snapshot(stamp)
+    except RegistryVersionUnavailable:
+        return _recompile(scheme["scheme_id"], stamp, registry["version"])
+    return None
+
+
 @production_router.get(
     "/review/queue", response_model=list[ReviewQueueItem], responses=SERVICE_RESPONSES,
     summary="List revisions awaiting officer approval",
@@ -1247,7 +1282,9 @@ class DmnNotApproved(ErrorResponse):
     responses={
         200: {"content": {"application/xml": {}}, "description": "DMN 1.3 decision table."},
         **NOT_FOUND_RESPONSE, **SERVICE_RESPONSES,
-        409: {"model": DmnNotApproved, "description": "Revision is not officer-approved."},
+        409: {"model": DmnNotApproved, "description":
+              "Revision is not officer-approved, or was compiled against a fact registry version the "
+              "current registry does not support."},
         422: {"model": DmnRefusal, "description": "The rule cannot be expressed faithfully in DMN."},
     },
     summary="Export an approved revision as a DMN 1.3 decision table",
@@ -1267,7 +1304,12 @@ def export_dmn(request: Request, scheme_id: SchemeIdPath, version: VersionPath) 
                                  "review_state": state}, status_code=409)
         # The registry snapshot the rule was compiled with, as /evaluate uses: extension fields included.
         base = load_registry()
-        snapshot = database.registry_snapshot(stored["envelope"].get("fact_schema_version", base["version"]), base)
+        stamp = stored["envelope"].get("fact_schema_version", base["version"])
+        try:
+            snapshot = database.registry_snapshot(stamp, base)
+        except RegistryVersionUnavailable:
+            message = _recompile_message(scheme_id, stamp, database.effective_registry(base)["version"])
+            return JSONResponse({"error": message, "review_state": stored["review_state"]}, status_code=409)
         xml = to_dmn(stored["envelope"], snapshot, name=stored["name"])
     except InvalidSchemeRecordError:
         return error_response(422, "Scheme identifier is invalid.")

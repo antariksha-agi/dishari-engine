@@ -2,7 +2,7 @@
   "scheme_id": "gj_vahli_dikri",
   "version": 1,
   "source_hash": "sha256:39eb99aa3da6eb79404b41b34404abec25dddca93293a68e1e7fadb4dec1757c",
-  "fact_schema_version": "2",
+  "fact_schema_version": "3",
   "compiled_with": {
     "model": "openai/gpt-oss-120b",
     "prompt_version": "p4"

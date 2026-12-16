@@ -10,7 +10,7 @@
       "pattern": "^sha256:.+",
       "description": "SHA-256 of the normalised source text. The brief example uses a literal placeholder; verify the digest and source match before going live."
     },
-    "fact_schema_version": {"const": "2"},
+    "fact_schema_version": {"const": "3"},
     "compiled_with": {
       "type": "object",
       "properties": {"model": {"$ref": "#/$defs/text"}, "prompt_version": {"$ref": "#/$defs/text"}},
@@ -321,6 +321,37 @@
           }
         },
         {
+          "if": {"properties": {"field": {"$ref": "#/$defs/idField"}}},
+          "then": {
+            "properties": {
+              "value": {"anyOf": [{"$ref": "#/$defs/text"}, {"type": "array", "items": {"$ref": "#/$defs/text"}}]}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/productField"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [
+                  {"enum": ["KCC_CROP", "KCC_ALLIED"]},
+                  {"type": "array", "items": {"enum": ["KCC_CROP", "KCC_ALLIED"]}}
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/dateField"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [{"$ref": "#/$defs/date"}, {"type": "array", "items": {"$ref": "#/$defs/date"}}]
+              }
+            }
+          }
+        },
+        {
           "if": {"properties": {"field": {"$ref": "#/$defs/sectorField"}}},
           "then": {
             "properties": {
@@ -377,7 +408,10 @@
         {"$ref": "#/$defs/educationField"},
         {"$ref": "#/$defs/occupationField"},
         {"$ref": "#/$defs/enterpriseStatusField"},
-        {"$ref": "#/$defs/sectorField"}
+        {"$ref": "#/$defs/sectorField"},
+        {"$ref": "#/$defs/idField"},
+        {"$ref": "#/$defs/productField"},
+        {"$ref": "#/$defs/dateField"}
       ]
     },
     "numericField": {
@@ -393,10 +427,17 @@
         "annual_family_income",
         "annual_individual_income",
         "project_cost",
-        "loan_amount_requested"
+        "loan_amount_requested",
+        "sanctioned_limit_inr",
+        "drawing_power_inr",
+        "outstanding_inr",
+        "farmer_total_sanctioned_inr",
+        "farmer_product_count",
+        "parcel_borrower_count",
+        "group_total_sanctioned_inr"
       ]
     },
-    "decimalField": {"enum": ["marks_percent", "land_holding_acres"]},
+    "decimalField": {"enum": ["marks_percent", "land_holding_acres", "interest_rate_charged_pa"]},
     "disabilityField": {"enum": ["disability_percent"]},
     "booleanField": {
       "enum": [
@@ -406,6 +447,9 @@
         "has_savings_bank_account",
         "prior_govt_subsidy",
         "family_member_benefited",
+        "prompt_repayment",
+        "related_party",
+        "parcel_top_sanction",
         "holds.income_certificate",
         "holds.caste_certificate",
         "holds.domicile_certificate",
@@ -431,6 +475,9 @@
     "occupationField": {"enum": ["occupation", "parent_occupation"]},
     "enterpriseStatusField": {"enum": ["enterprise_status"]},
     "sectorField": {"enum": ["sector"]},
+    "idField": {"enum": ["person_key", "branch_id", "land_parcel_id", "borrower_group_id"]},
+    "productField": {"enum": ["product"]},
+    "dateField": {"enum": ["sanction_date"]},
     "educationLevel": {"enum": ["below_8", "class_8", "class_10", "class_12", "diploma", "ug", "pg", "phd"]}
   }
 }
