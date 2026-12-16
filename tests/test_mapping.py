@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from dishari import db, registry as registry_module
+from conftest import TEST_ADMIN_KEY
+from dishari import api, db, registry as registry_module
 from dishari.mapping import (
     MappingError, TemplateError, apply_template, load_keywords, read_sample, require_confirmed,
     suggest_mapping, validate_template,
@@ -18,7 +19,6 @@ from test_batch import post_book
 from test_prepass import DATE, kcc_client  # noqa: F401  live registry + KCC fields, v1 cap 3 lakh approved
 
 LAYOUTS = Path(__file__).resolve().parent / "fixtures" / "layouts"
-ADMIN_KEY = "synthetic-admin-key"
 KEYWORDS = load_keywords()
 
 
@@ -279,7 +279,7 @@ def test_init_db_adds_the_table_to_an_older_database(database):  # noqa: F811
 
 # ---- API ---------------------------------------------------------------------------------
 
-def save(client, body=None, key=ADMIN_KEY):
+def save(client, body=None, key=TEST_ADMIN_KEY):
     body = body or {"template": template(), "created_by": "Officer A",
                     "confirmed_columns": list(template()["files"][0]["columns"])}
     headers = {"X-Admin-Key": key} if key is not None else {}
@@ -287,9 +287,8 @@ def save(client, body=None, key=ADMIN_KEY):
 
 
 @pytest.fixture
-def mapped_client(kcc_client, monkeypatch):  # noqa: F811
-    monkeypatch.setenv("DISHARI_ADMIN_KEY", ADMIN_KEY)
-    return kcc_client
+def mapped_client(kcc_client):  # noqa: F811
+    return kcc_client  # conftest configures DISHARI_ADMIN_KEY for every test
 
 
 def test_suggest_reads_twenty_rows_stores_nothing_and_is_no_store(mapped_client):
@@ -330,22 +329,35 @@ def test_saving_needs_the_admin_key_and_a_confirmed_unambiguous_template(mapped_
 def test_save_mapping_is_503_without_a_configured_key_and_401_on_a_wrong_one(mapped_client, monkeypatch):
     monkeypatch.delenv("DISHARI_ADMIN_KEY")
     assert save(mapped_client).status_code == 503  # fail closed: no key configured, nobody saves
-    monkeypatch.setenv("DISHARI_ADMIN_KEY", ADMIN_KEY)
+    monkeypatch.setenv("DISHARI_ADMIN_KEY", TEST_ADMIN_KEY)
     assert save(mapped_client, key="wrong-key").status_code == 401
     assert save(mapped_client, key=None).status_code == 401
     assert mapped_client.get("/mappings").json() == []
     assert save(mapped_client).status_code == 201
 
 
-def test_suggest_and_batch_with_mapping_respect_the_body_size_limit(mapped_client, monkeypatch):
-    from dishari import api
-
+def test_suggest_and_batch_with_mapping_respect_the_body_size_limits(mapped_client, monkeypatch):
+    # BodySizeLimitMiddleware: /mappings/suggest gets the general cap, /batch?mapping= the book cap.
     assert save(mapped_client).status_code == 201
     body = bank_csv().encode()
-    monkeypatch.setattr(api, "MAX_BOOK_BYTES", len(body) - 1)
+    monkeypatch.setattr(api, "MAX_BODY_BYTES", len(body) - 1)
     response = mapped_client.post("/mappings/suggest", content=body, headers={"Content-Type": "text/csv"})
+    assert (response.status_code, response.json()) == (
+        413, {"error": f"Request body is larger than {len(body) - 1:,} bytes."})
+    assert post_book(mapped_client, bank_csv(), mapping="cbs-kcc").status_code == 200  # book cap is larger
+
+    monkeypatch.setattr(api, "MAX_BOOK_BYTES", len(body) - 1)
+    response = post_book(mapped_client, bank_csv(), mapping="cbs-kcc")
+    assert (response.status_code, response.json()) == (
+        413, {"error": f"Book is larger than {len(body) - 1:,} bytes."})
+
+
+def test_suggest_streamed_without_content_length_is_still_capped(mapped_client, monkeypatch):
+    body = bank_csv().encode()
+    monkeypatch.setattr(api, "MAX_BODY_BYTES", len(body) - 1)
+    response = mapped_client.post("/mappings/suggest", content=iter([body[:10], body[10:]]),
+                                  headers={"Content-Type": "text/csv"})
     assert response.status_code == 413
-    assert post_book(mapped_client, bank_csv(), mapping="cbs-kcc").status_code == 413
 
 
 def test_batch_with_mapping_gives_the_same_flags_as_the_canonical_book(mapped_client):
