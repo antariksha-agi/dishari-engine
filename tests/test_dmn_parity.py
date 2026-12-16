@@ -36,9 +36,8 @@ def test_parity_applicants_offline():
     assert [kind for _, kind, _ in found].count("exclusion") == 2
     for name, _, facts in found:
         dishari = evaluate(facts, envelope, parity.EVALUATION_DATE)["verdict"]
-        table = run_table(xml, parity.dmn_variables(facts, envelope, inputs))
-        expected = "not_eligible" if dishari == "insufficient_data" else dishari
-        assert table == expected, name
+        assert run_table(xml, parity.dmn_variables(facts, envelope, inputs)) == dishari, name
+    assert evaluate(dict(parity.APPLICANTS["C"]), envelope, parity.EVALUATION_DATE)["verdict"] == "insufficient_data"
 
 
 @pytest.mark.skipif(os.getenv("RUN_DMN_PARITY") != "1",
@@ -46,4 +45,4 @@ def test_parity_applicants_offline():
 def test_parity_against_camunda():
     summary = load_script().main()
     assert summary["mismatches"] == 0
-    assert summary["exact"] + summary["contract"] == summary["total"]
+    assert summary["exact"] == summary["total"]

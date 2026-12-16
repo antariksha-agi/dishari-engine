@@ -15,9 +15,8 @@ standard library. Steps:
   3. evaluate each through POST /engine-rest/decision-definition/key/{key}/evaluate and through
      Dishari's evaluate(), and write results/dmn_parity.csv.
 
-The table is two-valued: when a fact is missing, Dishari answers insufficient_data and the table
-answers not_eligible. That pair is reported as a "contract" match, not an exact one; any other
-difference is a mismatch. Exit status is 1 on any mismatch.
+The table is three-valued like Dishari: a missing fact is passed as null, and every verdict,
+insufficient_data included, must match exactly. Exit status is 1 on any mismatch.
 """
 
 import csv
@@ -162,17 +161,13 @@ def main(rule_path: Path = RULE_PATH, output: Path = OUTPUT) -> dict:
     key, inputs = table_inputs(xml)
     deploy(xml, f"{envelope.get('scheme_id', 'scheme')}.dmn")
 
-    rows, exact, contract = [], 0, 0
+    rows, exact = [], 0
     for name, kind, facts in applicants(envelope):
         dishari = evaluate(facts, envelope, EVALUATION_DATE)["verdict"]
         variables = dmn_variables(facts, envelope, inputs)
         engine = engine_verdict(key, variables)
-        if engine == dishari:
-            match, exact = "exact", exact + 1
-        elif dishari == "insufficient_data" and engine == "not_eligible":
-            match, contract = "contract (missing input)", contract + 1
-        else:
-            match = "MISMATCH"
+        match = "yes" if engine == dishari else "MISMATCH"
+        exact += engine == dishari
         rows.append({"applicant": name, "kind": kind, "facts": json.dumps(facts, sort_keys=True),
                      "dmn_inputs": json.dumps(variables, sort_keys=True), "dishari": dishari,
                      "engine": engine, "match": match})
@@ -182,13 +177,12 @@ def main(rule_path: Path = RULE_PATH, output: Path = OUTPUT) -> dict:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
-    mismatches = len(rows) - exact - contract
-    print(f"{exact}/{len(rows)} exact matches, {contract} contract matches (missing input), "
-          f"{mismatches} mismatches. Written to {output.relative_to(ROOT) if output.is_relative_to(ROOT) else output}")
+    mismatches = len(rows) - exact
+    print(f"{exact}/{len(rows)} verdicts match, {mismatches} mismatches. Written to {output.relative_to(ROOT) if output.is_relative_to(ROOT) else output}")
     for row in rows:
         if row["match"] == "MISMATCH":
             print(f"  MISMATCH {row['applicant']}: dishari={row['dishari']} engine={row['engine']}")
-    return {"total": len(rows), "exact": exact, "contract": contract, "mismatches": mismatches}
+    return {"total": len(rows), "exact": exact, "mismatches": mismatches}
 
 
 if __name__ == "__main__":

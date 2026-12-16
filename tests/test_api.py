@@ -257,7 +257,10 @@ def test_swagger_and_openapi_match_the_endpoint_contract(client):
         "/proof/head": "get",
         "/evaluations/{evaluation_id}/replay": "post",
     }
-    mapping_methods = {"/mappings": ["get", "post"], "/mappings/suggest": ["post"], "/mappings/{name}": ["get"]}
+    mapping_methods = {"/mappings": ["get", "post"], "/mappings/suggest": ["post"], "/mappings/{name}": ["get"],
+                       "/mappings/{name}/readiness": ["get"], "/readiness": ["post"],
+                       "/registry/proposals": ["get", "post"], "/registry/proposals/{seq}/approve": ["post"],
+                       "/registry/proposals/{seq}/reject": ["post"]}
     dmn_path = "/schemes/{scheme_id}/{version}/dmn"
     assert {path: list(operations) for path, operations in paths.items()} == {
         **{path: [method] for path, method in methods.items()}, **mapping_methods, dmn_path: ["get"],

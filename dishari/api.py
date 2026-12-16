@@ -29,20 +29,22 @@ from .compilation import CompilationAdapters, CompilationError, prepare_compilat
 from .db import (
     Database, DatabaseConfigurationError, DatabaseDeadlineError, DatabaseError,
     DuplicateMappingTemplateError, DuplicateReviewError, DuplicateSchemeVersionError, EvaluationNotFoundError,
-    FactsMismatchError, InvalidMappingTemplateError, InvalidReviewError, InvalidSchemeRecordError, RegistryChangedError,
+    FactsMismatchError, InvalidMappingTemplateError, InvalidRegistryExtensionError, InvalidReviewError,
+    InvalidSchemeRecordError, RegistryChangedError, RegistryExtensionConflictError, RegistryExtensionNotFoundError,
     SchemeNotApprovedError, SchemeNotFoundError, SchemeNotReviewableError,
 )
 from .dmn import DmnExportRefused, to_dmn
 from .evaluate import (
-    InvalidApplicantInput, UnsupportedRuleError, build_evaluator, parse_evaluation_date,
+    InvalidApplicantInput, UnsupportedRuleError, build_evaluator, build_pinned_evaluator, parse_evaluation_date,
 )
 from .mapping import (
-    MappingError, TemplateError, apply_template, load_keywords, read_sample, require_confirmed,
-    suggest_mapping, validate_template,
+    PRIMARY, MappingError, TemplateError, apply_template, load_keywords, read_sample, require_confirmed,
+    suggest_mapping, valid_role, validate_template,
 )
 from .prepass import book_prepass
 from .path import path_to_eligible
 from .provenance import InvalidProvenance, apply_provenance
+from .readiness import HeaderError, fields_from_header, fields_from_template, readiness
 from .registry import RegistryLoadError, load as load_registry
 
 
@@ -54,6 +56,17 @@ def _reject_computed_facts(registry: dict, facts_list: list) -> None:
             for name in facts:
                 if name in computed:
                     raise InvalidApplicantInput(f"Computed field cannot be supplied: {name}.")
+
+
+def _registries(database: Database) -> tuple[dict, Any]:
+    """(effective registry now, an evaluator that runs each rule against its own registry snapshot).
+
+    Facts, provenance, pre-pass and mapping use the effective registry; a rule compiled before an
+    extension was approved still evaluates exactly as it did. Raise RegistryLoadError.
+    """
+    base = load_registry()
+    latest = database.effective_registry(base)
+    return latest, build_pinned_evaluator(latest, lambda version: database.registry_snapshot(version, base))
 
 
 def _evaluate_trusted(evaluate, registry: dict, facts: dict, provenance: dict | None,
@@ -187,6 +200,27 @@ class RejectRequest(ApproveRequest):
     _reason = field_validator("reason")(_nonempty_text)
 
 
+class ExtensionProposalRequest(BaseModel):
+    """A new registry field. Unknown keys (computed_by, derived_from, allowed_values ...) are refused."""
+    name: StrictStr
+    type: StrictStr
+    unit: StrictStr | None = None
+    classification: StrictStr
+    label: StrictStr
+    definition: StrictStr
+    source_sentence: StrictStr
+    doc_id: StrictStr
+    proposed_by: StrictStr
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
+        "name": "fishing_boat_owner", "type": "boolean", "classification": "not_suggestible",
+        "label": "Owns a registered fishing boat",
+        "definition": "The applicant is the registered owner of a fishing boat.",
+        "source_sentence": "The applicant must own a registered fishing boat.",
+        "doc_id": "fis-01", "proposed_by": "Analyst R. Das",
+    }]})
+
+
 class ReplayRequest(BaseModel):
     facts: dict[str, Any]
     provenance: dict[str, Any] | None = None
@@ -197,14 +231,15 @@ class ReplayRequest(BaseModel):
 class SaveMappingRequest(BaseModel):
     template: dict[str, Any]
     created_by: StrictStr
-    confirmed_columns: list[StrictStr]
+    # {role: [column, ...]}: confirmed per file. A flat list is accepted for a single-file template only.
+    confirmed_columns: dict[StrictStr, list[StrictStr]] | list[StrictStr]
 
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
         "template": {"name": "cbs-v1", "source_system": "CBS export", "version": 1, "files": [{
             "role": "primary", "columns": {"ACCT_NO": "account_id", "DOB": "dob", "CUST_NAME": None},
             "transforms": {"dob": {"date_format": "DD-MM-YYYY"}}, "value_maps": {}}],
             "required_fields": ["account_id"]},
-        "created_by": "Officer A. Sen", "confirmed_columns": ["ACCT_NO", "DOB", "CUST_NAME"],
+        "created_by": "Officer A. Sen", "confirmed_columns": {"primary": ["ACCT_NO", "DOB", "CUST_NAME"]},
     }]})
 
     _created_by = field_validator("created_by")(_nonempty_text)
@@ -345,12 +380,17 @@ FIELD_ERRORS = {
     "rows": "rows must be a list of {id, facts} objects.",
     "provenance": "provenance must be a JSON object.",
     "template": "template must be a JSON object.",
+    **{key: f"{key} must be text." for key in (
+        "type", "classification", "label", "definition", "source_sentence", "doc_id", "proposed_by")},
+    "unit": "unit must be text or null.",
     "created_by": "created_by must be nonempty text.",
-    "confirmed_columns": "confirmed_columns must be a list of column names.",
+    "confirmed_columns": "confirmed_columns must be an object {role: [column, ...]} (or, for a single-file "
+                         "template, a list of column names).",
 }
 PATH_ERRORS = {
     "version": "version must be a positive integer.",
     "evaluation_id": "evaluation_id must be a positive integer.",
+    "seq": "seq must be a positive integer.",
 }
 QUERY_ERRORS = {
     "scheme_a": "scheme_a must be a scheme identifier.",
@@ -360,6 +400,7 @@ QUERY_ERRORS = {
     "evaluation_date": "evaluation_date must be a valid date in YYYY-MM-DD format.",
     "format": "format must be json or csv.",
     "mapping": "mapping must be a template name.",
+    "role": "role must be 1-32 lowercase letters, digits or '_', starting with a letter.",
 }
 MAX_BOOK_BYTES = 5 * 1024 * 1024
 MAX_BODY_BYTES = 1024 * 1024
@@ -447,9 +488,16 @@ def health() -> dict[str, bool]:
 
 
 @router.get("/registry", response_model=dict[str, Any], summary="Get the fact registry")
-def registry() -> JSONResponse:
-    """Return the complete shared registry JSON for building applicant forms and rules."""
+def registry(request: Request) -> JSONResponse:
+    """Return the effective registry: registry.json plus officer-approved extension fields.
+
+    "version" is the base version with no approved extensions, else "<base>.<n>" (and
+    "base_version" is added). Without a database, registry.json alone.
+    """
+    database = request.app.state.database
     try:
+        if database is not None:
+            return JSONResponse(database.effective_registry(load_registry()))
         return JSONResponse(load_registry())
     except RegistryLoadError as exc:
         LOGGER.error("%s", exc)
@@ -457,6 +505,8 @@ def registry() -> JSONResponse:
     except (ValueError, RecursionError):
         LOGGER.error("The fact registry file is invalid.")
         return error_response(500, "Fact registry file is invalid.")
+    except DatabaseError as exc:
+        return _database_error(exc)
 
 
 @development_router.post(
@@ -628,7 +678,7 @@ def evaluate_scheme(
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
-        registry = load_registry()
+        registry, evaluate = _registries(database)
         _reject_computed_facts(registry, [body.facts])
         stored = database.get_scheme(body.scheme_id, with_review=True)
         if stored is None:
@@ -636,7 +686,6 @@ def evaluate_scheme(
         if stored["review_state"] != "approved":
             return _not_approved(stored["review_state"], stored["reviewer"])
         evaluation_date = body.evaluation_date.isoformat()
-        evaluate = build_evaluator(registry)
         result = _evaluate_trusted(evaluate, registry, body.facts, body.provenance, stored["envelope"],
                                    evaluation_date)
         database.save_evaluation(body.scheme_id, stored["version"], evaluation_date, body.facts, result,
@@ -679,7 +728,7 @@ def path_to_eligible_scheme(body: EvaluateRequest, request: Request) -> dict | J
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
-        registry = load_registry()
+        registry, evaluate = _registries(database)
         _reject_computed_facts(registry, [body.facts])
         stored = database.get_scheme(body.scheme_id, with_review=True)
         if stored is None:
@@ -694,7 +743,7 @@ def path_to_eligible_scheme(body: EvaluateRequest, request: Request) -> dict | J
             if scheme["scheme_id"] != body.scheme_id and scheme["review_state"] == "approved"
         ]
         return path_to_eligible(body.facts, stored["envelope"], body.evaluation_date.isoformat(), registry,
-                                provenance=body.provenance, other_rules=other_rules)
+                                provenance=body.provenance, other_rules=other_rules, evaluator=evaluate)
     except InvalidSchemeRecordError:
         return error_response(422, "Scheme identifier is invalid.")
     except InvalidApplicantInput as exc:
@@ -726,7 +775,7 @@ def compare_schemes(body: CompareRequest, request: Request) -> dict | JSONRespon
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
-        registry = load_registry()
+        registry, evaluate = _registries(database)
         _reject_computed_facts(registry, [row.get("facts") for row in body.rows if isinstance(row, dict)])
         stored = []
         for ref in (body.scheme_a, body.scheme_b):
@@ -737,7 +786,6 @@ def compare_schemes(body: CompareRequest, request: Request) -> dict | JSONRespon
                 return error_response(
                     409, f"Scheme {ref.scheme_id} version {ref.version} is quarantined by the verifier.")
             stored.append(scheme)
-        evaluate = build_evaluator(registry)
         rows, provenance_notes = _trusted_rows(body.rows, registry, body.evaluation_date.isoformat())
         result = compare(stored[0]["envelope"], stored[1]["envelope"], rows,
                          body.evaluation_date.isoformat(), evaluator=evaluate,
@@ -771,13 +819,20 @@ def compare_schemes(body: CompareRequest, request: Request) -> dict | JSONRespon
               "description": "Flagged accounts as JSON, or as CSV when format=csv."},
         409: {"model": ErrorResponse, "description": "A requested revision is quarantined."},
         413: {"model": ErrorResponse, "description": f"Book is larger than {MAX_BOOK_BYTES} bytes."},
-        415: {"model": ErrorResponse, "description": "Body is not text/csv."},
+        415: {"model": ErrorResponse, "description": "Body is not text/csv (or application/json with mapping)."},
     },
     summary="Screen an exported loan book (CSV) against one or two stored revisions",
-    openapi_extra={"requestBody": {"required": True, "content": {"text/csv": {
-        "schema": {"type": "string"},
-        "example": "account_id,state_of_residence,annual_family_income\nACC-1,WB,200000\nACC-2,WB,\n",
-    }}}},
+    openapi_extra={"requestBody": {"required": True, "content": {
+        "text/csv": {
+            "schema": {"type": "string"},
+            "example": "account_id,state_of_residence,annual_family_income\nACC-1,WB,200000\nACC-2,WB,\n",
+        },
+        "application/json": {
+            "schema": {"type": "object", "required": ["files"], "additionalProperties": False,
+                       "properties": {"files": {"type": "object", "additionalProperties": {"type": "string"}}}},
+            "example": {"files": {"primary": "ACCT_NO,CUST_ID\n0001,C7\n", "customers": "CUST_ID,DOB\nC7,01-02-1980\n"}},
+        },
+    }}},
 )
 async def batch_book(
     request: Request,
@@ -793,6 +848,8 @@ async def batch_book(
 
     With mapping=<name>, the body is the bank's own export and the saved template turns it into that
     canonical book first; a cell that does not fit is a 422 naming its row and column, never its value.
+    A template that joins several files takes application/json {"files": {"<role>": "<csv text>"}}
+    instead, one CSV per file role; the whole body is under the same size cap as a CSV book.
 
     One revision: every not_eligible or insufficient_data account, with its clause. Two revisions:
     every account whose verdict flips. Book-level facts (e.g. a farmer's total across accounts) are
@@ -803,22 +860,50 @@ async def batch_book(
         return error_response(503, "Database is unavailable.")
     if (scheme_b is None) != (version_b is None):
         return error_response(422, "scheme_b and version_b must be given together.")
-    text = await _read_csv_body(request)
-    if isinstance(text, Response):
-        return text
+    if mapping is not None and _content_type(request) == "application/json":
+        files = await _read_files_body(request)
+    else:
+        files = await _read_csv_body(
+            request, "Content-Type must be text/csv." if mapping is None
+            else "Content-Type must be text/csv, or application/json with files.")
+        if not isinstance(files, Response):
+            files = {PRIMARY: files}
+    if isinstance(files, Response):
+        return files
     refs = [(scheme_a, version_a)] + ([(scheme_b, version_b)] if scheme_b is not None else [])
     # 10,000 rows of evaluation is CPU work: keep it off the event loop.
-    return await asyncio.to_thread(_run_batch, database, text, refs, evaluation_date, output_format, mapping)
+    return await asyncio.to_thread(_run_batch, database, files, refs, evaluation_date, output_format, mapping)
 
 
-async def _read_csv_body(request: Request) -> str | JSONResponse:
+def _content_type(request: Request) -> str:
+    return request.headers.get("content-type", "").split(";")[0].strip().lower()
+
+
+async def _read_files_body(request: Request) -> dict[str, str] | JSONResponse:
+    """{"files": {role: csv text}} from a JSON body, or the error response that rejects it.
+    Size is checked by BodySizeLimitMiddleware, as for a CSV book."""
+    message = 'Body must be a JSON object {"files": {"<role>": "<csv text>"}}.'
+    try:
+        body = json.loads(await request.body(), parse_constant=reject_non_json_constant)
+    except (UnicodeDecodeError, ValueError):
+        return error_response(422, message)
+    if not isinstance(body, dict) or set(body) != {"files"} or not isinstance(body["files"], dict) \
+            or not body["files"]:
+        return error_response(422, message)
+    files = body["files"]
+    if not all(valid_role(role) and isinstance(text, str) for role, text in files.items()):
+        return error_response(422, message + " Each role is 1-32 lowercase letters, digits or '_'.")
+    return {role: text.lstrip("\ufeff") for role, text in files.items()}
+
+
+async def _read_csv_body(request: Request, unsupported: str = "Content-Type must be text/csv.") -> str | JSONResponse:
     """The UTF-8 CSV body (BOM stripped), or the error response that rejects it.
 
     Size is not checked here: BodySizeLimitMiddleware refuses an oversized body with 413 before or
     while it is read (MAX_BOOK_BYTES for /batch, MAX_BODY_BYTES for every other route).
     """
-    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "text/csv":
-        return error_response(415, "Content-Type must be text/csv.")
+    if _content_type(request) != "text/csv":
+        return error_response(415, unsupported)
     try:
         return (await request.body()).decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -826,20 +911,21 @@ async def _read_csv_body(request: Request) -> str | JSONResponse:
 
 
 def _run_batch(
-    database: Database, text: str, refs: list[tuple[str, int]], evaluation_date: str, output_format: str,
-    mapping: str | None = None,
+    database: Database, files: dict[str, str], refs: list[tuple[str, int]], evaluation_date: str,
+    output_format: str, mapping: str | None = None,
 ) -> Response:
+    """files: {role: csv text}; without a mapping, only {"primary": the canonical book}."""
     two_rules = len(refs) == 2
-    applied = None
+    applied, text = None, files.get(PRIMARY, "")
     try:
         parse_evaluation_date(evaluation_date)
-        registry = load_registry()  # Once, for the pre-pass and the evaluator alike.
+        registry, evaluate = _registries(database)  # Once, for mapping, pre-pass and evaluator alike.
         if mapping is not None:
             stored_template = database.get_mapping_template(mapping)
             if stored_template is None:
                 return error_response(404, "Mapping template not found.")
             try:
-                applied = apply_template({"primary": text}, stored_template["json"], registry)
+                applied = apply_template(files, stored_template["json"], registry)
             except TemplateError:
                 return error_response(409, "Mapping template no longer fits the fact registry.")
             except MappingError as exc:
@@ -855,7 +941,6 @@ def _run_batch(
             if scheme["review_state"] == "quarantined":
                 return error_response(409, f"Scheme {scheme_id} version {version} is quarantined by the verifier.")
             stored.append(scheme)
-        evaluate = build_evaluator(registry)
         rows, provenance_notes = _trusted_rows(rows, registry, evaluation_date)
         options = {"evaluator": evaluate, "prepare": lambda batch: book_prepass(batch, registry)}
         if two_rules:
@@ -894,6 +979,8 @@ def _run_batch(
     if applied is not None:
         body["mapping"] = {"name": mapping, "version": stored_template["version"],
                            "unmapped_columns": applied.unmapped_columns}
+        if applied.joined:
+            body["mapping"]["joined_files"] = applied.joined
     return JSONResponse(body)
 
 
@@ -910,22 +997,34 @@ MAPPING_RESPONSES = {**VALIDATION_RESPONSES, **SERVICE_RESPONSES}
     openapi_extra={"requestBody": {"required": True, "content": {"text/csv": {
         "schema": {"type": "string"}, "example": "ACCT_NO,DOB,SANC_LMT\n0001,01-02-1980,\"1,20,000\"\n"}}}},
 )
-async def suggest_mapping_route(request: Request) -> Response:
+async def suggest_mapping_route(
+    request: Request,
+    role: Annotated[str, Query(description="Which file of a multi-file export this is: primary (accounts) "
+                                           "or the role of a file to join, e.g. customers.")] = PRIMARY,
+) -> Response:
     """Reads the header and the first 20 rows only, locally: no model, no network, nothing stored.
 
     Each column gets up to three ranked fields with reasons and a status (confident, ambiguous or
     unmapped), plus a draft template a human completes and confirms. Never echoes a cell value.
+    One file per call: for role=primary a draft template, for any other role a draft file to add.
     """
+    if not valid_role(role):
+        return error_response(422, QUERY_ERRORS["role"])
     text = await _read_csv_body(request)
     if isinstance(text, Response):
         return text
     try:
         header, rows = read_sample(text)
-        result = suggest_mapping(header, rows, load_registry(), load_keywords())
+        database = request.app.state.database
+        registry = load_registry() if database is None else await asyncio.to_thread(
+            database.effective_registry, load_registry())
+        result = suggest_mapping(header, rows, registry, load_keywords(), role=role)
     except TemplateError as exc:
         return error_response(422, str(exc))
     except (RegistryLoadError, OSError, ValueError):
         return error_response(503, "Fact registry or field keywords are unavailable.")
+    except DatabaseError as exc:
+        return _database_error(exc)
     return JSONResponse(result)
 
 
@@ -936,12 +1035,13 @@ async def suggest_mapping_route(request: Request) -> Response:
     summary="Save a human-confirmed mapping template (X-Admin-Key)",
 )
 def save_mapping(body: SaveMappingRequest, request: Request) -> dict | JSONResponse:
-    """Every column must be confirmed by a human and none may be ambiguous; dates need an explicit format."""
+    """Every column must be confirmed by a human and none may be ambiguous; dates need an explicit format.
+    confirmed_columns is {role: [column, ...]}; a flat list only for a single-file template."""
     database = request.app.state.database
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
-        validate_template(body.template, load_registry())
+        validate_template(body.template, database.effective_registry(load_registry()))
         require_confirmed(body.template, body.confirmed_columns)
         stored = database.save_mapping_template(body.template, created_by=body.created_by)
     except TemplateError as exc:
@@ -986,6 +1086,70 @@ def get_mapping(request: Request, name: Annotated[str, PathParameter(description
         return error_response(404, "Mapping template not found.")
     return {"name": stored["name"], "source_system": stored["source_system"], "version": stored["version"],
             "created_by": stored["created_by"], "created_at": stored["created_at"], "template": stored["json"]}
+
+
+
+# ---- readiness: which approved rules a bank's data can run, and what is missing ------------
+
+READINESS_RESPONSES = {**MAPPING_RESPONSES, 404: {"model": ErrorResponse, "description": "Not found."}}
+
+
+def _readiness(database: Database | None, available: set[str]) -> dict | JSONResponse:
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        # The effective registry: an approved extension field can block or unblock a scheme.
+        return readiness(available, database.list_schemes(with_review=True),
+                         database.effective_registry(load_registry()))
+    except RegistryLoadError:
+        return error_response(503, "Fact registry is unavailable.")
+    except DatabaseError as exc:
+        return _database_error(exc)
+
+
+@production_router.get(
+    "/mappings/{name}/readiness", response_model=dict[str, Any], responses=READINESS_RESPONSES,
+    summary="Which approved schemes a saved template's fields can run, and what the rest need",
+)
+def mapping_readiness(
+    request: Request, name: Annotated[str, PathParameter(description="Template name.")],
+) -> dict | JSONResponse:
+    """Read-only. Uses field names only: the fields mapped in every file of the template,
+    including booleans a membership list sets. Only schemes whose latest revision is approved."""
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        stored = database.get_mapping_template(name)
+    except InvalidMappingTemplateError:
+        return error_response(422, "Mapping template name is invalid.")
+    except DatabaseError as exc:
+        return _database_error(exc)
+    if stored is None:
+        return error_response(404, "Mapping template not found.")
+    return _readiness(database, fields_from_template(stored["json"]))
+
+
+@production_router.post(
+    "/readiness", response_model=dict[str, Any],
+    responses={**READINESS_RESPONSES, 413: {"model": ErrorResponse, "description": f"Body is larger than {MAX_BODY_BYTES} bytes."},
+               415: {"model": ErrorResponse, "description": "Body is not text/csv."}},
+    summary="Which approved schemes a canonical CSV header can run, and what the rest need",
+    openapi_extra={"requestBody": {"required": True, "content": {"text/csv": {
+        "schema": {"type": "string"}, "example": "account_id,person_key,sanctioned_limit_inr,dob\n"}}}},
+)
+async def header_readiness(request: Request) -> Response:
+    """Read-only. The body is the header line only; a body with data rows is refused (422)."""
+    text = await _read_csv_body(request)
+    if isinstance(text, Response):
+        return text
+    try:
+        available = fields_from_header(text)
+    except HeaderError as exc:
+        return error_response(422, str(exc))
+    result = await asyncio.to_thread(_readiness, request.app.state.database, available)
+    return result if isinstance(result, Response) else JSONResponse(result)
+
 
 
 def _not_approved_message(review_state: str, reviewer: str | None) -> str:
@@ -1101,7 +1265,10 @@ def export_dmn(request: Request, scheme_id: SchemeIdPath, version: VersionPath) 
             state = stored["review_state"]
             return JSONResponse({"error": _not_approved_message(state, stored["reviewer"]),
                                  "review_state": state}, status_code=409)
-        xml = to_dmn(stored["envelope"], load_registry(), name=stored["name"])
+        # The registry snapshot the rule was compiled with, as /evaluate uses: extension fields included.
+        base = load_registry()
+        snapshot = database.registry_snapshot(stored["envelope"].get("fact_schema_version", base["version"]), base)
+        xml = to_dmn(stored["envelope"], snapshot, name=stored["name"])
     except InvalidSchemeRecordError:
         return error_response(422, "Scheme identifier is invalid.")
     except DmnExportRefused as exc:
@@ -1113,6 +1280,78 @@ def export_dmn(request: Request, scheme_id: SchemeIdPath, version: VersionPath) 
     filename = re.sub(r"[^A-Za-z0-9_-]", "_", scheme_id) + f"-v{version}.dmn"
     return Response(xml, media_type="application/xml",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+# ---- registry extensions: officer-approved fields beyond contracts/registry.json -------------
+
+EXTENSION_RESPONSES = {
+    **VALIDATION_RESPONSES, **SERVICE_RESPONSES, **ADMIN_RESPONSES,
+    409: {"model": ErrorResponse, "description":
+          "The field name is already approved or awaiting a decision, or the proposal is decided."},
+}
+
+
+EXTENSION_NOT_FOUND = {404: {"model": ErrorResponse, "description": "Proposal not found."}}
+
+
+def _extension_call(request: Request, action) -> dict | list | JSONResponse:
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        return action(database)
+    except InvalidRegistryExtensionError as exc:
+        return error_response(422, str(exc))
+    except RegistryExtensionNotFoundError:
+        return error_response(404, "Registry extension proposal not found.")
+    except RegistryExtensionConflictError as exc:
+        return error_response(409, str(exc))
+    except RegistryLoadError:
+        return error_response(503, "Fact registry is unavailable.")
+    except DatabaseError as exc:
+        return _database_error(exc)
+
+
+@production_router.post(
+    "/registry/proposals", status_code=201, response_model=dict[str, Any], dependencies=ADMIN_ONLY,
+    responses=EXTENSION_RESPONSES, summary="Propose a new registry field (X-Admin-Key)",
+)
+def propose_extension(body: ExtensionProposalRequest, request: Request) -> dict | JSONResponse:
+    """Nothing changes until an officer approves. A base or approved name, a computed or derived
+    field, the classification "actionable", or a name ending in __source or __as_of is refused."""
+    return _extension_call(request, lambda database: database.propose_extension(body.model_dump()))
+
+
+@production_router.get(
+    "/registry/proposals", response_model=list[dict[str, Any]], responses=SERVICE_RESPONSES,
+    summary="List registry field proposals and their decisions",
+)
+def list_extensions(request: Request) -> list[dict] | JSONResponse:
+    return _extension_call(request, lambda database: database.list_extensions())
+
+
+ExtensionSeqPath = Annotated[int, PathParameter(gt=0, description="Proposal sequence number.")]
+
+
+@production_router.post(
+    "/registry/proposals/{seq}/approve", response_model=dict[str, Any], dependencies=ADMIN_ONLY,
+    responses={**EXTENSION_RESPONSES, **EXTENSION_NOT_FOUND}, summary="Approve a registry field (X-Admin-Key)",
+)
+def approve_extension(body: ApproveRequest, request: Request, seq: ExtensionSeqPath) -> dict | JSONResponse:
+    """Final. The field joins the effective registry and its version becomes "<base>.<n>". Rules
+    compiled earlier keep the snapshot they were compiled with."""
+    return _extension_call(request, lambda database: database.decide_extension(
+        seq, reviewer=body.reviewer, decision="approved"))
+
+
+@production_router.post(
+    "/registry/proposals/{seq}/reject", response_model=dict[str, Any], dependencies=ADMIN_ONLY,
+    responses={**EXTENSION_RESPONSES, **EXTENSION_NOT_FOUND}, summary="Reject a registry field (X-Admin-Key)",
+)
+def reject_extension(body: RejectRequest, request: Request, seq: ExtensionSeqPath) -> dict | JSONResponse:
+    """Final, with a reason. The name may be proposed again."""
+    return _extension_call(request, lambda database: database.decide_extension(
+        seq, reviewer=body.reviewer, decision="rejected", reason=body.reason))
 
 
 @production_router.get(
@@ -1153,7 +1392,8 @@ EvaluationIdPath = Annotated[int, PathParameter(gt=0, description="Stored evalua
     responses={
         **VALIDATION_RESPONSES, **SERVICE_RESPONSES,
         404: {"model": ErrorResponse, "description": "Evaluation not found."},
-        409: {"model": ErrorResponse, "description": "Facts do not match, or the registry version changed."},
+        409: {"model": ErrorResponse, "description":
+              "Facts do not match, or the decision's registry snapshot can no longer be rebuilt."},
     },
     summary="Replay a stored decision with its original facts",
 )
@@ -1252,6 +1492,8 @@ def create_app(
         # Use only known field names. Validation details can contain submitted values.
         for issue in exc.errors():
             location = issue.get("loc", ())
+            if len(location) > 2 and location[:2] == ("body", "confirmed_columns"):
+                location = location[:2]  # a union (per-file object or flat list): errors point inside it
             if len(location) == 2 and location[0] == "body" and location[1] in FIELD_ERRORS:
                 field = location[1]
                 message = f"{field} is required." if issue["type"] == "missing" else FIELD_ERRORS[field]
@@ -1292,7 +1534,7 @@ def create_app(
             # Keep exception messages and request data out of logs and API responses.
             LOGGER.error("Unexpected error while handling an API request.")
             response = error_response(500, "An unexpected server error occurred.")
-        if request.url.path in ("/evaluate", "/compare", "/batch", "/path-to-eligible") or request.url.path.startswith(
+        if request.url.path in ("/evaluate", "/compare", "/batch", "/path-to-eligible", "/readiness") or request.url.path.startswith(
                 ("/evaluations/", "/mappings")):
             response.headers["Cache-Control"] = "no-store"
         return response

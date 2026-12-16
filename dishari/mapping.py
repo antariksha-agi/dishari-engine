@@ -3,14 +3,23 @@
 Pure and deterministic: no network, clock, model or logging. Suggestions read column names and the
 *patterns* of up to SAMPLE_ROWS local values (is it a date? a whole number with Indian commas? a short
 code?). No suggestion, reason or error ever contains a cell value: errors name rows and columns only.
+The one exception is a join key that is on several rows of a one_to_one file: the error lists those
+keys (never other cells), since the bank must find and fix those rows.
 
 suggest_mapping() ranks up to three fields per column with reasons and a status:
   confident  the best field leads the next by at least AMBIGUOUS_GAP,
   ambiguous  a human must choose (close scores, or a loan amount whose name does not say which),
   unmapped   nothing scores at least MIN_SCORE.
 validate_template() checks a human-confirmed template against the registry; apply_template() turns
-an export into the canonical CSV that batch.parse_book() reads. "files" is a list so joins can follow;
-for now a template has exactly one file, role "primary".
+an export into the canonical CSV that batch.parse_book() reads.
+
+A template has one "primary" file (accounts, one row per account) and may join others onto it, each
+with its own columns, transforms and value maps: "joins": [{"file", "on": [primary_column,
+file_column], "kind": "one_to_one" | "membership", "field"?}]. Keys compare as trimmed text.
+
+A column may also map to "<field>__source" or "<field>__as_of", the provenance /batch reads, for any
+<field> /batch accepts them for. __source is an enum of the registry's sources (so a value map can
+translate a bank's codes); __as_of is a date and, like every date, needs an explicit date_format.
 """
 
 import csv
@@ -23,7 +32,8 @@ from math import isfinite
 from pathlib import Path
 from typing import NamedTuple
 
-from .batch import FALSE_TEXT, ID_COLUMN, TRUE_TEXT, column_types
+from .batch import FALSE_TEXT, ID_COLUMN, PROVENANCE_SUFFIXES, TRUE_TEXT, column_types
+from .registry import SOURCES
 
 KEYWORDS_PATH = Path(__file__).resolve().parents[1] / "contracts" / "field_keywords.json"
 
@@ -90,7 +100,8 @@ class MappingError(ValueError):
 
 class Applied(NamedTuple):
     csv: str
-    unmapped_columns: list[str]
+    unmapped_columns: list[str]  # the primary file's; join key columns are used, so not listed
+    joined: dict[str, dict] = {}  # per joined file: unmapped_columns, and unmatched_accounts (one_to_one)
 
 
 def load_keywords(path: Path = KEYWORDS_PATH) -> dict[str, list[str]]:
@@ -383,10 +394,16 @@ def _loan_rule(entry: dict, ranked: list[dict], profile: _Profile, tokens: list)
                             "drawing power or outstanding; a human must choose")
 
 
-def suggest_mapping(header: list[str], sample_rows: list[list[str]], registry: dict, keywords: dict) -> dict:
+def suggest_mapping(header: list[str], sample_rows: list[list[str]], registry: dict, keywords: dict,
+                    role: str = "primary") -> dict:
     """Per column: up to three ranked fields with reasons, and a status. Also a draft template whose
-    ambiguous columns hold their candidate list, so the draft cannot be saved until a human chooses."""
+    ambiguous columns hold their candidate list, so the draft cannot be saved until a human chooses.
+
+    For any other role the file is one to join onto the accounts: account_id is never suggested, and
+    the draft is that file's entry ("draft_file") for a template's files, which also needs a join."""
     fields = _fields(registry, keywords)
+    if role != PRIMARY:
+        fields = [field for field in fields if field.name != ID_COLUMN]
     by_name = {field.name: field for field in fields}
     rows = [list(row) + [""] * (len(header) - len(row)) for row in sample_rows[:SAMPLE_ROWS]]
     ranked_columns = []
@@ -430,7 +447,7 @@ def suggest_mapping(header: list[str], sample_rows: list[list[str]], registry: d
     entries = [entries[column] for column in header]
 
     warnings = []
-    if not any(entry["status"] != "unmapped" and entry["candidates"][0]["field"] == ID_COLUMN for entry in entries):
+    if role == PRIMARY and not any(entry["status"] != "unmapped" and entry["candidates"][0]["field"] == ID_COLUMN for entry in entries):
         warnings.append("No column was recognised as account_id: choose one.")
     columns, transforms = {}, {}
     for entry in entries:
@@ -447,11 +464,17 @@ def suggest_mapping(header: list[str], sample_rows: list[list[str]], registry: d
             columns[entry["column"]] = [item["field"] for item in entry["candidates"]]
         else:
             columns[entry["column"]] = None
-    draft = {"name": None, "source_system": None, "version": 1,
-             "files": [{"role": "primary", "columns": columns, "transforms": transforms, "value_maps": {}}],
-             "required_fields": [ID_COLUMN]}
-    return {"columns": entries, "warnings": warnings, "draft_template": draft,
-            "thresholds": {"min_score": MIN_SCORE, "ambiguous_gap": AMBIGUOUS_GAP}}
+    draft_file = {"role": role, "columns": columns, "transforms": transforms, "value_maps": {}}
+    result = {"role": role, "columns": entries, "warnings": warnings,
+              "thresholds": {"min_score": MIN_SCORE, "ambiguous_gap": AMBIGUOUS_GAP}}
+    if role == PRIMARY:
+        result["draft_template"] = {"name": None, "source_system": None, "version": 1,
+                                    "files": [draft_file], "required_fields": [ID_COLUMN]}
+    else:
+        result["draft_file"] = draft_file
+        warnings.append(f"Add file {role} to a template's files with a join (one_to_one or membership) "
+                        "naming the key column it shares with the primary file.")
+    return result
 
 
 def read_sample(text: str, limit: int = SAMPLE_ROWS) -> tuple[list[str], list[list[str]]]:
@@ -489,13 +512,50 @@ def _check_header(header: list[str]) -> None:
 # ---- templates ---------------------------------------------------------------------------
 
 TEMPLATE_KEYS = ("name", "source_system", "version", "files", "required_fields")
+OPTIONAL_TEMPLATE_KEYS = ("joins",)
 FILE_KEYS = ("role", "columns", "transforms", "value_maps")
 TRANSFORM_KEYS = {"date": {"date_format"}, "integer": {"number_format", "multiplier"},
                   "decimal": {"number_format", "multiplier"}, "boolean": {"true_values", "false_values"}}
+PRIMARY = "primary"
+# one_to_one: the other file has one row per key; its fields are copied onto every account with that key.
+# membership: the other file lists keys; the join's boolean field is true for those accounts, else false.
+# Nothing else: several rows per account would need folding, and group totals are the book pre-pass's job.
+JOIN_KINDS = ("one_to_one", "membership")
+JOIN_KEYS = frozenset({"file", "on", "kind", "field"})
+_ROLE = re.compile(r"[a-z][a-z0-9_]{0,31}")
+
+
+def valid_role(role: object) -> bool:
+    return isinstance(role, str) and _ROLE.fullmatch(role) is not None
+
+
+def _at(role: str, message: str) -> str:
+    """Messages about the primary file read as before; others name their file first."""
+    return message if role == PRIMARY else f"File {role}: {message}"
 
 
 def _types(registry: dict) -> dict[str, dict]:
-    return {ID_COLUMN: ACCOUNT_FIELD, **column_types(registry)}
+    """Every name a template may map to: account_id, fact columns, and their provenance columns."""
+    columns = column_types(registry)
+    types = {ID_COLUMN: ACCOUNT_FIELD, **columns}
+    for name, metadata in columns.items():
+        for suffix, kind in PROVENANCE_SUFFIXES.items():
+            if name + suffix not in types:  # as parse_book: a registered name is a fact, not provenance
+                types[name + suffix] = _provenance_type(name, metadata, kind)
+    return types
+
+
+def _provenance_type(name: str, metadata: dict, kind: str) -> dict:
+    label = metadata.get("label", name)
+    if kind == "source":
+        return {"type": "enum", "allowed_values": list(SOURCES), "classification": "provenance",
+                "label": f"Source of {label}", "provenance_of": name}
+    return {"type": "date", "format": "date", "classification": "provenance",
+            "label": f"{label}: as of", "provenance_of": name}
+
+
+def _engine_derived(metadata: dict) -> bool:
+    return "computed_by" in metadata or "derived_from" in metadata or metadata.get("applicant_supplied") is False
 
 
 def validate_template(template: object, registry: dict) -> None:
@@ -506,7 +566,7 @@ def validate_template(template: object, registry: dict) -> None:
         if key not in template:
             raise TemplateError(f"Template is missing {key}.")
     for key in template:
-        if key not in TEMPLATE_KEYS:
+        if key not in TEMPLATE_KEYS and key not in OPTIONAL_TEMPLATE_KEYS:
             raise TemplateError(f"Unknown template key: {key}.")
     if not isinstance(template["name"], str) or not _TEMPLATE_NAME.fullmatch(template["name"]):
         raise TemplateError("name must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit.")
@@ -516,69 +576,53 @@ def validate_template(template: object, registry: dict) -> None:
     version = template["version"]
     if type(version) is not int or version < 1:
         raise TemplateError("version must be a positive integer.")
+
     files = template["files"]
     if not isinstance(files, list) or not files:
         raise TemplateError("files must be a nonempty list.")
-    if len(files) != 1:
-        raise TemplateError("A template has exactly one file for now (role primary); joins come later.")
-    spec = files[0]
-    if not isinstance(spec, dict):
-        raise TemplateError("Each file must be a JSON object.")
-    for key in spec:
-        if key not in FILE_KEYS:
-            raise TemplateError(f"Unknown file key: {key}.")
-    if spec.get("role") != "primary":
-        raise TemplateError("The file's role must be primary.")
-    columns = spec.get("columns")
-    if not isinstance(columns, dict) or not columns:
-        raise TemplateError("columns must map at least one bank column.")
+    specs: dict[str, dict] = {}
+    for spec in files:
+        if not isinstance(spec, dict):
+            raise TemplateError("Each file must be a JSON object.")
+        for key in spec:
+            if key not in FILE_KEYS:
+                raise TemplateError(f"Unknown file key: {key}.")
+        role = spec.get("role")
+        if not valid_role(role):
+            raise TemplateError("Each file's role must be 1-32 lowercase letters, digits or '_', starting with a letter.")
+        if role in specs:
+            raise TemplateError(f"File role appears more than once: {role}.")
+        columns = spec.get("columns")
+        if not isinstance(columns, dict) or not columns:
+            raise TemplateError(_at(role, "columns must map at least one bank column."))
+        for column in columns:
+            if not column.strip() or column != column.strip():
+                raise TemplateError(_at(role, "Bank column names must be nonempty and trimmed."))
+        specs[role] = spec
+    if PRIMARY not in specs:
+        raise TemplateError("One file must have role primary: the accounts, one row per account.")
+    joins = _validate_joins(template.get("joins", []), specs)
 
     types, mapped = _types(registry), {}
-    for column, field in columns.items():
-        if not column.strip() or column != column.strip():
-            raise TemplateError("Bank column names must be nonempty and trimmed.")
-        if isinstance(field, (list, dict)):
-            raise TemplateError(f"Column {column} is ambiguous: choose one field or null.")
-        if field is None:
+    for role, spec in specs.items():
+        _validate_file(role, spec, types, mapped)
+    if mapped.get(ID_COLUMN) != PRIMARY:
+        raise TemplateError("Exactly one column must map to account_id.")
+    for role, join in joins.items():
+        if join["kind"] != "membership":
             continue
+        if any(owner == role for owner in mapped.values()):
+            raise TemplateError(f"File {role} is a membership list: it sets only its join field; map its columns to null.")
+        field = join["field"]
         if not isinstance(field, str) or field not in types:
-            raise TemplateError(f"Column {column} maps to an unknown field.")
-        metadata = types[field]
-        if "computed_by" in metadata or "derived_from" in metadata or metadata.get("applicant_supplied") is False:
-            raise TemplateError(f"Field {field} is derived by the engine and cannot be mapped.")
+            raise TemplateError(f"Join on {role} sets an unknown field.")
+        if _engine_derived(types[field]):
+            raise TemplateError(f"Field {field} is derived by the engine and cannot be joined.")
+        if types[field]["type"] != "boolean":
+            raise TemplateError(f"Join on {role} sets {field}, which is not a boolean field.")
         if field in mapped:
             raise TemplateError(f"Field {field} is mapped from more than one column.")
-        mapped[field] = column
-    if ID_COLUMN not in mapped:
-        raise TemplateError("Exactly one column must map to account_id.")
-
-    transforms = spec.get("transforms", {})
-    if not isinstance(transforms, dict):
-        raise TemplateError("transforms must be a JSON object.")
-    for field, transform in transforms.items():
-        if field not in mapped or field == ID_COLUMN:
-            raise TemplateError(f"Transform for {field}, which no column maps to.")
-        kind = types[field]["type"]
-        if not isinstance(transform, dict) or not set(transform) <= TRANSFORM_KEYS.get(kind, set()):
-            raise TemplateError(f"Transform for {field} has keys its type ({kind}) does not take.")
-        _check_transform(field, transform)
-    for field in mapped:
-        if types[field]["type"] == "date" and transforms.get(field, {}).get("date_format") is None:
-            raise TemplateError(f"Field {field} needs an explicit date_format "
-                                f"({', '.join(DATE_FORMATS)}); it is never guessed.")
-
-    value_maps = spec.get("value_maps", {})
-    if not isinstance(value_maps, dict):
-        raise TemplateError("value_maps must be a JSON object.")
-    for field, codes in value_maps.items():
-        if field not in mapped or types[field]["type"] != "enum":
-            raise TemplateError(f"Value map for {field}, which is not a mapped enum field.")
-        if not isinstance(codes, dict) or not codes:
-            raise TemplateError(f"Value map for {field} must map codes to registry values.")
-        allowed = types[field]["allowed_values"]
-        for code, value in codes.items():
-            if not code.strip() or value not in allowed:
-                raise TemplateError(f"Value map for {field} has a code that is blank or a target not in the registry.")
+        mapped[field] = role
 
     required = template["required_fields"]
     if not isinstance(required, list) or not all(isinstance(field, str) for field in required) \
@@ -587,6 +631,86 @@ def validate_template(template: object, registry: dict) -> None:
     for field in required:
         if field not in mapped:
             raise TemplateError(f"Required field {field} is not mapped from any column.")
+
+
+def _validate_joins(joins: object, specs: dict[str, dict]) -> dict[str, dict]:
+    """{role: join}: every file but primary is joined exactly once, onto primary."""
+    if not isinstance(joins, list):
+        raise TemplateError("joins must be a list.")
+    by_file: dict[str, dict] = {}
+    for join in joins:
+        if not isinstance(join, dict) or not set(join) <= JOIN_KEYS or not {"file", "on", "kind"} <= set(join):
+            raise TemplateError("Each join must be an object with file, on and kind (and field for membership).")
+        if join["kind"] not in JOIN_KINDS:
+            raise TemplateError("Join kind must be one_to_one or membership. A file with several rows per "
+                                "account is not joined: group totals come from the book pre-pass.")
+        role = join["file"]
+        if role == PRIMARY or not isinstance(role, str) or role not in specs:
+            raise TemplateError("Each join's file must name a file of the template other than primary.")
+        if role in by_file:
+            raise TemplateError(f"File {role} is joined more than once.")
+        on = join["on"]
+        if not (isinstance(on, list) and len(on) == 2 and all(isinstance(column, str) for column in on)):
+            raise TemplateError(f"Join on {role}: on must be [primary_column, file_column].")
+        if on[0] not in specs[PRIMARY]["columns"]:
+            raise TemplateError(f"Join on {role}: column {on[0]} is not listed in the primary file's columns.")
+        if on[1] not in specs[role]["columns"]:
+            raise TemplateError(f"Join on {role}: column {on[1]} is not listed in file {role}'s columns.")
+        if (join["kind"] == "membership") != ("field" in join):
+            raise TemplateError(f"Join on {role}: a membership join names its boolean field; a one_to_one join does not.")
+        by_file[role] = join
+    for role in specs:
+        if role != PRIMARY and role not in by_file:
+            raise TemplateError(f"File {role} has no join: say how it attaches to the accounts.")
+    return by_file
+
+
+def _validate_file(role: str, spec: dict, types: dict, mapped: dict) -> None:
+    """One file's columns, transforms and value maps. mapped: {field: role}, filled in across files."""
+    own = set()
+    for column, field in spec["columns"].items():
+        if isinstance(field, (list, dict)):
+            raise TemplateError(_at(role, f"Column {column} is ambiguous: choose one field or null."))
+        if field is None:
+            continue
+        if not isinstance(field, str) or field not in types:
+            raise TemplateError(_at(role, f"Column {column} maps to an unknown field."))
+        if _engine_derived(types[field]):
+            raise TemplateError(_at(role, f"Field {field} is derived by the engine and cannot be mapped."))
+        if field == ID_COLUMN and role != PRIMARY:
+            raise TemplateError(_at(role, "account_id comes from the primary file only."))
+        if field in mapped:
+            raise TemplateError(_at(role, f"Field {field} is mapped from more than one column."))
+        mapped[field] = role
+        own.add(field)
+
+    transforms = spec.get("transforms", {})
+    if not isinstance(transforms, dict):
+        raise TemplateError(_at(role, "transforms must be a JSON object."))
+    for field, transform in transforms.items():
+        if field not in own or field == ID_COLUMN:
+            raise TemplateError(_at(role, f"Transform for {field}, which no column maps to."))
+        kind = types[field]["type"]
+        if not isinstance(transform, dict) or not set(transform) <= TRANSFORM_KEYS.get(kind, set()):
+            raise TemplateError(_at(role, f"Transform for {field} has keys its type ({kind}) does not take."))
+        _check_transform(field, transform)
+    for field in own:
+        if types[field]["type"] == "date" and transforms.get(field, {}).get("date_format") is None:
+            raise TemplateError(_at(role, f"Field {field} needs an explicit date_format "
+                                          f"({', '.join(DATE_FORMATS)}); it is never guessed."))
+
+    value_maps = spec.get("value_maps", {})
+    if not isinstance(value_maps, dict):
+        raise TemplateError(_at(role, "value_maps must be a JSON object."))
+    for field, codes in value_maps.items():
+        if field not in own or types[field]["type"] != "enum":
+            raise TemplateError(_at(role, f"Value map for {field}, which is not a mapped enum field."))
+        if not isinstance(codes, dict) or not codes:
+            raise TemplateError(_at(role, f"Value map for {field} must map codes to registry values."))
+        allowed = types[field]["allowed_values"]
+        for code, value in codes.items():
+            if not code.strip() or value not in allowed:
+                raise TemplateError(_at(role, f"Value map for {field} has a code that is blank or a target not in the registry."))
 
 
 def _check_transform(field: str, transform: dict) -> None:
@@ -609,12 +733,33 @@ def _check_transform(field: str, transform: dict) -> None:
             raise TemplateError(f"true_values and false_values for {field} overlap.")
 
 
-def require_confirmed(template: dict, confirmed_columns: list[str]) -> None:
-    """Every column decision (a field or null) must have been confirmed by a human."""
-    confirmed = set(confirmed_columns)
-    for column in template["files"][0]["columns"]:
-        if column not in confirmed:
-            raise TemplateError(f"Column {column} is not confirmed: a human must confirm every mapping.")
+def require_confirmed(template: dict, confirmed_columns: dict[str, list[str]] | list[str]) -> None:
+    """Every column decision (a field or null), in every file, must have been confirmed by a human.
+
+    confirmed_columns is {role: [column, ...]}: a column is confirmed only in the file whose role lists
+    it, so "AMT" confirmed in one file leaves an "AMT" in another unconfirmed. A flat list is still
+    accepted for a single-file template, as the primary file's columns.
+    """
+    roles = [spec["role"] for spec in template["files"]]
+    if isinstance(confirmed_columns, list):
+        if roles != [PRIMARY]:
+            raise TemplateError("This template has several files: confirmed_columns must be an object "
+                                "{role: [column, ...]} naming each file's confirmed columns.")
+        confirmed_columns = {PRIMARY: confirmed_columns}
+    if not isinstance(confirmed_columns, dict) or not all(
+            isinstance(columns, list) and all(isinstance(column, str) for column in columns)
+            for columns in confirmed_columns.values()):
+        raise TemplateError("confirmed_columns must be an object {role: [column, ...]}.")
+    for role in confirmed_columns:
+        if role not in roles:
+            raise TemplateError(f"confirmed_columns names {role}, which is not a file role of the template."
+                                if valid_role(role) else "confirmed_columns names a role the template does not have.")
+    for spec in template["files"]:
+        confirmed = set(confirmed_columns.get(spec["role"], ()))
+        for column in spec["columns"]:
+            if column not in confirmed:
+                raise TemplateError(_at(spec["role"], f"Column {column} is not confirmed: "
+                                                      "a human must confirm every mapping."))
 
 
 # ---- applying ----------------------------------------------------------------------------
@@ -668,69 +813,159 @@ def _convert(cell: str, field: str, kind: str, transform: dict, codes: dict, all
     return cell
 
 
-def apply_template(files_by_role: dict[str, str], template: dict, registry: dict) -> Applied:
-    """Turn a bank export into canonical CSV (account_id first, registry field names, ISO dates,
-    plain numbers, true/false, registry enum values). Keys stay text, so leading zeros survive.
+class _Parsed(NamedTuple):
+    header: list[str]
+    position: dict[str, int]
+    records: list[tuple[int, list[str]]]  # data rows only, with their file row numbers
 
-    Raises TemplateError if the template does not fit the registry, MappingError listing every bad
-    cell (row and column, never the value) otherwise. Blank cells stay blank: missing, never zero.
-    """
-    validate_template(template, registry)
-    spec = template["files"][0]
-    text = files_by_role.get(spec["role"])
-    if text is None:
-        raise MappingError([f"No file was given for role {spec['role']}."])
+
+def _parse(text: str, role: str) -> _Parsed:
     try:
         records = list(csv.reader(io.StringIO(text.lstrip("﻿"), newline=""), strict=True))
     except csv.Error:
-        raise MappingError(["Export is not valid CSV."]) from None
+        raise MappingError([_at(role, "Export is not valid CSV.")]) from None
     records = [(number, record) for number, record in enumerate(records, start=1)
                if any(cell.strip() for cell in record)]
     if not records:
-        raise MappingError(["Export is empty: the first row must be a header."])
-    _, header = records[0]
-    header = [cell.strip() for cell in header]
+        raise MappingError([_at(role, "Export is empty: the first row must be a header.")])
+    header = [cell.strip() for cell in records[0][1]]
     try:
         _check_header(header)
     except TemplateError as exc:
-        raise MappingError([str(exc)]) from None
-    position = {name: index for index, name in enumerate(header)}
+        raise MappingError([_at(role, str(exc))]) from None
+    return _Parsed(header, {name: index for index, name in enumerate(header)}, records[1:])
 
-    columns, types = spec["columns"], _types(registry)
-    required = {ID_COLUMN, *template["required_fields"]}
-    errors = [f"Required field {field} has no column: column {column} is not in the export."
-              for column, field in columns.items() if field in required and column not in position]
-    if errors:
-        raise MappingError(errors)
-    mapped = [(column, field) for column, field in columns.items() if field is not None and column in position]
-    mapped.sort(key=lambda pair: pair[1] != ID_COLUMN)  # account_id first, then template order
-    unmapped = [name for name in header if columns.get(name) is None]
 
+def _convert_file(role: str, spec: dict, parsed: _Parsed, types: dict, errors: list[str]) -> list[tuple[int, list[str], dict]]:
+    """[(row number, record, {field: canonical text})]; bad cells become errors and blank text."""
     transforms, value_maps = spec.get("transforms", {}), spec.get("value_maps", {})
-    out = io.StringIO(newline="")
-    writer = csv.writer(out)
-    writer.writerow([field for _, field in mapped])
-    for number, record in records[1:]:
-        if len(record) != len(header):
-            errors.append(f"Row {number} has {len(record)} cells; the header has {len(header)}.")
+    mapped = [(column, field) for column, field in spec["columns"].items()
+              if field is not None and column in parsed.position]
+    rows = []
+    for number, record in parsed.records:
+        if len(record) != len(parsed.header):
+            errors.append(_at(role, f"Row {number} has {len(record)} cells; the header has {len(parsed.header)}."))
             continue
-        line = []
+        values = {}
         for column, field in mapped:
-            cell = record[position[column]].strip()
+            cell = record[parsed.position[column]].strip()
             if not cell or field == ID_COLUMN:
-                line.append(cell)
+                values[field] = cell
                 continue
             metadata = types[field]
             try:
-                line.append(_convert(cell, field, metadata["type"], transforms.get(field, {}),
-                                     value_maps.get(field, {}), metadata.get("allowed_values", []),
-                                     number, column))
+                values[field] = _convert(cell, field, metadata["type"], transforms.get(field, {}),
+                                         value_maps.get(field, {}), metadata.get("allowed_values", []),
+                                         number, column)
             except ValueError as exc:
-                errors.append(str(exc))
-                line.append("")
+                errors.append(_at(role, str(exc)))
+                values[field] = ""
+        rows.append((number, record, values))
+    return rows
+
+
+def _keys(role: str, column: str, parsed: _Parsed, rows: list, errors: list[str]) -> list[tuple[str, dict]]:
+    """(trimmed key text, values) per row of a joined file. Keys stay text: leading zeros count."""
+    keyed = []
+    for number, record, values in rows:
+        key = record[parsed.position[column]].strip()
+        if not key:
+            errors.append(_at(role, f"Row {number}: join column {column} is empty."))
+            continue
+        keyed.append((key, values))
+    return keyed
+
+
+def apply_template(files_by_role: dict[str, str], template: dict, registry: dict) -> Applied:
+    """Turn a bank's export files into one canonical CSV (account_id first, registry field names, ISO
+    dates, plain numbers, true/false, registry enum values). Keys stay text, so leading zeros survive.
+
+    The primary file gives one row per account, in file order. Each joined file adds columns:
+    one_to_one copies its row's fields onto every account with that key; membership sets its boolean
+    field true for listed keys and false for the rest. An account whose key has no row (or a blank key)
+    keeps those facts blank, so they are missing (insufficient_data), and the account stays in the book.
+
+    Raises TemplateError if the template does not fit the registry, MappingError listing every bad
+    cell (row and column, never the value) otherwise. A one_to_one file with a key on several rows is
+    an error that lists those keys, the only cell text an error carries: a row is never picked.
+    """
+    validate_template(template, registry)
+    specs = {spec["role"]: spec for spec in template["files"]}
+    joins = template.get("joins", [])
+    errors = [f"No file role {role} in the template." for role in files_by_role if role not in specs]
+    errors += [f"No file was given for role {role}." for role in specs if files_by_role.get(role) is None]
+    if errors:
+        raise MappingError(errors)
+    parsed = {role: _parse(files_by_role[role], role) for role in specs}
+
+    types = _types(registry)
+    required = {ID_COLUMN, *template["required_fields"]}
+    for role, spec in specs.items():
+        errors += [_at(role, f"Required field {field} has no column: column {column} is not in the export.")
+                   for column, field in spec["columns"].items()
+                   if field in required and column not in parsed[role].position]
+    for join in joins:
+        for role, column in ((PRIMARY, join["on"][0]), (join["file"], join["on"][1])):
+            if column not in parsed[role].position:
+                errors.append(_at(role, f"Join column {column} is not in the export."))
+    if errors:
+        raise MappingError(errors)
+
+    converted = {role: _convert_file(role, spec, parsed[role], types, errors) for role, spec in specs.items()}
+    primary = specs[PRIMARY]
+    fields = [field for column, field in primary["columns"].items()
+              if field is not None and column in parsed[PRIMARY].position]
+    fields.sort(key=lambda field: field != ID_COLUMN)  # account_id first, then template order
+
+    attach, report = [], {}
+    for join in joins:
+        role, (primary_column, column) = join["file"], join["on"]
+        keyed = _keys(role, column, parsed[role], converted[role], errors)
+        if join["kind"] == "membership":
+            attach.append((primary_column, [join["field"]], None, {key for key, _ in keyed}))
+        else:
+            index, duplicates = {}, []
+            for key, values in keyed:
+                if key in index:
+                    if key not in duplicates:
+                        duplicates.append(key)
+                    continue
+                index[key] = values
+            if duplicates:
+                shown = duplicates[:MAX_ERRORS] + ([f"and {len(duplicates) - MAX_ERRORS} more"]
+                                                   if len(duplicates) > MAX_ERRORS else [])
+                errors.append(_at(role, f"Join column {column} must name each key once; these keys are on "
+                                        f"more than one row: {', '.join(shown)}. No row was picked."))
+            joined = [field for name, field in specs[role]["columns"].items()
+                      if field is not None and name in parsed[role].position]
+            attach.append((primary_column, joined, index, None))
+        used = {column}
+        report[role] = {"unmapped_columns": [name for name in parsed[role].header
+                                             if specs[role]["columns"].get(name) is None and name not in used]}
+        if join["kind"] == "one_to_one":
+            report[role]["unmatched_accounts"] = 0
+
+    out = io.StringIO(newline="")
+    writer = csv.writer(out)
+    writer.writerow(fields + [field for _, joined, _, _ in attach for field in joined])
+    position = parsed[PRIMARY].position
+    for _, record, values in converted[PRIMARY]:
+        line = [values[field] for field in fields]
+        for (primary_column, joined, index, members), join in zip(attach, joins):
+            key = record[position[primary_column]].strip()
+            if members is not None:
+                line.append(("true" if key in members else "false") if key else "")
+                continue
+            found = index.get(key) if key else None
+            if found is None:
+                report[join["file"]]["unmatched_accounts"] += 1
+            line += [(found or {}).get(field, "") for field in joined]
         writer.writerow(line)
     if errors:
         if len(errors) > MAX_ERRORS:
             errors = errors[:MAX_ERRORS] + [f"... and {len(errors) - MAX_ERRORS} more errors."]
         raise MappingError(errors)
-    return Applied(out.getvalue(), unmapped)
+    join_columns = {join["on"][0] for join in joins}
+    unmapped = [name for name in parsed[PRIMARY].header
+                if primary["columns"].get(name) is None and name not in join_columns]
+    return Applied(out.getvalue(), unmapped, report)

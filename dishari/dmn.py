@@ -2,19 +2,24 @@
 
 to_dmn(envelope, registry) returns DMN 1.3 XML text: one decision, one decision table with hit
 policy FIRST, one input column per field the rule uses (typed from the registry), an output
-"verdict" (eligible / not_eligible) and an annotation column holding each row's source clauses.
+"verdict" (eligible / not_eligible / insufficient_data) and an annotation column holding each
+row's source clauses.
 
-Rows, in order:
-  1. exclusion rows: a negated leaf directly under the top-level `all` fires not_eligible on its
-     own, as Dishari does even when other facts are missing;
-  2. eligible rows: the rule in disjunctive normal form; `all` is one row whose cells must all
-     match, `any` is one row per branch, `not` is pushed down to the leaves (De Morgan);
-  3. a catch-all row: not_eligible.
+The rule is first put in disjunctive normal form: an OR of terms, each an AND of leaf tests
+(`all` is one term whose cells must all match, `any` is one term per branch, `not` is pushed down
+to the leaves by De Morgan). Rows, in order:
+  1. exclusion rows: a negated leaf directly under the top-level `all` is true, so not_eligible,
+     as Dishari decides even when other facts are missing;
+  2. eligible rows: one per term; every cell must match a present value;
+  3. insufficient_data rows: one per term (more if a cell is a not(...) test), where each cell
+     matches its test or null. Reached only when no term is fully true, so this fires exactly
+     when some term has no false test, only missing ones;
+  4. a catch-all row: not_eligible (every term has a false test).
 
-The table is two-valued. A cell never matches a missing (null) input: positive tests reject null
-by FEEL semantics, and negated tests list null explicitly. So a missing fact can never make the
-table say eligible; where Dishari answers insufficient_data the table answers not_eligible.
-Callers must supply every input.
+This is Dishari's three-valued logic (Kleene: a false child decides `all`, a true child decides
+`any`, otherwise a missing fact gives insufficient_data), which DNF preserves. A missing input is
+passed as null. Eligible and exclusion cells never match null: positive FEEL tests reject it, and
+negated tests list null explicitly.
 
 Anything DMN cannot express faithfully is refused with DmnExportRefused, which lists every
 unsupported part. Nothing is silently dropped. Pure and deterministic: no clock, no network.
@@ -29,7 +34,7 @@ from .evaluate import UnsupportedRuleError, build_evaluator
 from .registry import COMPUTED_KEYS, PROVENANCE_KEYS, RegistryLoadError
 
 DMN_NS = "https://www.omg.org/spec/DMN/20191111/MODEL/"
-ELIGIBLE, NOT_ELIGIBLE = "eligible", "not_eligible"
+ELIGIBLE, NOT_ELIGIBLE, INSUFFICIENT = "eligible", "not_eligible", "insufficient_data"
 MAX_ROWS = 256
 _VALIDATION_DATE = "2000-01-01"
 _FEEL_TYPES = {"integer": "number", "decimal": "number", "string": "string", "enum": "string",
@@ -83,8 +88,8 @@ def _collect_refusals(node: object, path: str, registry: dict, reasons: list[str
         reasons.append(f"{path}: needs_human_review node (a person must decide this part)")
         return
     if node.keys() == {"discretion", "source"}:
-        reasons.append(f"{path}: discretion note (decided by the issuing authority; Dishari answers "
-                       f"insufficient_data, which a two-valued table cannot): {node['source']!r}")
+        reasons.append(f"{path}: discretion note (decided by the issuing authority, not by the facts): "
+                       f"{node['source']!r}")
         return
     if node.keys() == {"preference", "source"}:
         reasons.append(f"{path}: preference note (advice, not a condition): {node['source']!r}")
@@ -212,6 +217,19 @@ def _enum_values(metadata: dict, op: str, value) -> list[str]:
     return [item for item in allowed if test(index[item], index[value])]
 
 
+def _unknown_or_true(cell: str | None) -> list[str]:
+    """Alternative cells that match when the literal is true or its input is null.
+
+    A not(...) test cannot share a list with null in FEEL, so it becomes two alternatives."""
+    if cell is None:
+        return ["null"]
+    if cell == "not(null)":
+        return ["-"]
+    if cell.startswith("not("):
+        return ["null", cell]
+    return [f"{cell}, null"]
+
+
 def _cell(metadata: dict, leaf: dict, negated: bool) -> str | None:
     """FEEL unary test for the literal; None if it can never match. Never matches null."""
     op, value, kind = leaf["op"], leaf.get("value"), metadata["type"]
@@ -301,9 +319,8 @@ def to_dmn(envelope: dict, registry: dict, *, name: str | None = None) -> str:
     description = (
         f"Dishari rule {scheme}" + (f" version {version}" if version is not None else "")
         + (f", source {envelope['source_hash']}" if envelope.get("source_hash") else "")
-        + ". Two-valued export: every input must be supplied. Where Dishari would answer "
-        "insufficient_data because a fact is missing, this table answers not_eligible; "
-        "it never answers eligible on a missing fact."
+        + ". Three-valued like Dishari: pass a missing fact as null; the table answers "
+        "insufficient_data exactly when Dishari would."
         + (" " + AGE_NOTE.format(when=when) if "age" in order else "")
     )
 
@@ -325,31 +342,38 @@ def to_dmn(envelope: dict, registry: dict, *, name: str | None = None) -> str:
         _element(expression, "text", text=dmn_variable(field))
     output = _element(table, "output", {"id": "output_1", "name": "verdict", "typeRef": "string"})
     values = _element(output, "outputValues", {"id": "outputValues_1"})
-    _element(values, "text", text=f'"{ELIGIBLE}","{NOT_ELIGIBLE}"')
+    _element(values, "text", text=f'"{ELIGIBLE}","{NOT_ELIGIBLE}","{INSUFFICIENT}"')
     _element(table, "annotation", {"name": "source"})
 
-    rows: list[tuple[list[tuple[dict, bool]], str, str | None]] = []
-    rows += [([literal], NOT_ELIGIBLE, "Exclusion") for literal in exclusions]
-    rows += [(term, ELIGIBLE, None) for term in terms]
-    number = 0
-    for literals, verdict, label in rows:
-        cells: dict[tuple[str, int], str] = {}
-        seen: dict[str, int] = {}
-        possible = True
+    def cells_of(literals):
+        """{(field, copy): cell} in column order; a cell is None if no value can pass it."""
+        cells, seen = {}, {}
         for leaf, negated in literals:
             field = leaf["field"]
             copy = seen.get(field, 0)
             seen[field] = copy + 1
-            cell = _cell(_metadata(registry, field), leaf, negated)
-            if cell is None:
-                possible = False
-            cells[(field, copy)] = cell
-        if not possible:
+            cells[(field, copy)] = _cell(_metadata(registry, field), leaf, negated)
+        return cells
+
+    rows: list[tuple[list[str], str, str]] = []
+    for literals, verdict, label in ([([item], NOT_ELIGIBLE, "Exclusion: ") for item in exclusions]
+                                     + [(term, ELIGIBLE, "") for term in terms]):
+        cells = cells_of(literals)
+        if None in cells.values():
             continue  # contains a test no value can pass, so the row can never fire
-        number += 1
-        _row(table, number, [cells.get(column, "-") for column in columns], verdict,
-             (f"{label}: " if label else "") + _annotation(literals))
-    _row(table, number + 1, ["-"] * len(columns), NOT_ELIGIBLE, "No eligible row matched.")
+        rows.append(([cells.get(column, "-") for column in columns], verdict, label + _annotation(literals)))
+    for term in terms:
+        options = {column: _unknown_or_true(cell) for column, cell in cells_of(term).items()}
+        keys = list(options)
+        for choice in product(*(options[key] for key in keys)):
+            chosen = dict(zip(keys, choice))
+            rows.append(([chosen.get(column, "-") for column in columns], INSUFFICIENT,
+                         "Missing input: " + _annotation(term)))
+    if len(rows) > MAX_ROWS:
+        raise DmnExportRefused([f"rule expands to more than {MAX_ROWS} decision-table rows"])
+    rows.append((["-"] * len(columns), NOT_ELIGIBLE, "No eligible row matched."))
+    for number, (cells, verdict, annotation) in enumerate(rows, 1):
+        _row(table, number, cells, verdict, annotation)
 
     ET.indent(root, space="  ")
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"

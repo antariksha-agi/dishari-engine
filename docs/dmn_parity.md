@@ -20,9 +20,10 @@ automated version against Camunda 7 in Docker, see "DMN export" in the README
    - [ ] the inputs are `income_tax_payer_ever`, `indian_citizen`, `has_savings_bank_account` and `age`;
    - [ ] row 1 is the exclusion (`income_tax_payer_ever` = `true` → `"not_eligible"`);
    - [ ] row 2 is eligible, with `age` = `[18..40]`;
+   - [ ] row 3 is `"insufficient_data"`, with each cell also accepting `null` (e.g. `[18..40], null`);
    - [ ] the last row is the catch-all `"not_eligible"`;
    - [ ] every row's annotation shows its source clause.
-4. In the Modeler's DMN simulator (or the Camunda Platform evaluate endpoint), run the three
+4. In the Modeler's DMN simulator (or the Camunda Platform evaluate endpoint), run the four
    applicants below. **age is an input, not dob**: compute it yourself in whole years at the
    evaluation date (2026-12-02), as Dishari does.
 5. Run the same facts through Dishari:
@@ -41,6 +42,7 @@ automated version against Camunda 7 in Docker, see "DMN export" in the README
 | 1 | Eligible | 1996-04-12 | 30 | true | true | false | eligible |
 | 2 | Too old | 1985-12-01 | 41 | true | true | false | not_eligible |
 | 3 | Income-tax payer | 2001-01-15 | 25 | true | true | true | not_eligible |
+| 4 | Account fact missing | 1996-04-12 | 30 | true | *(missing / null)* | false | insufficient_data |
 
 ## Results
 
@@ -51,11 +53,15 @@ Tester: ______________  Date: ______________  Modeler version: ______________  R
 | 1 | Eligible | | | | | |
 | 2 | Too old | | | | | |
 | 3 | Income-tax payer | | | | | |
+| 4 | Account fact missing | | | | | |
 
-## Known contract difference
+## Missing facts
 
-The table is two-valued. If a fact is missing, Dishari answers `insufficient_data` and the table
-answers `not_eligible`. It never answers `eligible` on a missing fact. A caller must supply every
-input. Rules DMN cannot express faithfully return 422 with the list of reasons: computed (book
+The table is three-valued like Dishari. Pass a missing fact as null (leave the input empty in
+the simulator). A false fact still decides (too old with the account fact missing is
+`not_eligible`). Otherwise the table answers `insufficient_data`, the same verdict
+`POST /evaluate` gives (applicant 4).
+
+Rules DMN cannot express faithfully return 422 with the list of reasons: computed (book
 pre-pass) fields, fields with provenance rules, `needs_human_review` nodes, discretion and
 preference notes, `issued_within`, and validity windows.

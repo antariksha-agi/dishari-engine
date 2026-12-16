@@ -151,7 +151,7 @@ def test_apy_exports_well_formed_dmn_with_inputs_range_and_exclusion_row():
 
     labels = [label for label, _, _ in inputs(table)]
     table_rows = rows(table)
-    exclusion, eligible, catch_all = table_rows
+    exclusion, eligible, unknown, catch_all = table_rows
     assert exclusion[1] == '"not_eligible"'
     assert exclusion[0][labels.index("income_tax_payer_ever")] == "true"
     assert [cell for i, cell in enumerate(exclusion[0]) if labels[i] != "income_tax_payer_ever"] == ["-"] * 3
@@ -159,7 +159,13 @@ def test_apy_exports_well_formed_dmn_with_inputs_range_and_exclusion_row():
     assert eligible[0][labels.index("age")] == "[18..40]"
     assert eligible[0][labels.index("income_tax_payer_ever")] == "false"
     assert eligible[0][labels.index("indian_citizen")] == "true"
+    assert unknown[1] == '"insufficient_data"'
+    assert unknown[0][labels.index("age")] == "[18..40], null"
+    assert unknown[0][labels.index("income_tax_payer_ever")] == "false, null"
+    assert unknown[2].startswith("Missing input: ")
     assert catch_all == (["-"] * 4, '"not_eligible"', "No eligible row matched.")
+    values = output.find("d:outputValues/d:text", N).text
+    assert values == '"eligible","not_eligible","insufficient_data"'
 
     age_input = table.findall("d:input", N)[labels.index("age")]
     assert "computes it from dob" in age_input.find("d:description", N).text
@@ -187,14 +193,41 @@ def test_output_is_identical_across_runs():
     assert all(to_dmn(copy.deepcopy(APY), load()) == first for _ in range(3))
 
 
-def test_apy_table_agrees_with_dishari_on_the_demo_applicants():
+def applicants_with_missing(**choices):
+    """Every combination of the given values, with None meaning the fact is missing."""
+    names = list(choices)
+    for values in itertools.product(*(list(options) + [None] for options in choices.values())):
+        yield {name: value for name, value in zip(names, values) if value is not None}
+
+
+def assert_same_verdicts(rule, facts_list):
     evaluate = build_evaluator(load())
-    xml = to_dmn(APY, load())
-    for dob, tax in itertools.product(("1996-04-12", "2008-12-03", "2008-12-02", "1985-12-02", "1985-12-03"),
-                                      (True, False)):
-        facts = {"dob": dob, "indian_citizen": True, "has_savings_bank_account": True,
-                 "income_tax_payer_ever": tax}
-        assert run_table(xml, dmn_inputs(facts, DAY)) == evaluate(facts, APY, DAY)["verdict"], facts
+    xml = to_dmn(rule, load())
+    seen = set()
+    for facts in facts_list:
+        expected = evaluate(facts, rule, DAY)["verdict"]
+        assert run_table(xml, dmn_inputs(facts, DAY)) == expected, facts
+        seen.add(expected)
+    return seen
+
+
+def test_apy_table_agrees_with_dishari_including_missing_facts():
+    seen = assert_same_verdicts(APY, applicants_with_missing(
+        dob=("1996-04-12", "2008-12-03", "2008-12-02", "1985-12-02", "1985-12-03", "1976-01-01"),
+        indian_citizen=(True, False), has_savings_bank_account=(True, False), income_tax_payer_ever=(True, False)))
+    assert seen == {"eligible", "not_eligible", "insufficient_data"}
+
+
+def test_a_false_fact_or_a_true_branch_beats_a_missing_one():
+    # Age 50 decides APY even with the account fact missing, as evaluate() does.
+    facts = {"dob": "1976-01-01", "indian_citizen": True, "income_tax_payer_ever": False}
+    assert run_table(to_dmn(APY, load()), dmn_inputs(facts, DAY)) == "not_eligible"
+    # One true `any` branch decides even when the other branch's fact is missing.
+    wb = json.loads((ROOT / "contracts/examples/wb-post-matric-sc.envelope.json").read_text(encoding="utf-8"))
+    facts = {"state_of_residence": "WB", "social_category": "SC", "annual_family_income": 1}
+    assert run_table(to_dmn(wb, load()), dmn_inputs(facts, DAY)) == "eligible"
+    # Unknown only when nothing decides.
+    assert run_table(to_dmn(APY, load()), dmn_inputs({"dob": "1996-04-12"}, DAY)) == "insufficient_data"
 
 
 # --- semantics on any / not / enums ---------------------------------------------------
@@ -208,33 +241,24 @@ NESTED = envelope({"all": [
 ]})
 
 
-def test_any_not_and_ordered_enum_agree_with_dishari_on_every_complete_applicant():
-    evaluate = build_evaluator(load())
-    xml = to_dmn(NESTED, load())
-    table_rows = rows(table_of(xml))
-    assert sum(output == '"eligible"' for _, output, _ in table_rows) == 4  # any(2) x not-all(2)
-    space = itertools.product((250000, 250001), ("agriculture", "labour"), (True, False), (39, 40, 100),
-                              ("GEN", "SC"), ("class_10", "class_12", "phd"), ("DL", "WB"))
-    checked = 0
-    for income, job, bpl, disability, category, education, state in space:
-        facts = {"annual_family_income": income, "parent_occupation": job, "bpl": bpl,
-                 "disability_percent": disability, "social_category": category,
-                 "education_level": education, "state_of_residence": state}
-        assert run_table(xml, dmn_inputs(facts, DAY)) == evaluate(facts, NESTED, DAY)["verdict"], facts
-        checked += 1
-    assert checked == 288
+def test_any_not_and_ordered_enum_agree_with_dishari_on_every_applicant_including_missing_facts():
+    table_rows = rows(table_of(to_dmn(NESTED, load())))
+    outputs = [output for _, output, _ in table_rows]
+    assert outputs.count('"eligible"') == 4  # any(2) x not-all(2)
+    # 4 terms; the not("DL", null) cell cannot share a list with null, so each term has 2 alternatives.
+    assert outputs.count('"insufficient_data"') == 8
+    facts_list = list(applicants_with_missing(
+        annual_family_income=(250000, 250001), parent_occupation=("agriculture", "labour"), bpl=(True, False),
+        disability_percent=(39, 40, 100), social_category=("GEN", "SC"),
+        education_level=("class_10", "class_12", "phd"), state_of_residence=("DL", "WB")))
+    assert len(facts_list) == 3 * 3 * 3 * 4 * 3 * 4 * 3
+    assert assert_same_verdicts(NESTED, facts_list) == {"eligible", "not_eligible", "insufficient_data"}
 
 
-def test_a_missing_input_never_makes_the_table_eligible():
-    evaluate = build_evaluator(load())
-    xml = to_dmn(NESTED, load())
-    full = {"annual_family_income": 1, "parent_occupation": "labour", "bpl": False, "disability_percent": 0,
-            "social_category": "SC", "education_level": "phd", "state_of_residence": "WB"}
-    assert evaluate(full, NESTED, DAY)["verdict"] == "eligible"
-    for name in full:
-        partial = {key: value for key, value in full.items() if key != name}
-        if evaluate(partial, NESTED, DAY)["verdict"] != "eligible":
-            assert run_table(xml, dmn_inputs(partial, DAY)) == "not_eligible", name
+def test_tests_no_value_can_pass_are_still_unknown_when_missing():
+    rule = envelope({"any": [leaf("state_of_residence", "in", []), {"not": leaf("gender", "not_in", [])}]})
+    seen = assert_same_verdicts(rule, applicants_with_missing(state_of_residence=("WB",), gender=("male",)))
+    assert seen == {"not_eligible", "insufficient_data"}
 
 
 def test_same_field_twice_in_one_row_gets_a_second_column():
@@ -290,7 +314,7 @@ def test_refusal_lists_every_unsupported_part():
     assert reasons[0].startswith("valid_to 2030-03-31")
     assert any("rule.all[0]" in r and "provenance rules" in r for r in reasons)
     assert any("rule.all[1]" in r and "needs_human_review" in r for r in reasons)
-    assert any("rule.all[2]" in r and "discretion" in r and "insufficient_data" in r for r in reasons)
+    assert any("rule.all[2]" in r and "discretion" in r for r in reasons)
     assert any("rule.all[3].any[0]" in r and "preference" in r for r in reasons)
     assert any("rule.all[3].any[1]" in r and "issued_within" in r for r in reasons)
     assert not any(r.startswith("rule.all[4]") for r in reasons)  # age itself is supported
