@@ -228,7 +228,7 @@ def test_unknown_code_is_an_error_without_the_code():
     (lambda t: t["files"][0]["transforms"].pop("dob"), "Field dob needs an explicit date_format"),
     (lambda t: t["files"][0]["columns"].update(ACCT_NO=None), "Exactly one column must map to account_id."),
     (lambda t: t["files"][0]["columns"].update(CUST_NAME="account_id"), "Field account_id is mapped from more than one"),
-    (lambda t: t["files"].append(copy.deepcopy(t["files"][0])), "exactly one file for now"),
+    (lambda t: t["files"].append(copy.deepcopy(t["files"][0])), "File role appears more than once: primary"),
     (lambda t: t["files"][0]["value_maps"].update(dob={"x": "y"}), "Value map for dob"),
     (lambda t: t["files"][0]["columns"].update(CUST_NAME="farmer_total_sanctioned_inr"), "derived by the engine"),
 ])

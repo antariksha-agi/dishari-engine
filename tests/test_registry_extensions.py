@@ -342,3 +342,117 @@ def test_a_scheme_stamped_with_an_unknown_registry_version_is_refused(database):
             scheme_id=SCHEME, name="x", version=1, source_text=SOURCE, source_hash=envelope["source_hash"],
             envelope=envelope, verification=synthetic_verifier(envelope, SOURCE), status="quarantined",
             channel="synthetic", compiled_at="2026-11-29T00:00:00+00:00")
+
+
+# --- readiness and provenance columns ------------------------------------------------------------
+
+RULE_COLUMNS = {"AC": "account_id", "STATE": "state_of_residence", "CAT": "social_category",
+                "INCOME": "annual_family_income", "PARENT": "parent_occupation"}
+
+
+def save_template(client, name, columns, transforms=None):
+    template = {"name": name, "source_system": "core", "version": 1, "required_fields": [], "files": [{
+        "role": "primary", "columns": columns,
+        "transforms": {"annual_family_income": {"number_format": "plain"}, **(transforms or {})}}]}
+    response = client.post("/mappings", headers=ADMIN_HEADERS, json={
+        "template": template, "created_by": "Officer A", "confirmed_columns": list(columns)})
+    assert response.status_code == 201, response.text
+
+
+def test_readiness_uses_the_effective_registry(client):
+    add_field(client)
+    uses_extension["on"] = True
+    compile_approved(client)  # the latest approved revision needs the extension field
+    provenance = {"BOATS": FIELD, "BOATS_SRC": f"{FIELD}__source", "BOATS_ASOF": f"{FIELD}__as_of"}
+    save_template(client, "with-boats", {**RULE_COLUMNS, **provenance},
+                  {FIELD: {"number_format": "plain"}, f"{FIELD}__as_of": {"date_format": "YYYY-MM-DD"}})
+    save_template(client, "without-boats", RULE_COLUMNS)
+
+    ready = client.get("/mappings/with-boats/readiness").json()
+    assert ready["registry_version"] == "2.1"
+    assert ready["schemes"] == [{"scheme_id": SCHEME, "version": 1, "status": "ready"}]
+    assert ready["unrecognized_columns"] == []  # the provenance columns are known, like a base field's
+
+    blocked = client.get("/mappings/without-boats/readiness").json()
+    assert blocked["schemes"] == [{"scheme_id": SCHEME, "version": 1, "status": "blocked", "blocked_by": [FIELD]}]
+    [missing] = blocked["missing_fields"]
+    assert (missing["field"], missing["label"], missing["classification"], missing["provide"]) == (
+        FIELD, "Fishing boats owned", "not_suggestible", [FIELD])
+
+    header = f"account_id,state_of_residence,social_category,annual_family_income,parent_occupation,{FIELD},{FIELD}__source"
+    response = client.post("/readiness", content=header, headers={"Content-Type": "text/csv"}).json()
+    assert response["summary"]["ready"] == 1 and response["unrecognized_columns"] == []
+
+
+def test_without_approval_the_field_is_unknown_to_readiness_and_templates(client):
+    response = client.post("/readiness", content=f"account_id,{FIELD},{FIELD}__source",
+                           headers={"Content-Type": "text/csv"}).json()
+    assert response["unrecognized_columns"] == [FIELD, f"{FIELD}__source"]
+    propose(client)  # proposed, not approved: still unknown
+    template = {"name": "t", "source_system": "core", "version": 1, "required_fields": [], "files": [{
+        "role": "primary", "columns": {"AC": "account_id", "SRC": f"{FIELD}__source"}}]}
+    saved = client.post("/mappings", headers=ADMIN_HEADERS,
+                        json={"template": template, "created_by": "A", "confirmed_columns": ["AC", "SRC"]})
+    assert saved.status_code == 422
+
+
+def test_batch_reads_provenance_columns_for_an_extension_field(client):
+    add_field(client)
+    uses_extension["on"] = True
+    compile_approved(client)
+    book = (f"account_id,state_of_residence,social_category,annual_family_income,{FIELD},{FIELD}__source,"
+            f"{FIELD}__as_of\na,WB,SC,200000,0,bank_record,2026-11-01\n")
+    response = client.post("/batch", params={"scheme_a": SCHEME, "version_a": 1, "evaluation_date": DATE},
+                           content=book, headers={"Content-Type": "text/csv"})
+    assert response.status_code == 200, response.text
+    assert [row["verdict_a"] for row in response.json()["rows"]] == ["not_eligible"]
+
+
+# --- the compiler prompt lists approved extension fields -----------------------------------------
+
+def test_compiler_prompt_lists_approved_extensions_only(database, monkeypatch):
+    from dishari import adapters, compiler
+
+    database.init_db()
+    approved = database.propose_extension(PROPOSAL)["seq"]
+    database.decide_extension(approved, reviewer="Officer", decision="approved")
+    rejected = database.propose_extension({**PROPOSAL, "name": "rejected_boat_field"})["seq"]
+    database.decide_extension(rejected, reviewer="Officer", decision="rejected", reason="Duplicate.")
+    database.propose_extension({**PROPOSAL, "name": "pending_boat_field"})
+    effective = database.effective_registry()
+
+    sent = []
+
+    class FakeMessage:
+        content = json.dumps({"reference_date": None, "conversions": [], "rule": {
+            "field": FIELD, "op": "gte", "value": 1, "source": PROPOSAL["source_sentence"]}})
+
+    class FakeResponse:
+        choices = [type("Choice", (), {"message": FakeMessage()})()]
+
+    def fake_call_groq(client, messages, usage):
+        sent.append(copy.deepcopy(messages))
+        return FakeResponse()
+
+    # No network and no .env: the Groq client is a dummy and only call_groq would talk to it.
+    monkeypatch.setattr(compiler, "load_dotenv", lambda *args, **kwargs: None)
+    monkeypatch.setenv("GROQ_API_KEY", "fake-key-for-tests")
+    monkeypatch.setattr(compiler, "Groq", lambda api_key: object())
+    monkeypatch.setattr(compiler, "call_groq", fake_call_groq)
+    monkeypatch.setattr(adapters, "find_eligibility", lambda text: "Eligibility: own a fishing boat.")
+    monkeypatch.setattr(adapters, "load_index_row", lambda source_id: {
+        "title": "Boat Scheme", "scheme_key": "boat", "doc_valid_from": "", "doc_valid_to": ""})
+
+    with registry.using(effective):
+        envelope = adapters.compile_text("Some approved text.", "fis-01")
+    prompt = sent[0][0]["content"]
+    line = (f"- {FIELD}: integer, count; Fishing boats owned: Registered fishing boats the applicant owns.")
+    assert line in prompt.splitlines()
+    assert prompt.startswith(compiler.SYSTEM_PROMPT.split(compiler._EXTENSION_ANCHOR)[0])
+    assert "rejected_boat_field" not in prompt and "pending_boat_field" not in prompt
+    assert envelope["fact_schema_version"] == "2.1" and envelope["rule"]["field"] == FIELD
+
+    sent.clear()
+    adapters.compile_text("Some approved text.", "fis-01")  # outside /compile: registry.json only
+    assert sent[0][0]["content"] == compiler.SYSTEM_PROMPT and FIELD not in sent[0][0]["content"]
+    assert compiler.system_prompt(registry.load()) == compiler.SYSTEM_PROMPT
