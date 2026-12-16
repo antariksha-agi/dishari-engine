@@ -256,8 +256,9 @@ def test_swagger_and_openapi_match_the_endpoint_contract(client):
         "/proof/head": "get",
         "/evaluations/{evaluation_id}/replay": "post",
     }
+    mapping_methods = {"/mappings": ["get", "post"], "/mappings/suggest": ["post"], "/mappings/{name}": ["get"]}
     assert {path: list(operations) for path, operations in paths.items()} == {
-        path: [method] for path, method in methods.items()
+        **{path: [method] for path, method in methods.items()}, **mapping_methods,
     }
     model_ref = {"$ref": "#/components/schemas/ErrorResponse"}
 
@@ -282,7 +283,13 @@ def test_swagger_and_openapi_match_the_endpoint_contract(client):
     assert batch["requestBody"]["content"]["text/csv"]["schema"] == {"type": "string"}
     assert {(p["name"], p["required"]) for p in batch["parameters"]} == {
         ("scheme_a", True), ("version_a", True), ("evaluation_date", True),
-        ("scheme_b", False), ("version_b", False), ("format", False)}
+        ("scheme_b", False), ("version_b", False), ("format", False), ("mapping", False)}
+    save_mapping = paths["/mappings"]["post"]
+    assert {"201", "401", "409", "422", "503"} <= set(save_mapping["responses"])
+    suggest = paths["/mappings/suggest"]["post"]
+    assert suggest["requestBody"]["content"]["text/csv"]["schema"] == {"type": "string"}
+    assert {"200", "413", "415", "422", "503"} <= set(suggest["responses"])
+    assert {"200", "404", "503"} <= set(paths["/mappings/{name}"]["get"]["responses"])
     assert set(schemas["CompileRequest"]["required"]) == {"name", "source_text"}
     assert set(schemas["EvaluateRequest"]["required"]) == {"scheme_id", "facts", "evaluation_date"}
     assert schemas["EvaluateRequest"]["properties"]["facts"]["type"] == "object"

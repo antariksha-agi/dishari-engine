@@ -1,0 +1,18 @@
+{
+  "loanAccountNumber": "account_id",
+  "applicantName": null,
+  "dateOfBirth": "dob",
+  "gender": "gender",
+  "category": "social_category",
+  "residenceState": "state_of_residence",
+  "annualIncome": "annual_individual_income",
+  "sanctionedAmount": "sanctioned_limit_inr",
+  "drawingPower": "drawing_power_inr",
+  "principalOutstanding": "outstanding_inr",
+  "panNumber": null,
+  "mobileNumber": null,
+  "disbursalDate": null,
+  "occupationType": "occupation",
+  "customerId": "person_key",
+  "isTaxPayer": "income_tax_payer_ever"
+}

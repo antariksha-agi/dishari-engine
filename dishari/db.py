@@ -76,6 +76,14 @@ class RegistryChangedError(DatabaseError):
     """The fact registry version changed since the decision, so a replay would not be faithful."""
 
 
+class InvalidMappingTemplateError(DatabaseError):
+    """A mapping template record is malformed."""
+
+
+class DuplicateMappingTemplateError(DatabaseError):
+    """A mapping template with this name already exists; names are unique and templates immutable."""
+
+
 class SchemeNotApprovedError(DatabaseError):
     """The revision cannot decide applicants: it is quarantined, awaiting approval, or rejected."""
 
@@ -143,7 +151,20 @@ CREATE TABLE IF NOT EXISTS proof_log (
     created_at TEXT NOT NULL
 )
 """
-_SCHEMA = (_SCHEMES_SQL, _EVALUATIONS_SQL, _EVALUATION_INDEX_SQL, _APPROVALS_SQL, _PROOF_LOG_SQL)
+# A human-confirmed bank export layout (dishari.mapping). Column names, formats and codes only:
+# never a customer value. Content is validated against the registry by the API before it is saved.
+_MAPPING_TEMPLATES_SQL = """
+CREATE TABLE IF NOT EXISTS mapping_templates (
+    name TEXT PRIMARY KEY NOT NULL CHECK (length(trim(name)) > 0),
+    source_system TEXT NOT NULL CHECK (length(trim(source_system)) > 0),
+    version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version > 0),
+    json TEXT NOT NULL CHECK (json_valid(json) AND json_type(json) = 'object'),
+    created_by TEXT NOT NULL CHECK (length(trim(created_by)) > 0),
+    created_at TEXT NOT NULL
+)
+"""
+_SCHEMA = (_SCHEMES_SQL, _EVALUATIONS_SQL, _EVALUATION_INDEX_SQL, _APPROVALS_SQL, _PROOF_LOG_SQL,
+           _MAPPING_TEMPLATES_SQL)
 GENESIS_HASH = "0" * 64
 _PROOF_SOURCE_SELECT = """
 SELECT e.*, s.source_hash AS source_hash, s.envelope AS envelope
@@ -316,7 +337,8 @@ def _sql_signature(sql: str) -> str:
 def _check_schema(connection: sqlite3.Connection, *, allow_missing: bool = False) -> None:
     definitions = connection.execute(
         """SELECT sql FROM sqlite_master
-           WHERE name IN ('schemes', 'evaluations', 'evaluations_scheme_version_idx', 'approvals', 'proof_log')"""
+           WHERE name IN ('schemes', 'evaluations', 'evaluations_scheme_version_idx', 'approvals', 'proof_log',
+                          'mapping_templates')"""
     )
     observed = {_sql_signature(row[0]) for row in definitions if row[0] is not None}
     expected = {_sql_signature(sql) for sql in _SCHEMA}
@@ -748,6 +770,46 @@ class Database:
             # Same transaction: if the proof entry cannot be written, the evaluation is not stored.
             _append_proof_entry(connection, cursor.lastrowid, timestamp)
             return cursor.lastrowid
+
+    def save_mapping_template(self, template: dict, *, created_by: str, created_at: str | None = None) -> dict:
+        """Store a confirmed template under its unique name. Immutable: a second save of the name fails."""
+        timestamp = datetime.now(UTC).isoformat() if created_at is None else created_at
+        if (
+            type(template) is not dict or not _is_text(template.get("name"))
+            or not _is_text(template.get("source_system")) or not _positive_int(template.get("version"))
+            or not _is_text(created_by) or not _is_timestamp(timestamp)
+        ):
+            raise InvalidMappingTemplateError("Mapping template record is invalid.")
+        text = _json_text(template, InvalidMappingTemplateError, "Mapping template record is invalid.")
+        with self._connection(write=True) as connection:
+            try:
+                connection.execute(
+                    """INSERT INTO mapping_templates (name, source_system, version, json, created_by, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (template["name"], template["source_system"], template["version"], text, created_by.strip(),
+                     timestamp),
+                )
+            except sqlite3.IntegrityError as exc:
+                if exc.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY:
+                    raise DuplicateMappingTemplateError("Mapping template name already exists.") from None
+                raise
+            row = connection.execute("SELECT * FROM mapping_templates WHERE name = ?", (template["name"],)).fetchone()
+            return _decode_row(row, "json")
+
+    def get_mapping_template(self, name: str) -> dict | None:
+        """The stored record with its template decoded under "json", or None."""
+        if not _is_text(name):
+            raise InvalidMappingTemplateError("Mapping template name is invalid.")
+        with self._connection() as connection:
+            row = connection.execute("SELECT * FROM mapping_templates WHERE name = ?", (name,)).fetchone()
+            return None if row is None else _decode_row(row, "json")
+
+    def list_mapping_templates(self) -> list[dict]:
+        """Summaries (no template body), by name."""
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT name, source_system, version, created_by, created_at FROM mapping_templates ORDER BY name")
+            return [dict(row) for row in rows]
 
     def get_evaluation(self, evaluation_id: int) -> dict | None:
         """Return a privacy-safe evaluation by ID, or None."""

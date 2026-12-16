@@ -1,0 +1,10 @@
+{
+  "person_key": {"type": "string", "classification": "immutable", "label": "Person key"},
+  "land_parcel_id": {"type": "string", "classification": "immutable", "label": "Land parcel"},
+  "sanctioned_limit_inr": {"type": "integer", "classification": "mutable", "label": "Sanctioned limit",
+                           "unit": "rupees", "minimum": 0},
+  "drawing_power_inr": {"type": "integer", "classification": "mutable", "label": "Drawing power",
+                        "unit": "rupees", "minimum": 0},
+  "outstanding_inr": {"type": "integer", "classification": "mutable", "label": "Outstanding balance",
+                      "unit": "rupees", "minimum": 0}
+}

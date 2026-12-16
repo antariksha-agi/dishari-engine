@@ -1,0 +1,18 @@
+{
+  "ACNO": "account_id",
+  "BORROWER_NM": null,
+  "BIRTH_DT": "dob",
+  "SEX": "gender",
+  "CASTE": "social_category",
+  "STATE": "state_of_residence",
+  "RURAL_URBAN": "area_type",
+  "FAMILY_INCOME": "annual_family_income",
+  "LIMIT_AMT": "sanctioned_limit_inr",
+  "BAL_OS": "outstanding_inr",
+  "CUSTOMER_NO": "person_key",
+  "BPL": "bpl",
+  "KHATA_NO": "land_parcel_id",
+  "LAND_AREA_AC": "land_holding_acres",
+  "BRANCH_CODE": null,
+  "DISB_DT": null
+}
