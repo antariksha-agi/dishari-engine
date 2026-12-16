@@ -1,0 +1,18 @@
+{
+  "scheme_id": "pmsby",
+  "version": 1,
+  "source_hash": "sha256:0e90ed6558a802ca6532ee853a3c8848ff3b28ab9611f930f2ba49659698522a",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": "2022-06-01",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "needs_human_review": "The provided text contains only the questions from the FAQ (e.g., 'Who will be eligible to subscribe?') but does not contain the answers or the specific eligibility criteria for the Pradhan Mantri Suraksha Bima Yojana (PMSBY).",
+    "source": "Who will be eligible to subscribe?"
+  }
+}

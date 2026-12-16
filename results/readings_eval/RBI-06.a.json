@@ -1,0 +1,38 @@
+{
+  "scheme_id": "kcc_2026",
+  "version": 1,
+  "source_hash": "sha256:5d252ae3cb1f62f457624b62a982c2f07b0a850df96ac87354f1f8389780e3b5",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": "2027-01-01",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "needs_human_review": "Eligibility of individual or joint borrowers who are owner cultivators",
+        "source": "Farmers (individual / joint borrowers), who are owner cultivators;"
+      },
+      {
+        "needs_human_review": "Eligibility of tenant farmers, oral lessees, and sharecroppers",
+        "source": "Tenant farmers, oral lessees, and sharecroppers;"
+      },
+      {
+        "needs_human_review": "Eligibility of Self-Help Groups (SHGs) and Joint Liability Groups (JLGs) of farmers / cultivators including tenant farmers, oral lessees, and sharecroppers",
+        "source": "Self-Help Groups (SHGs) and Joint Liability Groups (JLGs) of farmers / cultivators including tenant farmers, oral lessees, and sharecroppers."
+      },
+      {
+        "needs_human_review": "Eligibility of animal husbandry farmers, fishers, fish farmers and farmers (including tenant farmers and sharecroppers) undertaking allied activities as individual / joint borrowers",
+        "source": "Animal husbandry farmers, fishers, fish farmers and farmers (including tenant farmers and sharecroppers), undertaking allied activities as per para 8(2) as individual / joint borrowers;"
+      },
+      {
+        "needs_human_review": "Eligibility of SHGs / JLGs of individuals as above for allied activities",
+        "source": "SHGs / JLGs of individuals as above."
+      }
+    ]
+  }
+}

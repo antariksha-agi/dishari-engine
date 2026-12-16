@@ -1,0 +1,47 @@
+{
+  "scheme_id": "pm_surya_ghar",
+  "version": 1,
+  "source_hash": "sha256:cd6c40d5c3b97772bb12d5c261a41e2f116837c75eceedc43b6ebcd55b0d4c6e",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": "2024-02-13",
+  "valid_to": "2027-03-31",
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "area_type",
+        "op": "in",
+        "value": [
+          "rural",
+          "urban"
+        ],
+        "source": "The scheme will support the installation of grid-connected rooftop solar projects in the residential sector through Central Financial Support (CFA) support from the Central Government."
+      },
+      {
+        "needs_human_review": "Condition requires the installation to be on a roof/terrace/balcony or on top of elevated structures, or be a Building Integrated PV (BiPV) system, which is not a standard registry field.",
+        "source": "For the purpose of CFA, residential RTS plant would be the grid connected solar power system tagged to a particular residential power connection of the local DISCOM and will only include installations on a roof/terrace/balcony or on top of elevated structures. Special RTS installations such as Building Integrated PV (BiPV) systems shall also be considered eligible for CFA support."
+      },
+      {
+        "needs_human_review": "Condition requires the use of domestically manufactured modules (Domestic Content Requirement), which is not a standard registry field.",
+        "source": "Solar modules used in the installation must satisfy the Domestic Content Requirement condition i.e., domestically manufactured modules manufactured from domestically manufactured cells. This is an essential condition for the installation to be eligible for the CFA."
+      },
+      {
+        "needs_human_review": "Condition restricts eligibility for additional CFA to the balance capacity up to 3 kW for pre-existing installations that have availed prior subsidies, which is not a standard registry field.",
+        "source": "A rooftop solar installation by residential consumers/RWAs that has availed CFA under a prior/current scheme for rooftop solar by Ministry of New and Renewable Energy and has subsequently increased the RTS installation size shall be eligible for additional CFA under the current scheme only for the balance capacity up to 3 kW of overall RTS plant size."
+      },
+      {
+        "needs_human_review": "Condition states that a rooftop solar installation is eligible for CFA only once and not if shifted/relocated, which is not a standard registry field.",
+        "source": "A rooftop solar installation shall be eligible for CFA only once after installation. If an already installed rooftop solar is shifted/relocated to a new location, such a system shall not be eligible for CFA under the scheme."
+      },
+      {
+        "needs_human_review": "Condition requires the consumer to have a valid Consumer Account Number for a Distribution Utility, which is not a standard registry field.",
+        "source": "Any interested consumer with a valid Consumer Account Number (or its equivalent consumer ID) for a Distribution Utility (Distribution Companies, or in some cases Power/Energy Department of the state wherever applicable) shall apply on the National Portal."
+      }
+    ]
+  }
+}

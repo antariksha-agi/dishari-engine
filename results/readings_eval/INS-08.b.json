@@ -1,0 +1,31 @@
+{
+  "scheme_id": "arogya_sanjeevani",
+  "version": 1,
+  "source_hash": "sha256:b472ee8ce57185ab8d2ca5bfe687ad27abd5034f5da0422f3bfdec55b06c9597",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          0,
+          25
+        ],
+        "source": "iii. dependent Children (i.e. natural or legally adopted) between the age 3 months to 25 years."
+      },
+      {
+        "needs_human_review": "The text defines 'Family' to include 'legally wedded spouse', 'Parents and Parents-in-law', and 'dependent Children'. It does not specify eligibility criteria for the proposer or these other family members (e.g., age limits for spouse/parents), nor does it explicitly state that the proposer is eligible, only that the family consists of the proposer and these members. The condition for children is age-based, but the status of being a 'dependent child' or 'legally wedded spouse' etc. is not fully captured by simple registry fields without additional context on the proposer's eligibility.",
+        "source": "3.17. Family means, the Family that consists of the proposer and any one or more of the family members as mentioned below: i. legally wedded spouse. ii. Parents and Parents-in-law. iii. dependent Children (i.e. natural or legally adopted) between the age 3 months to 25 years."
+      }
+    ]
+  }
+}

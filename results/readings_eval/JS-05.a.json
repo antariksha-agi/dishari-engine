@@ -1,0 +1,93 @@
+{
+  "scheme_id": "acabc",
+  "version": 1,
+  "source_hash": "sha256:a1cd8b51d81dd7ec2878110d08d5bf092a1a3ae87416340f30b45af6b75880f9",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          21,
+          60
+        ],
+        "source": "The scheme is open to following categories of candidates of age group of 21 to 60 years."
+      },
+      {
+        "field": "age",
+        "op": "lte",
+        "value": 62,
+        "source": "Upper age limit for getting credit facility after training is 62 years."
+      },
+      {
+        "not": {
+          "any": [
+            {
+              "field": "occupation",
+              "op": "eq",
+              "value": "serving_person",
+              "source": "Serving persons and retired servants getting pensionary benefits are not eligible for subsidy benefits."
+            },
+            {
+              "field": "occupation",
+              "op": "eq",
+              "value": "retired_servant",
+              "source": "Serving persons and retired servants getting pensionary benefits are not eligible for subsidy benefits."
+            }
+          ]
+        }
+      },
+      "any",
+      ":",
+      [
+        {
+          "all": [
+            {
+              "field": "education_level",
+              "op": "eq",
+              "value": "ug",
+              "source": "Graduates in Agriculture and allied subjects like Horticulture, Sericulture, Dairy, Animal Husbandry, Fisheries, Home/ Community Sciences, Biotechnology, Agricultural Engineering, Forestry, Food Technology, Food Nutrition and Dietetics etc., from SAUs/ Central Agricultural Universities/ Universities and graduates in Environmental Science, Botany, Zoology and Chemistry recognized by ICAR/ UGC."
+            },
+            {
+              "field": "education_level",
+              "op": "eq",
+              "value": "ug",
+              "source": "Degree in Agriculture and allied subjects offered by other agencies are also considered subject to approval of Department of Agriculture & Farmers Welfare, Government of India on recommendation of the State Government."
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "education_level",
+              "op": "eq",
+              "value": "diploma",
+              "source": "Diploma 3 years after +2 with at least 50% marks/ Post Graduate Diploma holders"
+            },
+            {
+              "field": "marks_percent",
+              "op": "gte",
+              "value": 50,
+              "source": "Diploma 3 years after +2 with at least 50% marks/ Post Graduate Diploma holders"
+            }
+          ]
+        },
+        {
+          "field": "education_level",
+          "op": "eq",
+          "value": "pg",
+          "source": "Post Graduate Diploma holders"
+        }
+      ]
+    ]
+  }
+}

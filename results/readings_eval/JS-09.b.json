@@ -1,0 +1,41 @@
+{
+  "scheme_id": "pm_svanidhi",
+  "version": 1,
+  "source_hash": "sha256:727cf53936cb4c8cbbe1ca015ee52c7d5a3bb305c74de961811f4b743de803ab",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "occupation",
+        "op": "eq",
+        "value": "other",
+        "source": "The target beneficiaries of this component will be street vendors who have successfully repaid their 2nd tranche loans and are either eligible for or have already availed the 3rd tranche loan under the PM SVANidhi Scheme."
+      },
+      {
+        "needs_human_review": "Condition requires successful repayment of 2nd tranche loan and eligibility/availment of 3rd tranche loan under PM SVANidhi Scheme, which are not in the registry.",
+        "source": "The target beneficiaries of this component will be street vendors who have successfully repaid their 2nd tranche loans and are either eligible for or have already availed the 3rd tranche loan under the PM SVANidhi Scheme."
+      },
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          21,
+          65
+        ],
+        "source": "The age of the applicant must be between 21 and 65 years at the time of application."
+      },
+      {
+        "needs_human_review": "Condition regarding Non-Performing Asset (NPA) or written-off accounts with any lender is not in the registry.",
+        "source": "The applicant should not have any Non-Performing Asset (NPA) or written-off accounts with any lender."
+      }
+    ]
+  }
+}

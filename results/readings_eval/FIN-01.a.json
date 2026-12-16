@@ -1,0 +1,68 @@
+{
+  "scheme_id": "pmay_u2_iss",
+  "version": 1,
+  "source_hash": "sha256:204c6e180843cf5e73fab1e2695b178618f7783c023260416ae16f394e176bb9",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": "2024-09-01",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "social_category",
+        "op": "in",
+        "value": [
+          "EWS",
+          "LIG",
+          "MIG"
+        ],
+        "source": "3.1   Families belonging to EWS/LIG/MIG category, living in urban areas, having no pucca house anywhere in the country, are eligible to purchase or construct a house under PMAY-U 2.0."
+      },
+      {
+        "field": "area_type",
+        "op": "eq",
+        "value": "urban",
+        "source": "3.1   Families belonging to EWS/LIG/MIG category, living in urban areas, having no pucca house anywhere in the country, are eligible to purchase or construct a house under PMAY-U 2.0."
+      },
+      {
+        "field": "annual_family_income",
+        "op": "lte",
+        "value": 900000,
+        "source": "5.4.3   Parameters   Annual HH income (₹)   Up to ₹9 lakh"
+      },
+      {
+        "field": "loan_amount_requested",
+        "op": "lte",
+        "value": 2500000,
+        "source": "iv.    Only loan up to ₹25 lakh with the house value up to ₹35 lakh will be eligible for subsidy under this vertical."
+      },
+      {
+        "field": "project_cost",
+        "op": "lte",
+        "value": 3500000,
+        "source": "iv.    Only loan up to ₹25 lakh with the house value up to ₹35 lakh will be eligible for subsidy under this vertical."
+      },
+      {
+        "needs_human_review": "absence of pucca house anywhere in the country",
+        "source": "3.1   Families belonging to EWS/LIG/MIG category, living in urban areas, having no pucca house anywhere in the country, are eligible to purchase or construct a house under PMAY-U 2.0."
+      },
+      {
+        "needs_human_review": "not allotted a house under any Central/State/Local scheme in the last 20 years",
+        "source": "3.2   The beneficiary who has been allotted house under any of the housing scheme of Central Government, State/UT Government and Local Self Government in last 20 years in urban or rural areas, shall not be eligible to seek benefit under PMAY-U 2.0."
+      },
+      {
+        "needs_human_review": "loan tenure more than five years required",
+        "source": "5.4.3   A maximum release of interest subsidy of ₹1.80 lakh ... shall be provided to eligible beneficiaries having a loan tenure of more than five years."
+      },
+      {
+        "needs_human_review": "subsidy can be claimed only once per property",
+        "source": "5.4.5   i. The subsidy under the scheme will be provided only once for a property. If it is sold to someone else, the purchaser can’t take benefit of ISS on this property."
+      }
+    ]
+  }
+}

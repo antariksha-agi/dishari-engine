@@ -1,0 +1,52 @@
+{
+  "scheme_id": "arogya_sanjeevani",
+  "version": 1,
+  "source_hash": "sha256:d160d97e01379cde2bab45687e7c4753852a90bbcdd1e84a58fbf029de559fed",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          65
+        ],
+        "source": "Policy can be availed by persons between the age of 18 years and 65 years, as Proposer."
+      },
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          0,
+          25
+        ],
+        "source": "Dependent Children (i.e. natural or legally adopted) between the age 3 months to 25 years."
+      },
+      {
+        "not": {
+          "all": [
+            {
+              "field": "age",
+              "op": "gt",
+              "value": 18,
+              "source": "If the child above 18 years of age is ﬁnancially independent, he or she shall be ineligible for coverage in the subsequent renewals."
+            },
+            {
+              "needs_human_review": "Financial independence status is not a defined field in the registry",
+              "source": "If the child above 18 years of age is ﬁnancially independent, he or she shall be ineligible for coverage in the subsequent renewals."
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

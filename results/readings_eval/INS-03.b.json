@@ -1,0 +1,87 @@
+{
+  "scheme_id": "arogya_sanjeevani",
+  "version": 1,
+  "source_hash": "sha256:0a126c7efd57331f9fa0392ee9eeec91759154a9529d258cab90af2184ba5eae",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "any": [
+          {
+            "field": "age",
+            "op": "between",
+            "value": [
+              18,
+              65
+            ],
+            "source": "All the persons proposed for this Insurance should be between the age of 18 years and 65 years."
+          },
+          {
+            "all": [
+              {
+                "field": "age",
+                "op": "between",
+                "value": [
+                  0.25,
+                  18
+                ],
+                "source": "Children between the age of 3 months and 18 years are covered provided one or both parents are covered concurrently."
+              },
+              {
+                "needs_human_review": "Condition requires one or both parents to be covered concurrently, which is not a standard registry field for individual eligibility.",
+                "source": "Children between the age of 3 months and 18 years are covered provided one or both parents are covered concurrently."
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "field": "age",
+                "op": "between",
+                "value": [
+                  18,
+                  25
+                ],
+                "source": "Children between 18 years to 25 years can be covered provided they are financially dependent on the parents and one or both parents are covered simultaneously."
+              },
+              {
+                "needs_human_review": "Condition requires the person to be financially dependent on parents, which is not a standard registry field.",
+                "source": "Children between 18 years to 25 years can be covered provided they are financially dependent on the parents and one or both parents are covered simultaneously."
+              },
+              {
+                "needs_human_review": "Condition requires one or both parents to be covered simultaneously, which is not a standard registry field for individual eligibility.",
+                "source": "Children between 18 years to 25 years can be covered provided they are financially dependent on the parents and one or both parents are covered simultaneously."
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "field": "age",
+                "op": "gt",
+                "value": 65,
+                "source": "The persons beyond 65 years can continue their insurance provided they are Insured under the Policy with us without any break."
+              },
+              {
+                "needs_human_review": "Condition requires the person to be already insured under the policy without any break, which is a continuity condition not directly mapped to a simple registry field.",
+                "source": "The persons beyond 65 years can continue their insurance provided they are Insured under the Policy with us without any break."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "needs_human_review": "The text states 'The upper age limit will not apply to mentally challenged children and an unmarried dependent daughter(s).', which implies an exception to the age limit for specific categories not fully defined in the registry (e.g., disability_percent or marital status/dependency).",
+        "source": "The upper age limit will not apply to mentally challenged children and an unmarried dependent daughter(s)."
+      }
+    ]
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "scheme_id": "pmay_g",
+  "version": 1,
+  "source_hash": "sha256:70d1c4e04d96c3e47db775c8df6e1ef93583a2924d1ac56d4a4f9a01b7465913",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": "2029-03-31",
+  "conversions": [
+    {
+      "from": 15000,
+      "to": 180000,
+      "kind": "monthly_to_annual"
+    }
+  ],
+  "rule": {
+    "all": [
+      {
+        "not": {
+          "needs_human_review": "Households with a Kisan Credit Card having a credit limit of ₹50,000 or above.",
+          "source": "Households with a Kisan Credit Card having a credit limit of ₹50,000 or above."
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "Government employees or those with non-agricultural enterprises.",
+          "source": "Government employees or those with non-agricultural enterprises."
+        }
+      },
+      {
+        "not": {
+          "any": [
+            {
+              "field": "annual_family_income",
+              "op": "gt",
+              "value": 180000,
+              "source": "Households with monthly income over ₹15,000 or those paying income tax."
+            },
+            {
+              "field": "income_tax_payer_ever",
+              "op": "is_true",
+              "source": "Households with monthly income over ₹15,000 or those paying income tax."
+            }
+          ]
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "Households owning assets such as refrigerators, landline phones, or irrigated land (more than 2.5 acres).",
+          "source": "Households owning assets such as refrigerators, landline phones, or irrigated land (more than 2.5 acres)."
+        }
+      }
+    ]
+  }
+}

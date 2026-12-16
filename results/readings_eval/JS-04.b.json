@@ -1,0 +1,30 @@
+{
+  "scheme_id": "agri_infra_fund",
+  "version": 1,
+  "source_hash": "sha256:d6570c7c5f239a51e8d37ee886714f18cb329d1c5edbbc76bdfa9a214cc48eaf",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": "2024-08-29",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "sector",
+        "op": "eq",
+        "value": "agri_allied",
+        "source": "Agriculture and allied activities are the primary income source for ~58% of total population of India."
+      },
+      {
+        "field": "project_cost",
+        "op": "lte",
+        "value": 20000000,
+        "source": "Interest subvention for a loan upto ₹2 crore in one location is eligible under the scheme."
+      }
+    ]
+  }
+}

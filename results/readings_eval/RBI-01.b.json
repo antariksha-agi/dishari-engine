@@ -1,0 +1,30 @@
+{
+  "scheme_id": "rbi_psl",
+  "version": 1,
+  "source_hash": "sha256:98282aafbd11f15f096e580910a96d4c273e45a95087c26c6c02f86e600ceae2",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "needs_human_review": "The text defines eligibility for banks to classify loans as Priority Sector Lending (PSL) based on loan limits, borrower types (e.g., Non-Corporate Farmers, Micro Enterprises), and specific exclusions (e.g., housing loans to own employees, loans backed by long-term bonds). These are regulatory conditions for banks, not individual eligibility criteria for a government scheme benefit, and do not map to the provided registry fields (age, income, etc.).",
+        "source": "ii. Housing loans to banks’ own employees will not be eligible for classification under the priority sector."
+      },
+      {
+        "needs_human_review": "The text specifies that housing loans backed by long-term bonds are not eligible for PSL classification, which is a condition for the bank's loan classification, not an individual eligibility rule.",
+        "source": "iii. Housing loans which are backed by long term bonds shall not be classified under priority sector, as they are exempted from inclusion in ANBC."
+      },
+      {
+        "needs_human_review": "The text defines Non-Corporate Farmers (NCF) as individual farmers including Small and Marginal Farmers, proprietorship firms, and SHGs/JLGs, which is a definition of an eligible category for PSL classification, not a standard individual eligibility rule for a scheme.",
+        "source": "(ii) Non-Corporate Farmers (NCF) shall include individual farmers including Small and Marginal Farmers1 (SMFs), proprietorship firms of farmers directly engaged in agriculture and allied activities, and Self-Help Groups (SHGs) or Joint Liability Groups (JLGs) i.e., group of individual farmers, provided banks maintain disaggregated data of such loans."
+      }
+    ]
+  }
+}

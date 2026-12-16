@@ -1,0 +1,70 @@
+{
+  "scheme_id": "pm_kmy",
+  "version": 1,
+  "source_hash": "sha256:bcc1920ac8e446a769079eeab75082ad0edf64469861e0a62bb1255e78bd17d4",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          40
+        ],
+        "source": "All Small and Marginal Farmers (SMFs) in all States and Union Territories of the country, who are of the age of 18 years and above and upto the age of 40 years, and who do not fall within the purview of the exclusion criteria as mentioned in the guidelines, are eligible to avail the benefits of this Scheme by joining it."
+      },
+      {
+        "field": "land_holding_acres",
+        "op": "lte",
+        "value": 4.94,
+        "source": "“Small and Marginal Farmer” or “SMF” means a farmer who owns cultivable land upto 2 hectare as per land records of the concerned State/UT”."
+      },
+      {
+        "not": {
+          "needs_human_review": "Institutional Land holders are excluded",
+          "source": "All Institutional Land holders; and"
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "Former and present holders of constitutional posts are excluded",
+          "source": "Former and present holders of constitutional posts"
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "Former and present Ministers/ State Ministers and former/present Members of Lok Sabha/ Rajya Sabha/ State Legislative Assemblies/ State Legislative Councils,former and present Mayors of Municipal Corporations, former and present Chairpersons of District Panchayats are excluded",
+          "source": "Former and present Ministers/ State Ministers and former/present Members of Lok Sabha/ Rajya Sabha/ State Legislative Assemblies/ State Legislative Councils,former and present Mayors of Municipal Corporations, former and present Chairpersons of District Panchayats."
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "All serving or retired officers and employees of Central/ State Government Ministries/ Offices/Departments and their field units, Central or State PSEs and Attached offices/ Autonomous Institutions under Government as well as regular employees of the Local Bodies (Excluding Multi Tasking Staff / Class IV/Group D employees) are excluded",
+          "source": "All serving or retired officers and employees of Central/ State Government Ministries/ Offices/Departments and their field units, Central or State PSEs and Attached offices/ Autonomous Institutions under Government as well as regular employees of the Local Bodies (Excluding Multi Tasking Staff / Class IV/Group D employees)"
+        }
+      },
+      {
+        "not": {
+          "field": "income_tax_payer_ever",
+          "op": "is_true",
+          "source": "All Persons who paid Income Tax in last assessment year."
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "Professionals like Doctors, Engineers, Lawyers, Chartered Accountants, and Architects registered with Professional bodies and carrying out profession by undertaking practice are excluded",
+          "source": "Professionals like Doctors, Engineers, Lawyers, Chartered Accountants, and Architects registered with Professional bodies and carrying out profession by undertaking practice."
+        }
+      }
+    ]
+  }
+}

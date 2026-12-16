@@ -1,0 +1,64 @@
+{
+  "scheme_id": "gj_ganga_swarupa",
+  "version": 1,
+  "source_hash": "sha256:17a518a457e376ea1f733ff80860fecbfd71554536ae9c8cf1636d7c2a52be3d",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "gender",
+        "op": "eq",
+        "value": "female",
+        "source": "1250/-Rs. is provided to widow women."
+      },
+      {
+        "needs_human_review": "The text specifies the beneficiary must be a 'widow', but the registry does not have a field for marital status.",
+        "source": "1250/-Rs. is provided to widow women."
+      },
+      {
+        "any": [
+          {
+            "all": [
+              {
+                "field": "area_type",
+                "op": "eq",
+                "value": "rural",
+                "source": "the annual family income of the beneficiary of rural areas should be Rs. 1, 20,000/-"
+              },
+              {
+                "field": "annual_family_income",
+                "op": "lte",
+                "value": 120000,
+                "source": "the annual family income of the beneficiary of rural areas should be Rs. 1, 20,000/-"
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "field": "area_type",
+                "op": "eq",
+                "value": "urban",
+                "source": "and for urban areas Rs. 1, 50,000/-."
+              },
+              {
+                "field": "annual_family_income",
+                "op": "lte",
+                "value": 150000,
+                "source": "and for urban areas Rs. 1, 50,000/-."
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "scheme_id": "pm_vishwakarma",
+  "version": 1,
+  "source_hash": "sha256:0e1c80e6c7cdb9e06f7a6b5cb0fd0279e18a54132de9a59d208a2e5699ed34d1",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": "2028-03-31",
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "gte",
+        "value": 18,
+        "source": "(ii) The minimum age of the beneficiary should be 18 years on the date of registration."
+      },
+      {
+        "field": "occupation",
+        "op": "eq",
+        "value": "self_employed",
+        "source": "(i) An artisan or craftsperson working with hands and tools and engaged in one of the family-based traditional trades specified in Para 2.3, in the unorganized or informal sector, on self-employment basis, shall be eligible for registration under PM Vishwakarma."
+      },
+      {
+        "needs_human_review": "The beneficiary should not have availed loans under similar credit-based schemes of Central Government or State Government for self-employment/ business development, e.g. PMEGP, PM SVANidhi, MUDRA, in the past 5 years. However, the beneficiaries of MUDRA and SVANidhi who have fully repaid their loan, will be eligible under PM Vishwakarma. This period of 5 years will be calculated from the date of sanction of the loan.",
+        "source": "(iii) The beneficiary should be engaged in the trades concerned on the date of registration and should not have availed loans under similar credit-based schemes of Central Government or State Government for self-employment/ business development, e.g. PMEGP, PM SVANidhi, MUDRA, in the past 5 years. However, the beneficiaries of MUDRA and SVANidhi who have fully repaid their loan, will be eligible under PM Vishwakarma. This period of 5 years will be calculated from the date of sanction of the loan."
+      },
+      {
+        "needs_human_review": "The registration and benefits under the Scheme shall be restricted to one member of the family. For availing benefits under the Scheme, a ‘family’ is defined as consisting of the husband, wife and unmarried children.",
+        "source": "(iv) The registration and benefits under the Scheme shall be restricted to one member of the family. For availing benefits under the Scheme, a ‘family’ is defined as consisting of the husband, wife and unmarried children."
+      },
+      {
+        "needs_human_review": "A person in government service and his/her family members shall not be eligible under the Scheme.",
+        "source": "(v) A person in government service and his/her family members shall not be eligible under the Scheme."
+      },
+      {
+        "needs_human_review": "any eligible person, not covered under e-Shram database shall also be eligible to enrol in the Scheme by making an online application through CSCs or online self-application on the PM Vishwakarma Portal.",
+        "source": "5.1.3 Besides the above, any eligible person, not covered under e-Shram database shall also be eligible to enrol in the Scheme by making an online application through CSCs or online self-application on the PM Vishwakarma Portal."
+      }
+    ]
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "scheme_id": "arogya_sanjeevani",
+  "version": 1,
+  "source_hash": "sha256:9efdc8b3be19aace98086330cf5c07835e46bad72fb42d4ae18a07f32baa09af",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          65
+        ],
+        "source": "Policy can be availed by persons between the age of 18 years and 65years, as Proposer."
+      },
+      {
+        "any": [
+          {
+            "needs_human_review": "Eligibility of spouse, parents, parents‑in‑law and dependent children cannot be expressed with available registry fields",
+            "source": "Policy can be availed for Self and the following family members legally wedded spouse. Parents and Parents- in -law. Dependent Children (i.e. natural or legally adopted) between the age 3 months to 25 years. If the child above 18 years of age is financially independent, he or she shall be ineligible for coverage in the subsequent renewals"
+          }
+        ]
+      }
+    ]
+  }
+}

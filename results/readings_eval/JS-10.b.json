@@ -1,0 +1,32 @@
+{
+  "scheme_id": "pm_svanidhi",
+  "version": 1,
+  "source_hash": "sha256:405aa6eb341ca96d9a5c3c73683ba9dd22f2a3bf28dcab004d1a935316873b2a",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "occupation",
+        "op": "eq",
+        "value": "self_employed",
+        "source": "The cashback incentive will be available to all street vendors:"
+      },
+      {
+        "needs_human_review": "Condition requires having availed a loan under the PM SVANidhi Scheme, which is not a field in the registry.",
+        "source": "Who have availed loan under PM SVANidhi Scheme."
+      },
+      {
+        "needs_human_review": "Condition requires actively conducting UPI based digital transactions, which is not a field in the registry.",
+        "source": "Who are actively conducting UPI based digital transactions."
+      }
+    ]
+  }
+}

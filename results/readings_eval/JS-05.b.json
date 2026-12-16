@@ -1,0 +1,49 @@
+{
+  "scheme_id": "acabc",
+  "version": 1,
+  "source_hash": "sha256:a1cd8b51d81dd7ec2878110d08d5bf092a1a3ae87416340f30b45af6b75880f9",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          21,
+          60
+        ],
+        "source": "The scheme is open to following categories of candidates of age group of 21 to 60 years."
+      },
+      {
+        "not": {
+          "needs_human_review": "Exclusion for serving persons and retired servants getting pensionary benefits",
+          "source": "Serving persons and retired servants getting pensionary benefits are not eligible for subsidy benefits."
+        }
+      },
+      {
+        "any": [
+          {
+            "field": "education_level",
+            "op": "gte",
+            "value": "ug",
+            "source": "Graduates in Agriculture and allied subjects like Horticulture, Sericulture, Dairy, Animal Husbandry, Fisheries, Home/ Community Sciences, Biotechnology, Agricultural Engineering, Forestry, Food Technology, Food Nutrition and Dietetics etc., from SAUs/ Central Agricultural Universities/ Universities and graduates in Environmental Science, Botany, Zoology and Chemistry recognized by ICAR/ UGC."
+          },
+          {
+            "field": "education_level",
+            "op": "eq",
+            "value": "diploma",
+            "source": "Diploma 3 years after +2 with at least 50% marks/ Post Graduate Diploma holders"
+          }
+        ]
+      }
+    ]
+  }
+}

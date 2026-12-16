@@ -1,0 +1,38 @@
+{
+  "scheme_id": "nsap_igndps",
+  "version": 1,
+  "source_hash": "sha256:728b3a5536456add46b1f5c22e58b5d6a4718f6ccca626d31d62129d8c29dbfe",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "bpl",
+        "op": "is_true",
+        "source": "From the year 2007, the scheme was expanded to cover all eligible persons Below Poverty Line (BPL)."
+      },
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          64
+        ],
+        "source": "It also approved pension to persons suffering from severe or multiple disabilities in the age group of 18-64 years."
+      },
+      {
+        "field": "disability_percent",
+        "op": "gte",
+        "value": 80,
+        "source": "The eligible age for the pensioner is 18 years and above and the disability level has to be 80%."
+      }
+    ]
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "scheme_id": "pmay_u2_iss",
+  "version": 1,
+  "source_hash": "sha256:204c6e180843cf5e73fab1e2695b178618f7783c023260416ae16f394e176bb9",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": "2024-09-01",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "area_type",
+        "op": "eq",
+        "value": "urban",
+        "source": "Families belonging to EWS/LIG/MIG category, living in urban areas, having no pucca house anywhere in the country, are eligible to purchase or construct a house under PMAY-U 2.0."
+      },
+      {
+        "field": "annual_family_income",
+        "op": "lte",
+        "value": 900000,
+        "source": "Households having income up to ₹9 lakh, loan value up to ₹25 lakh for property value up to ₹35 lakh would be eligible for a subsidy at 4.0 % on first ₹8 lakh for a tenure up to 12 years."
+      },
+      {
+        "field": "loan_amount_requested",
+        "op": "lte",
+        "value": 2500000,
+        "source": "Only loan up to ₹25 lakh with the house value up to ₹35 lakh will be eligible for subsidy under this vertical."
+      },
+      {
+        "needs_human_review": "Condition regarding property value (up to ₹35 lakh) is not present in the registry.",
+        "source": "Only loan up to ₹25 lakh with the house value up to ₹35 lakh will be eligible for subsidy under this vertical."
+      },
+      {
+        "needs_human_review": "Condition regarding loan tenure (more than five years) is not present in the registry.",
+        "source": "A maximum release of interest subsidy of ₹1.80 lakh having maximum NPV of ₹1.50 lakh (at Discount Rate of 8.5%) shall be provided to eligible beneficiaries having a loan tenure of more than five years."
+      },
+      {
+        "not": {
+          "needs_human_review": "Condition regarding having a pucca house anywhere in the country is not present in the registry.",
+          "source": "Families belonging to EWS/LIG/MIG category, living in urban areas, having no pucca house anywhere in the country, are eligible to purchase or construct a house under PMAY-U 2.0."
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "Condition regarding being allotted a house under any housing scheme in the last 20 years is not present in the registry.",
+          "source": "The beneficiary who has been allotted house under any of the housing scheme of Central Government, State/UT Government and Local Self Government in last 20 years in urban or rural areas, shall not be eligible to seek benefit under PMAY-U 2.0."
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "Condition regarding the property having already received the subsidy (subsidy provided only once for a property) is not present in the registry.",
+          "source": "The subsidy under the scheme will be provided only once for a property. If it is sold to someone else, the purchaser can’t take benefit of ISS on this property."
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "Condition regarding switching PLI for balance transfer and claiming benefit again is not present in the registry.",
+          "source": "In case a borrower has taken a housing loan from one PLI and later on switches to another PLI for balance transfer, such beneficiary will not be eligible to claim the benefit of interest subsidy again."
+        }
+      }
+    ]
+  }
+}

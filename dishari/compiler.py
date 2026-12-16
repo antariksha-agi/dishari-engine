@@ -194,6 +194,14 @@ DEFAULT_WAIT = 20  # seconds, if Groq doesn't send a retry-after header
 JSON_RETRIES = 2  # extra attempts when the reply isn't valid JSON, with the error fed back
 MAX_COMPLETION_TOKENS = 16_384  # gpt-oss counts reasoning tokens here too; FIN-07 ran out
 REASONING_EFFORT = "low"
+# Only gpt-oss takes reasoning_effort with these values; other Groq models refuse the parameter
+# (llama) or use different values (qwen3), so it is sent to gpt-oss models only.
+REASONING_MODEL_PREFIX = "openai/gpt-oss-"
+
+
+def uses_reasoning_effort(model):
+    """Whether call_groq sends reasoning_effort to this model."""
+    return model.startswith(REASONING_MODEL_PREFIX)
 
 
 def new_usage():
@@ -221,17 +229,18 @@ def rate_limit_wait(error, attempt):
         return DEFAULT_WAIT * attempt
 
 
-def call_groq(client, messages, usage):
-    """One chat call. On a 429 waits and retries up to MAX_RETRIES times."""
+def call_groq(client, messages, usage, model=MODEL):
+    """One chat call to model. On a 429 waits and retries up to MAX_RETRIES times."""
+    options = {"reasoning_effort": REASONING_EFFORT} if uses_reasoning_effort(model) else {}
     for attempt in range(1, MAX_RETRIES + 2):
         try:
             response = client.chat.completions.create(
-                model=MODEL,
+                model=model,
                 temperature=0,
-                reasoning_effort=REASONING_EFFORT,
                 max_completion_tokens=MAX_COMPLETION_TOKENS,
                 response_format={"type": "json_object"},
                 messages=messages,
+                **options,
             )
             add_usage(usage, response)
             return response
@@ -251,8 +260,8 @@ def failed_generation(error):
         return ""
 
 
-def ask_llm(chunk, title):
-    """Send the chunk to the LLM and return (parsed reply dict, usage).
+def ask_llm(chunk, title, model=MODEL):
+    """Send the chunk to the LLM (model, default MODEL) and return (parsed reply dict, usage).
 
     title: the index.csv row's title. Several rows share one document (WEL-06 to 09),
     so the model is always told which scheme to extract.
@@ -277,7 +286,7 @@ def ask_llm(chunk, title):
 
     for attempt in range(JSON_RETRIES + 1):
         try:
-            response = call_groq(client, messages, usage)
+            response = call_groq(client, messages, usage, model)
             reply = response.choices[0].message.content
             return parse_reply(reply), usage
         except groq.BadRequestError as e:
@@ -316,17 +325,18 @@ def parse_reply(reply):
     return parsed
 
 
-def build_envelope(row, text, parsed):
+def build_envelope(row, text, parsed, model=MODEL):
     """Wrap the model's output in the contract's envelope.
 
     Metadata comes from code (the index.csv row and the full source text), never the model.
+    model: the model that produced parsed, recorded in compiled_with.
     """
     return {
         "scheme_id": row["scheme_key"],
         "version": 1,
         "source_hash": source_hash(text),
         "fact_schema_version": "3",  # prompt uses registry v2 fields (indian_citizen etc.), unchanged in v3
-        "compiled_with": {"model": MODEL, "prompt_version": PROMPT_VERSION},
+        "compiled_with": {"model": model, "prompt_version": PROMPT_VERSION},
         "reference_date": parsed.get("reference_date"),
         "valid_from": row["doc_valid_from"] or None,  # blank in the CSV -> null
         "valid_to": row["doc_valid_to"] or None,

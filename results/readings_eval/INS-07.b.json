@@ -1,0 +1,74 @@
+{
+  "scheme_id": "arogya_sanjeevani",
+  "version": 1,
+  "source_hash": "sha256:9efdc8b3be19aace98086330cf5c07835e46bad72fb42d4ae18a07f32baa09af",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "any": [
+          {
+            "field": "age",
+            "op": "between",
+            "value": [
+              18,
+              65
+            ],
+            "source": " Policy can be aviable by persons between the age of 18 years and 65years, as Proposer."
+          },
+          {
+            "needs_human_review": "Proposer with higher age can obtain policy for family, without covering self.",
+            "source": "Proposer with higher age can obtain policy for family, without covering self."
+          }
+        ]
+      },
+      {
+        "any": [
+          {
+            "needs_human_review": "Policy can be aviable for ... legally vedwed spouse",
+            "source": "legally vedwed spouse."
+          },
+          {
+            "needs_human_review": "Parents and Parents- in -law",
+            "source": "Parents and Parents- in -law."
+          },
+          {
+            "all": [
+              {
+                "field": "age",
+                "op": "between",
+                "value": [
+                  0.25,
+                  25
+                ]
+              },
+              {
+                "not": {
+                  "all": [
+                    {
+                      "field": "age",
+                      "op": "gt",
+                      "value": 18
+                    },
+                    {
+                      "needs_human_review": "financially independent",
+                      "source": "If the child above 18 years of age is financially independent, he or she shall be ineligible for coverage in the subsequent renewals"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

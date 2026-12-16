@@ -1,0 +1,48 @@
+{
+  "scheme_id": "kcc_2026",
+  "version": 1,
+  "source_hash": "sha256:89ea581cf2c986592e4feafa153056029f3fc144f7543ae80ab4e8d32d0daa79",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": "2027-01-01",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "all": [
+          {
+            "field": "occupation",
+            "op": "eq",
+            "value": "agriculture",
+            "source": "Farmers (individual / joint borrowers), who are owner cultivators;"
+          }
+        ]
+      },
+      {
+        "all": [
+          {
+            "field": "occupation",
+            "op": "eq",
+            "value": "agriculture",
+            "source": "Tenant farmers, oral lessees, and sharecroppers; and"
+          }
+        ]
+      },
+      {
+        "all": [
+          {
+            "field": "occupation",
+            "op": "eq",
+            "value": "agriculture",
+            "source": "Self-Help Groups (SHGs) and Joint Liability Groups (JLGs) of farmers/cultivators including tenant farmers, oral lessees, and sharecroppers."
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,90 @@
+{
+  "scheme_id": "pmmvy_2",
+  "version": 1,
+  "source_hash": "sha256:79675d82bbb79a3d20261cec2ffcacef1eae9509bc1389208604cc9e8cc94454",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": "2022-04-01",
+  "valid_to": null,
+  "conversions": [
+    {
+      "from": 800000,
+      "to": 800000,
+      "kind": "lakh_to_rupees"
+    }
+  ],
+  "rule": {
+    "all": [
+      {
+        "field": "gender",
+        "op": "eq",
+        "value": "female",
+        "source": "To provide cash incentive for partial compensation for the wage loss so that the woman can take adequate rest before and after delivery of the first child;"
+      },
+      {
+        "any": [
+          {
+            "field": "social_category",
+            "op": "in",
+            "value": [
+              "SC",
+              "ST"
+            ],
+            "source": "1. Women belonging to scheduled castes and scheduled tribes;"
+          },
+          {
+            "field": "disability_percent",
+            "op": "gte",
+            "value": 40,
+            "source": "2. Women who are partially (40%) or fully disabled (Divyang Jan)"
+          },
+          {
+            "field": "bpl",
+            "op": "is_true",
+            "source": "3. Women holder of BPL ration Card"
+          },
+          {
+            "needs_human_review": "Beneficiary under Pradhan Mantri Jan AarogyaYojana (PMJAY) under Ayushman Bharat is not a field in the registry",
+            "source": "4. Women Beneficiaries under Pradhan Mantri Jan AarogyaYojana (PMJAY) under Ayushman Bharat."
+          },
+          {
+            "needs_human_review": "Holding an E-shram card is not a field in the registry",
+            "source": "5. Women holding E-shram card"
+          },
+          {
+            "needs_human_review": "Beneficiary under Kishan Samman Nidhi is not a field in the registry",
+            "source": "6. Women farmers who are beneficiaries under Kishan Samman Nidhi"
+          },
+          {
+            "needs_human_review": "Holding an MGNREGA Job Card is not a field in the registry",
+            "source": "7. Women holding MGNREGA Job Card"
+          },
+          {
+            "field": "annual_family_income",
+            "op": "lt",
+            "value": 800000,
+            "source": "8. Women whose net family income is less than Rs. 8 Lakh per annum"
+          },
+          {
+            "needs_human_review": "Occupation as AWW/AWH/ASHA is not explicitly mapped to a single registry field value",
+            "source": "9. Pregnant and Lactating AWWs/ AWHs/ ASHAs"
+          },
+          {
+            "needs_human_review": "Category prescribed by Central Government is undefined in the text",
+            "source": "10. Any other category as may be prescribed by the Central Government"
+          }
+        ]
+      },
+      {
+        "not": {
+          "needs_human_review": "Regular employment with central/State Government or PSU or receipt of similar benefits is not a single registry field",
+          "source": "Further, all pregnant women and lactating mothers in regular employment with the central Government or State Government or public Sector Undertaking or those who are in receipt of similar benefits under any law for the time being in force shall not be entitled to benefits under PMMVY."
+        }
+      }
+    ]
+  }
+}

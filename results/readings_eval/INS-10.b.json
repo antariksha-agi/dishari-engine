@@ -1,0 +1,31 @@
+{
+  "scheme_id": "arogya_sanjeevani",
+  "version": 1,
+  "source_hash": "sha256:d98ef4bbeba9e6f4322ee8e2fc94e60a55ae7f009c1088d32cd38ec61e5c39da",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": "2024-09-12",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          65
+        ],
+        "source": "Policy can be availed by persons between the age of 18 years and 65years, as Proposer."
+      },
+      {
+        "needs_human_review": "The text specifies eligibility for family members (spouse, parents, children) with specific age and dependency conditions, but the registry does not have fields to represent family member relationships or specific child age ranges (3 months to 25 years) distinct from the proposer's age.",
+        "source": "Policy can be availed for Self and the following family members i. Legally wedded spouse. ii. Parents and Parents-in-law. iii. Dependent Children (i.e. natural or legally adopted) between the age 3months to 25 years. If the child above 18 years of age is financially in dependent, he or she shall be ineligible for coverage in the subsequent renewals"
+      }
+    ]
+  }
+}

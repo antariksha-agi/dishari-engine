@@ -1,0 +1,149 @@
+{
+  "scheme_id": "pmuy",
+  "version": 1,
+  "source_hash": "sha256:8d4a35d1cbfb9c60e5c99b1f0211f21d5016a4501994934e7c79fc76ca9a505f",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [
+    {
+      "from": 10000,
+      "to": 120000,
+      "kind": "monthly_to_annual"
+    }
+  ],
+  "rule": {
+    "all": [
+      {
+        "field": "gender",
+        "op": "eq",
+        "value": "female",
+        "source": "Adult woman belonging to any of the following categories."
+      },
+      {
+        "any": [
+          {
+            "field": "social_category",
+            "op": "eq",
+            "value": "SC",
+            "source": "1. SC Households"
+          },
+          {
+            "field": "social_category",
+            "op": "eq",
+            "value": "ST",
+            "source": "2. ST Households"
+          },
+          {
+            "needs_human_review": "Pradhan Mantri Awas Yojana (Gramin) is not a field in the registry",
+            "source": "3. Pradhan Mantri Awas Yojana (Gramin)"
+          },
+          {
+            "needs_human_review": "Most Backward Classes is not a field in the registry",
+            "source": "4. Most Backward Classes"
+          },
+          {
+            "needs_human_review": "Antyodaya Anna Yojana (AAY) is not a field in the registry",
+            "source": "5. Antyodaya Anna Yojana (AAY)"
+          },
+          {
+            "needs_human_review": "Tea and Ex- Tea Garden tribes is not a field in the registry",
+            "source": "6. Tea and Ex- Tea Garden tribes"
+          },
+          {
+            "needs_human_review": "Forest Dwellers is not a field in the registry",
+            "source": "7. Forest Dwellers"
+          },
+          {
+            "needs_human_review": "People residing in Islands and River Islands is not a field in the registry",
+            "source": "8. People residing in Islands and River Islands"
+          },
+          {
+            "needs_human_review": "SECC Households (AHL TIN) is not a field in the registry",
+            "source": "9. SECC Households (AHL TIN)"
+          },
+          {
+            "needs_human_review": "Poor Household as per 14-point declaration is not a field in the registry",
+            "source": "10. Poor Household as per 14-point declaration"
+          }
+        ]
+      },
+      {
+        "not": {
+          "all": [
+            {
+              "needs_human_review": "Possession of Motorized 2/3/4 wheeler / fishing boat is not a field in the registry",
+              "source": "1. Motorized 2/3/4 wheeler / fishing boat."
+            },
+            {
+              "needs_human_review": "Paying professional tax is not a field in the registry",
+              "source": "2. Pay professional tax."
+            },
+            {
+              "needs_human_review": "Owning Mechanized 3/ 4-wheeler Agricultural equipment is not a field in the registry",
+              "source": "3. Own Mechanized 3/ 4-wheeler Agricultural equipment."
+            },
+            {
+              "needs_human_review": "Dwelling in 3 or more rooms with pucca walls and roof is not a field in the registry",
+              "source": "4. Dwell in 3 or more rooms with pucca walls and roof."
+            },
+            {
+              "needs_human_review": "Possessing Kisan credit card with credit limit of over ₹ 50,000/- is not a field in the registry",
+              "source": "5. Possess Kisan credit card with credit limit of over ₹ 50,000/-."
+            },
+            {
+              "needs_human_review": "Owning a refrigerator is not a field in the registry",
+              "source": "6. Own a refrigerator."
+            },
+            {
+              "needs_human_review": "Household member being a government employee is not a field in the registry",
+              "source": "7. Household member is a government employee."
+            },
+            {
+              "needs_human_review": "Owning a landline phone is not a field in the registry",
+              "source": "8. Own landline phone."
+            },
+            {
+              "needs_human_review": "Household with non-agricultural enterprises registered with government is not a field in the registry",
+              "source": "9. Household with non-agricultural enterprises registered with government."
+            },
+            {
+              "field": "land_holding_acres",
+              "op": "gt",
+              "value": 2.5,
+              "source": "10. Own more than 2.5 acres of irrigated land with 1 irrigation equipment."
+            },
+            {
+              "field": "annual_individual_income",
+              "op": "gt",
+              "value": 120000,
+              "source": "11. Any of the members of household earning more than Rs. 10,000 per month."
+            },
+            {
+              "field": "land_holding_acres",
+              "op": "gte",
+              "value": 5,
+              "source": "12. Own 5 acres or more of irrigated land for two or more crop season."
+            },
+            {
+              "field": "income_tax_payer_ever",
+              "op": "is_true",
+              "source": "13. Pay income tax."
+            },
+            {
+              "field": "land_holding_acres",
+              "op": "gte",
+              "value": 7.5,
+              "source": "14. Own at least 7.5 acres of land or more with at least one irrigation equipment."
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

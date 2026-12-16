@@ -1,0 +1,45 @@
+{
+  "scheme_id": "pm_vishwakarma",
+  "version": 1,
+  "source_hash": "sha256:0e1c80e6c7cdb9e06f7a6b5cb0fd0279e18a54132de9a59d208a2e5699ed34d1",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": "2028-03-31",
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "occupation",
+        "op": "eq",
+        "value": "self_employed",
+        "source": "An artisan or craftsperson working with hands and tools and engaged in one of the family-based traditional trades specified in Para 2.3, in the unorganized or informal sector, on self-employment basis, shall be eligible for registration under PM Vishwakarma."
+      },
+      {
+        "field": "age",
+        "op": "gte",
+        "value": 18,
+        "source": "The minimum age of the beneficiary should be 18 years on the date of registration."
+      },
+      {
+        "needs_human_review": "Condition requires checking if the beneficiary has availed loans under specific Central or State Government schemes (PMEGP, PM SVANidhi, MUDRA) in the past 5 years, with an exception for fully repaid MUDRA/SVANidhi loans. This specific history and exception logic is not directly mappable to a single registry field.",
+        "source": "The beneficiary should be engaged in the trades concerned on the date of registration and should not have availed loans under similar credit-based schemes of Central Government or State Government for self-employment/ business development, e.g. PMEGP, PM SVANidhi, MUDRA, in the past 5 years. However, the beneficiaries of MUDRA and SVANidhi who have fully repaid their loan, will be eligible under PM Vishwakarma. This period of 5 years will be calculated from the date of sanction of the loan."
+      },
+      {
+        "field": "family_member_benefited",
+        "op": "is_true",
+        "source": "The registration and benefits under the Scheme shall be restricted to one member of the family. For availing benefits under the Scheme, a ‘family’ is defined as consisting of the husband, wife and unmarried children."
+      },
+      {
+        "not": {
+          "needs_human_review": "The text excludes persons in government service and their family members. There is no specific registry field for 'government service' status or 'family member in government service'.",
+          "source": "A person in government service and his/her family members shall not be eligible under the Scheme."
+        }
+      }
+    ]
+  }
+}
