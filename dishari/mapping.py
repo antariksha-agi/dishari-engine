@@ -16,6 +16,10 @@ an export into the canonical CSV that batch.parse_book() reads.
 A template has one "primary" file (accounts, one row per account) and may join others onto it, each
 with its own columns, transforms and value maps: "joins": [{"file", "on": [primary_column,
 file_column], "kind": "one_to_one" | "membership", "field"?}]. Keys compare as trimmed text.
+
+A column may also map to "<field>__source" or "<field>__as_of", the provenance /batch reads, for any
+<field> /batch accepts them for. __source is an enum of the registry's sources (so a value map can
+translate a bank's codes); __as_of is a date and, like every date, needs an explicit date_format.
 """
 
 import csv
@@ -28,7 +32,8 @@ from math import isfinite
 from pathlib import Path
 from typing import NamedTuple
 
-from .batch import FALSE_TEXT, ID_COLUMN, TRUE_TEXT, column_types
+from .batch import FALSE_TEXT, ID_COLUMN, PROVENANCE_SUFFIXES, TRUE_TEXT, column_types
+from .registry import SOURCES
 
 KEYWORDS_PATH = Path(__file__).resolve().parents[1] / "contracts" / "field_keywords.json"
 
@@ -530,7 +535,23 @@ def _at(role: str, message: str) -> str:
 
 
 def _types(registry: dict) -> dict[str, dict]:
-    return {ID_COLUMN: ACCOUNT_FIELD, **column_types(registry)}
+    """Every name a template may map to: account_id, fact columns, and their provenance columns."""
+    columns = column_types(registry)
+    types = {ID_COLUMN: ACCOUNT_FIELD, **columns}
+    for name, metadata in columns.items():
+        for suffix, kind in PROVENANCE_SUFFIXES.items():
+            if name + suffix not in types:  # as parse_book: a registered name is a fact, not provenance
+                types[name + suffix] = _provenance_type(name, metadata, kind)
+    return types
+
+
+def _provenance_type(name: str, metadata: dict, kind: str) -> dict:
+    label = metadata.get("label", name)
+    if kind == "source":
+        return {"type": "enum", "allowed_values": list(SOURCES), "classification": "provenance",
+                "label": f"Source of {label}", "provenance_of": name}
+    return {"type": "date", "format": "date", "classification": "provenance",
+            "label": f"{label}: as of", "provenance_of": name}
 
 
 def _engine_derived(metadata: dict) -> bool:

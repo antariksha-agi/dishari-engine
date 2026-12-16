@@ -25,12 +25,14 @@ NOT_REGISTERED = "not in the fact registry"
 
 # Where a bank usually finds a field. This is a guide, not a guarantee: core banking systems
 # differ, and a field listed here may still be missing or unreliable in a particular bank's
-# export. A field not listed here (and every document field) is "separate register or document".
+# export. A field not listed here (and every document field) is "separate register or document":
+# income, land_parcel_id, land_holding_acres and related_party deliberately among them.
 BANK_RECORD_FIELDS = frozenset({
     "account_id",
     "person_key",
     "dob",
     "gender",
+    "social_category",
     "state_of_residence",
     "area_type",
     "occupation",
@@ -49,18 +51,16 @@ class HeaderError(ValueError):
 
 
 def fields_from_template(template: dict) -> set[str]:
-    """Every field a template provides: mapped columns in all files, and each membership "sets"."""
+    """Every name a template provides: each file's mapped columns (provenance columns included) and
+    the boolean field of each membership join. The shape is the one mapping.validate_template
+    checks; anything else in it is ignored."""
     found = set()
-    for spec in template.get("files", []) if isinstance(template, dict) else []:
-        if not isinstance(spec, dict):
-            continue
-        columns = spec.get("columns")
-        if isinstance(columns, dict):
-            found.update(field for field in columns.values() if isinstance(field, str))
-        sets = spec.get("sets")
-        for field in [sets] if isinstance(sets, str) else sets if isinstance(sets, list) else []:
-            if isinstance(field, str):
-                found.add(field)
+    for spec in template.get("files", []):
+        if isinstance(spec, dict) and isinstance(spec.get("columns"), dict):
+            found.update(field for field in spec["columns"].values() if isinstance(field, str))
+    for join in template.get("joins", []):
+        if isinstance(join, dict) and join.get("kind") == "membership" and isinstance(join.get("field"), str):
+            found.add(join["field"])
     return found
 
 

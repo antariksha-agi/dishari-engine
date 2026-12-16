@@ -5,11 +5,13 @@ import json
 
 import pytest
 
+from dishari.batch import parse_book
+from dishari.mapping import MappingError, TemplateError, apply_template, validate_template
 from dishari.readiness import (
     BANK_RECORD, SEPARATE_SOURCE, HeaderError, fields_from_header, fields_from_template, readiness,
 )
 from test_api_integration import SCHEME, database  # noqa: F401
-from test_mapping import loan_registry
+from test_joins import RULE as JOINED_RULE, loan_registry, template as joined_template
 from test_prepass import kcc_client  # noqa: F401  live registry + KCC fields, v1 approved, v2 awaiting
 from test_review import approve
 
@@ -17,19 +19,12 @@ SRC = "Synthetic source sentence."
 
 
 def fixture_registry():
-    """The loan-field registry plus a computed total, a parcel count, a membership flag and a
-    field with provenance rules (registry v3 is not merged yet)."""
+    """The v3 loan-field registry fixture plus a parcel count and provenance rules on outstanding_inr."""
     registry = loan_registry()
-    registry["fields"].update({
-        "farmer_total_sanctioned_inr": {
-            "type": "integer", "classification": "mutable", "label": "Farmer total sanctioned",
-            "computed_by": "book_prepass", "group_by": "person_key", "reduce": "sum", "of": "sanctioned_limit_inr"},
-        "parcel_person_count": {
-            "type": "integer", "classification": "mutable", "label": "People on parcel",
-            "computed_by": "book_prepass", "group_by": "land_parcel_id", "reduce": "count_distinct",
-            "of": "person_key"},
-        "related_party": {"type": "boolean", "classification": "immutable", "label": "Related party of the bank"},
-    })
+    registry["fields"]["parcel_person_count"] = {
+        "type": "integer", "classification": "not_suggestible", "label": "People on parcel",
+        "computed_by": "book_prepass", "group_by": "land_parcel_id", "reduce": "count_distinct",
+        "of": "person_key"}
     registry["fields"]["outstanding_inr"].update(min_source="bank_record", max_age_days=30)
     return registry
 
@@ -51,12 +46,19 @@ SCHEMES = [
 ]
 PRIMARY = {"role": "primary", "columns": {
     "ACCT_NO": "account_id", "CUST_ID": "person_key", "SANC_LMT": "sanctioned_limit_inr", "DOB": "dob",
-    "OUTSTANDING": "outstanding_inr", "CUST_NAME": None}}
+    "OUTSTANDING": "outstanding_inr", "CUST_NAME": None},
+    "transforms": {"dob": {"date_format": "DD-MM-YYYY"}}, "value_maps": {}}
 
 
-def template(*files):
-    return {"name": "t", "source_system": "s", "version": 1, "required_fields": [],
-            "files": [copy.deepcopy(PRIMARY), *files]}
+def template(*files, joins=(), validate=True, **primary_columns):
+    """A template validate_template accepts: PRIMARY (with extra columns) plus joined files."""
+    first = copy.deepcopy(PRIMARY)
+    first["columns"].update(primary_columns)
+    spec = {"name": "t", "source_system": "s", "version": 1, "required_fields": [],
+            "files": [first, *files], **({"joins": list(joins)} if joins else {})}
+    if validate:
+        validate_template(spec, fixture_registry())
+    return spec
 
 
 def by_id(result):
@@ -96,21 +98,41 @@ def test_age_is_satisfied_by_dob_and_blocked_without_it():
     assert missing(result)["dob"]["suggested_source"] == BANK_RECORD
 
 
-def test_related_party_rule_is_ready_only_when_a_related_party_list_is_joined():
-    without = readiness(fields_from_template(template()), SCHEMES, fixture_registry())
-    assert by_id(without)["no-related"]["blocked_by"] == ["related_party"]
-    assert missing(without)["related_party"]["suggested_source"] == SEPARATE_SOURCE
-    related = {"role": "related", "columns": {"CUST_ID": None}, "join": {"on": ["CUST_ID", "CUST_ID"]},
-               "sets": "related_party"}
-    joined = fields_from_template(template(related))
-    assert "related_party" in joined
-    assert by_id(readiness(joined, SCHEMES, fixture_registry()))["no-related"]["status"] == "ready"
+def test_related_party_rule_is_ready_when_the_template_joins_a_related_party_list():
+    """test_joins' real three-file template: loans, customers (one_to_one) and a related-party list
+    (membership, "field": "related_party"), with test_joins' own rule."""
+    joined = joined_template()
+    validate_template(joined, loan_registry())
+    rules = [scheme("joined-rule", JOINED_RULE)]
+    assert fields_from_template(joined) == {"account_id", "person_key", "sanctioned_limit_inr", "dob",
+                                            "related_party"}
+    assert readiness(fields_from_template(joined), rules, loan_registry())["schemes"] == [
+        {"scheme_id": "joined-rule", "version": 1, "status": "ready"}]
+
+    unjoined = joined_template()
+    unjoined["files"].pop()  # the related-party file and its membership join
+    unjoined["joins"].pop()
+    validate_template(unjoined, loan_registry())
+    result = readiness(fields_from_template(unjoined), rules, loan_registry())
+    assert by_id(result)["joined-rule"]["blocked_by"] == ["related_party"]
+    assert missing(result)["related_party"]["suggested_source"] == SEPARATE_SOURCE
 
 
-def test_fields_from_every_file_of_a_template_count():
-    customers = {"role": "customers", "columns": {"CUST_ID": None, "KHATA": "land_parcel_id"}}
-    result = readiness(fields_from_template(template(customers)), SCHEMES, fixture_registry())
-    assert by_id(result)["one-per-parcel"]["status"] == "ready"
+def test_fields_from_a_one_to_one_file_count():
+    customers = {"role": "customers", "columns": {"CID": None, "KHATA": "land_parcel_id"}}
+    spec = template(customers, joins=[{"file": "customers", "on": ["CUST_ID", "CID"], "kind": "one_to_one"}])
+    assert by_id(readiness(fields_from_template(spec), SCHEMES, fixture_registry()))["one-per-parcel"]["status"] == "ready"
+
+
+def test_suggested_sources_follow_the_table():
+    result = readiness({"account_id"}, [scheme("mix", {"all": [
+        leaf("social_category", "eq", "SC"), leaf("annual_family_income"), leaf("land_holding_acres"),
+        leaf("land_parcel_id", "eq", "x"), {"field": "related_party", "op": "is_true", "source": SRC}]})],
+        fixture_registry())
+    assert {name: entry["suggested_source"] for name, entry in missing(result).items()} == {
+        "social_category": BANK_RECORD, "annual_family_income": SEPARATE_SOURCE,
+        "land_holding_acres": SEPARATE_SOURCE, "land_parcel_id": SEPARATE_SOURCE,
+        "related_party": SEPARATE_SOURCE}
 
 
 @pytest.mark.parametrize("state", ["quarantined", "awaiting_approval", "rejected"])
@@ -141,6 +163,79 @@ def test_provenance_rules_need_source_and_as_of_columns():
 
     entry = missing(readiness({"account_id"}, SCHEMES, fixture_registry()))["outstanding_inr"]
     assert entry["provide"] == ["outstanding_inr", "outstanding_inr__source", "outstanding_inr__as_of"]
+
+
+# ---- provenance columns in templates -------------------------------------------------------
+
+PROVENANCE_COLUMNS = {"OS_SRC": "outstanding_inr__source", "OS_DATE": "outstanding_inr__as_of"}
+
+
+def provenance_template(**changes):
+    spec = template(validate=False, **PROVENANCE_COLUMNS)
+    spec["files"][0]["transforms"]["outstanding_inr__as_of"] = {"date_format": "DD-MM-YYYY"}
+    spec["files"][0]["value_maps"]["outstanding_inr__source"] = {"CBS": "bank_record", "SELF": "self_declared"}
+    for key, value in changes.items():
+        spec["files"][0][key] = value
+    return spec
+
+
+def test_a_template_with_provenance_columns_makes_the_provenance_rule_ready():
+    spec = provenance_template()
+    validate_template(spec, fixture_registry())
+    result = readiness(fields_from_template(spec), SCHEMES, fixture_registry())
+    assert by_id(result)["low-dues"]["status"] == "ready"
+    assert "outstanding_inr" not in missing(result)
+
+
+def test_applied_provenance_columns_are_read_by_batch_as_provenance():
+    export = ("ACCT_NO,CUST_ID,SANC_LMT,DOB,OUTSTANDING,CUST_NAME,OS_SRC,OS_DATE\n"
+              "0001,7,1000,01-02-1980,500,Asha,CBS,15-11-2026\n"
+              "0002,8,2000,01-02-1981,600,Ravi,verified_document,\n"
+              "0003,9,3000,01-02-1982,700,Gita,,\n")
+    applied = apply_template({"primary": export}, provenance_template(), fixture_registry())
+    assert applied.csv.splitlines()[0] == ("account_id,person_key,sanctioned_limit_inr,dob,outstanding_inr,"
+                                           "outstanding_inr__source,outstanding_inr__as_of")
+    rows = parse_book(applied.csv, fixture_registry())
+    assert [row["provenance"] for row in rows] == [
+        {"outstanding_inr": {"source": "bank_record", "as_of": "2026-11-15"}},
+        {"outstanding_inr": {"source": "verified_document"}},
+        {},
+    ]
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    (lambda spec: spec["files"][0]["transforms"].pop("outstanding_inr__as_of"),
+     "Field outstanding_inr__as_of needs an explicit date_format"),
+    (lambda spec: spec["files"][0]["columns"].update(OS_SRC="no_such_field__source"), "maps to an unknown field"),
+    (lambda spec: spec["files"][0]["columns"].update(OS_SRC="outstanding_inr__origin"), "maps to an unknown field"),
+    (lambda spec: spec["files"][0]["value_maps"].update(outstanding_inr__source={"CBS": "core_banking"}),
+     "target not in the registry"),
+    (lambda spec: spec["files"][0]["columns"].update(CUST_NAME="outstanding_inr__source"),
+     "mapped from more than one column"),
+])
+def test_invalid_provenance_mappings_are_rejected(change, message):
+    spec = provenance_template()
+    change(spec)
+    with pytest.raises(TemplateError, match=message):
+        validate_template(spec, fixture_registry())
+
+
+def test_a_bad_provenance_cell_names_the_row_and_column_never_the_value():
+    export = ("ACCT_NO,CUST_ID,SANC_LMT,DOB,OUTSTANDING,CUST_NAME,OS_SRC,OS_DATE\n"
+              "0001,7,1000,01-02-1980,500,Asha,ZQX,2026-11-15\n")
+    with pytest.raises(MappingError) as caught:
+        apply_template({"primary": export}, provenance_template(), fixture_registry())
+    assert caught.value.errors == [
+        "Row 2, column OS_SRC: code is not in the value map for outstanding_inr__source.",
+        "Row 2, column OS_DATE: expected a date in DD-MM-YYYY format."]
+    assert not any("ZQX" in error or "2026" in error for error in caught.value.errors)
+
+
+def test_a_membership_join_cannot_set_a_provenance_column():
+    related = {"role": "related", "columns": {"CID": None}}
+    with pytest.raises(TemplateError, match="not a boolean field"):
+        template(related, joins=[{"file": "related", "on": ["CUST_ID", "CID"], "kind": "membership",
+                                  "field": "outstanding_inr__source"}])
 
 
 def test_human_review_rules_are_reported_not_ready():
@@ -207,3 +302,19 @@ def test_api_refuses_data_rows_wrong_type_and_oversized_bodies(kcc_client):  # n
     assert post_header(kcc_client, "account_id", content_type="application/json").status_code == 415
     from dishari.api import MAX_BODY_BYTES
     assert post_header(kcc_client, "a" * (MAX_BODY_BYTES + 1)).status_code == 413
+
+
+def test_api_saves_a_template_with_a_provenance_column_and_reads_its_readiness(kcc_client):  # noqa: F811
+    from conftest import ADMIN_HEADERS
+    assert approve(kcc_client, version=2).status_code == 200
+    spec = {"name": "with-as-of", "source_system": "s", "version": 1, "required_fields": [],
+            "files": [{"role": "primary",
+                       "columns": {"ACCT": "account_id", "CUST": "person_key", "LMT": "sanctioned_limit_inr",
+                                   "LMT_DATE": "sanctioned_limit_inr__as_of"},
+                       "transforms": {"sanctioned_limit_inr__as_of": {"date_format": "YYYY-MM-DD"}}}]}
+    saved = kcc_client.post("/mappings", headers=ADMIN_HEADERS, json={
+        "template": spec, "created_by": "Synthetic Officer", "confirmed_columns": list(spec["files"][0]["columns"])})
+    assert saved.status_code == 201, saved.text
+    body = kcc_client.get("/mappings/with-as-of/readiness").json()
+    assert body["schemes"] == [{"scheme_id": SCHEME, "version": 2, "status": "ready"}]
+    assert body["unrecognized_columns"] == []
