@@ -1,0 +1,31 @@
+{
+  "scheme_id": "arogya_sanjeevani",
+  "version": 1,
+  "source_hash": "sha256:8af4910cf2bde04441367e4bae698aa624bffb1bc081e4aaef76baeb04638083",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          65
+        ],
+        "source": "Policy can be availed by persons between the age of 18 years and 65 years, as Proposer."
+      },
+      {
+        "needs_human_review": "Condition regarding dependent children's age (3 months to 25 years) and financial independence status is not fully expressible with the current registry fields for the proposer.",
+        "source": "Dependent Children (i.e. natural or legally adopted) between the age 3 months to 25 years. If the child above 18 years of age is ﬁnancially independent, he or she shall be ineligible for coverage in the subsequent renewals"
+      }
+    ]
+  }
+}

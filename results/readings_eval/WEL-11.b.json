@@ -1,0 +1,69 @@
+{
+  "scheme_id": "pm_sym",
+  "version": 1,
+  "source_hash": "sha256:c78e98f836a3536f194faa47e4bf1457063005ca85b92c9fa73cee6fd9441684",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [
+    {
+      "from": 15000,
+      "to": 180000,
+      "kind": "monthly_to_annual"
+    }
+  ],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          40
+        ],
+        "source": "Age Requirement: 18 to 40 years."
+      },
+      {
+        "field": "annual_individual_income",
+        "op": "lte",
+        "value": 180000,
+        "source": "Income Limit: Monthly income should be ₹15,000 or less."
+      },
+      {
+        "field": "occupation",
+        "op": "in",
+        "value": [
+          "labour",
+          "agriculture",
+          "self_employed",
+          "other"
+        ],
+        "source": "Unorganised Sector Employment: Workers engaged in professions such as: Street vendors, rag pickers, rickshaw pullers Construction workers, daily wage labourers Agricultural workers, beedi workers Domestic workers, weavers, artisans, fishermen, leather workers, etc."
+      },
+      {
+        "not": {
+          "needs_human_review": "Condition checks coverage under EPF, ESIC, or NPS, which are not present in the registry.",
+          "source": "Should not be covered under the Employees’ Provident Fund (EPF), Employees’ State Insurance Corporation (ESIC), or National Pension Scheme (NPS)."
+        }
+      },
+      {
+        "not": {
+          "field": "income_tax_payer_ever",
+          "op": "is_true",
+          "source": "Should not be an income taxpayer."
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "Condition checks if receiving benefits from any other government pension scheme, which is not a specific registry field.",
+          "source": "Should not be receiving benefits from any other government pension scheme."
+        }
+      }
+    ]
+  }
+}

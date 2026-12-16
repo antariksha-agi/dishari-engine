@@ -1,0 +1,18 @@
+{
+  "scheme_id": "pm_svanidhi",
+  "version": 1,
+  "source_hash": "sha256:753e59209bdceb29d46d6365d3046e358623422c0ddb4403048936639972cf1e",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "needs_human_review": "Eligibility based on being a street vendor vending in various city‑regions (occupation not in registry)",
+    "source": "The target beneficiaries of the scheme are street vendors vending in various city‑regions."
+  }
+}

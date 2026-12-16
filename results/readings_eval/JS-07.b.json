@@ -1,0 +1,32 @@
+{
+  "scheme_id": "pm_svanidhi",
+  "version": 1,
+  "source_hash": "sha256:753e59209bdceb29d46d6365d3046e358623422c0ddb4403048936639972cf1e",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "occupation",
+        "op": "eq",
+        "value": "self_employed",
+        "source": "The target beneficiaries of the scheme are street vendors vending in various city-regions."
+      },
+      {
+        "field": "area_type",
+        "op": "in",
+        "value": [
+          "urban"
+        ],
+        "source": "The target beneficiaries of the scheme are street vendors vending in various city-regions."
+      }
+    ]
+  }
+}

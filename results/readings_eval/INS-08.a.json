@@ -1,0 +1,33 @@
+{
+  "scheme_id": "arogya_sanjeevani",
+  "version": 1,
+  "source_hash": "sha256:b472ee8ce57185ab8d2ca5bfe687ad27abd5034f5da0422f3bfdec55b06c9597",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          0.25,
+          25
+        ],
+        "source": "dependent Children (i.e. natural or legally adopted) between the age 3 months to 25 years."
+      },
+      {
+        "not": {
+          "needs_human_review": "financially independent children above 18 are ineligible",
+          "source": "If the child above 18 years of age is financially independent, he or she shall be ineligible for coverage in the subsequent renewals."
+        }
+      }
+    ]
+  }
+}

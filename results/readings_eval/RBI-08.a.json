@@ -1,0 +1,30 @@
+{
+  "scheme_id": "kcc_2026",
+  "version": 1,
+  "source_hash": "sha256:c6621eac039507e24875045ec64cd28b02f8b5d99a2885a09e52990bbcbcb72f",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": "2027-01-01",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "needs_human_review": "Eligibility for cultivation credit: Farmers (individual / joint borrowers) who are owner cultivators; Tenant farmers, oral lessees, and sharecroppers; Self-Help Groups (SHGs) and Joint Liability Groups (JLGs) of farmers / cultivators including tenant farmers, oral lessees, and sharecroppers.",
+        "source": "The following shall be eligible to avail credit for working capital requirements for cultivation of crops:\n(1) Farmers (individual / joint borrowers), who are owner cultivators;\n\n(2) Tenant farmers, oral lessees, and sharecroppers; and\n\n(3) Self-Help Groups (SHGs) and Joint Liability Groups (JLGs) of farmers / cultivators including tenant farmers, oral lessees, and sharecroppers."
+      },
+      {
+        "needs_human_review": "Eligibility for allied activities credit: Animal husbandry farmers, fishers, fish farmers and farmers (including tenant farmers and sharecroppers) as individual / joint borrowers; and SHGs / JLGs of individuals as above.",
+        "source": "The following borrowers shall be eligible to avail credit for working capital requirements for allied activities:\n\n(1) Animal husbandry farmers, fishers, fish farmers and farmers (including tenant farmers and sharecroppers), undertaking allied activities as per para 7(2) as individual / joint borrowers; and\n(2) SHGs / JLGs of individuals as above."
+      },
+      {
+        "needs_human_review": "Eligibility for investment credit: Beneficiaries specified in paragraph 11 and 14 above shall be eligible to avail investment credit for purposes related to agriculture and allied activities.",
+        "source": "Beneficiaries specified in paragraph 11 and 14 above shall be eligible to avail investment credit for purposes related to agriculture and allied activities, illustratively:"
+      }
+    ]
+  }
+}

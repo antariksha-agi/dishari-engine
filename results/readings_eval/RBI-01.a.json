@@ -1,0 +1,28 @@
+{
+  "scheme_id": "rbi_psl",
+  "version": 1,
+  "source_hash": "sha256:98282aafbd11f15f096e580910a96d4c273e45a95087c26c6c02f86e600ceae2",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "occupation",
+        "op": "eq",
+        "value": "agriculture",
+        "source": "Non-Corporate Farmers (NCF) shall include individual farmers including Small and Marginal Farmers1 (SMFs), proprietorship firms of farmers directly engaged in agriculture and allied activities, and Self-Help Groups (SHGs) or Joint Liability Groups (JLGs) i.e., group of individual farmers, provided banks maintain disaggregated data of such loans."
+      },
+      {
+        "needs_human_review": "Excludes banks’ own employees from housing loan eligibility, but the registry has no field to capture employee status",
+        "source": "Housing loans to banks’ own employees will not be eligible for classification under the priority sector."
+      }
+    ]
+  }
+}

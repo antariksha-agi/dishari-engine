@@ -1,0 +1,71 @@
+{
+  "scheme_id": "kcc_2026",
+  "version": 1,
+  "source_hash": "sha256:c6621eac039507e24875045ec64cd28b02f8b5d99a2885a09e52990bbcbcb72f",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": "2027-01-01",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "all": [
+          {
+            "field": "occupation",
+            "op": "eq",
+            "value": "agriculture",
+            "source": "Farmers (individual / joint borrowers), who are owner cultivators;"
+          },
+          {
+            "field": "land_holding_acres",
+            "op": "gt",
+            "value": 0,
+            "source": "Farmers (individual / joint borrowers), who are owner cultivators;"
+          }
+        ]
+      },
+      {
+        "all": [
+          {
+            "field": "occupation",
+            "op": "eq",
+            "value": "agriculture",
+            "source": "Tenant farmers, oral lessees, and sharecroppers;"
+          },
+          {
+            "field": "land_holding_acres",
+            "op": "lt",
+            "value": 0,
+            "source": "Tenant farmers, oral lessees, and sharecroppers;"
+          }
+        ]
+      },
+      {
+        "needs_human_review": "Eligibility for Self-Help Groups (SHGs) and Joint Liability Groups (JLGs) of farmers / cultivators including tenant farmers, oral lessees, and sharecroppers cannot be expressed with individual-level registry fields.",
+        "source": "Self-Help Groups (SHGs) and Joint Liability Groups (JLGs) of farmers / cultivators including tenant farmers, oral lessees, and sharecroppers."
+      },
+      {
+        "all": [
+          {
+            "field": "occupation",
+            "op": "in",
+            "value": [
+              "agriculture",
+              "other"
+            ],
+            "source": "Animal husbandry farmers, fishers, fish farmers and farmers (including tenant farmers and sharecroppers), undertaking allied activities as per para 7(2) as individual / joint borrowers; and"
+          }
+        ]
+      },
+      {
+        "needs_human_review": "Eligibility for SHGs / JLGs of individuals undertaking allied activities cannot be expressed with individual-level registry fields.",
+        "source": "SHGs / JLGs of individuals as above."
+      }
+    ]
+  }
+}

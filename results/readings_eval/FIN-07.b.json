@@ -1,0 +1,65 @@
+{
+  "scheme_id": "scss",
+  "version": 1,
+  "source_hash": "sha256:3ee569112d755667686e3369cab258ff22dab2d327f924595c0565f8b8be1e99",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "any": [
+          {
+            "field": "age",
+            "op": "gte",
+            "value": 60,
+            "source": "who has attained the age of sixty years on the date of opening of the account; or"
+          },
+          {
+            "all": [
+              {
+                "field": "age",
+                "op": "between",
+                "value": [
+                  55,
+                  59
+                ],
+                "source": "who has attained the age of fifty-five years or more but less than sixty years, and who has retired on superannuation or otherwise on the date of opening of an account under this Scheme, subject to the condition that the account is opened by such individual within one month of the date of receipt of the retirement benefits and proof of date of disbursal of such retirement benefit(s) along with a certificate from the employer indicating the details of retirement on superannuation or otherwise, retirement benefits, employment held and period of such employment with the employer, is attached with the application form:"
+              },
+              {
+                "needs_human_review": "Condition requires retirement on superannuation or otherwise, opening within one month of receipt of retirement benefits, and attachment of specific proofs/certificates which are not in the registry.",
+                "source": "who has attained the age of fifty-five years or more but less than sixty years, and who has retired on superannuation or otherwise on the date of opening of an account under this Scheme, subject to the condition that the account is opened by such individual within one month of the date of receipt of the retirement benefits and proof of date of disbursal of such retirement benefit(s) along with a certificate from the employer indicating the details of retirement on superannuation or otherwise, retirement benefits, employment held and period of such employment with the employer, is attached with the application form:"
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "field": "age",
+                "op": "gte",
+                "value": 50,
+                "source": "Provided that the retired personnel of Defence Services (excluding Civilian Defence employees) shall be eligible to open an account under this Scheme on attaining the age of fifty years subject to the fulfilment of other specified conditions."
+              },
+              {
+                "needs_human_review": "Condition requires being a retired personnel of Defence Services (excluding Civilian Defence employees), which is not in the registry.",
+                "source": "Provided that the retired personnel of Defence Services (excluding Civilian Defence employees) shall be eligible to open an account under this Scheme on attaining the age of fifty years subject to the fulfilment of other specified conditions."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "not": {
+          "needs_human_review": "Exclusion for successor or legal heir of a deceased serving personnel depositing terminal benefits.",
+          "source": "The successor or legal heir of a deceased serving personnel shall not be eligible to deposit the terminal benefits of such deceased personnel under this Scheme."
+        }
+      }
+    ]
+  }
+}

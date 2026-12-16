@@ -1,0 +1,18 @@
+{
+  "scheme_id": "pm_mudra",
+  "version": 1,
+  "source_hash": "sha256:0832023d6ed3810aa2d1e0c399185caeb4e5f45b3b94cda652e194e9fb5f997b",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "needs_human_review": "The eligibility condition requires the applicant to have availed and successfully repaid previous loans under the Tarun Category (Mudra loans above Rs 5 lakhs to Rs 10 lakhs). This specific history of prior Mudra loan repayment is not represented by any field in the provided registry (e.g., 'prior_govt_subsidy' refers to subsidies, not loan repayment history, and there is no field for specific loan category history).",
+    "source": "The entrepreneurs who have availed and successfully repaid previous loans under Tarun Category (Mudra loans above Rs 5 lakhs to Rs 10 lakhs) from time to time to be complied."
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "scheme_id": "pm_surya_ghar",
+  "version": 1,
+  "source_hash": "sha256:cd6c40d5c3b97772bb12d5c261a41e2f116837c75eceedc43b6ebcd55b0d4c6e",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": "2024-02-13",
+  "valid_to": "2027-03-31",
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "needs_human_review": "Consumer must have a valid Consumer Account Number (or its equivalent consumer ID) for a Distribution Utility",
+        "source": "Any interested consumer with a valid Consumer Account Number (or its equivalent consumer ID) for a Distribution Utility (Distribution Companies, or in some cases Power/Energy Department of the state wherever applicable) shall apply on the National Portal."
+      },
+      {
+        "needs_human_review": "Installation must be on a roof, terrace, balcony or on top of elevated structures",
+        "source": "installations on a roof/terrace/balcony or on top of elevated structures."
+      },
+      {
+        "needs_human_review": "Special Building Integrated PV (BiPV) systems are eligible",
+        "source": "Special RTS installations such as Building Integrated PV (BiPV) systems shall also be considered eligible for CFA support."
+      },
+      {
+        "needs_human_review": "Group Net Metering or Virtual Net Metering installations are eligible if located on roof/terrace/balcony/elevated structures or as BiPV and approved by DISCOM",
+        "source": "installations under metering mechanisms such as Group Net Metering and Virtual Net Metering shall be eligible for CFA if the installations are on any roof/terrace/balcony or on top of elevated structures or as BiPV and the metering arrangement is approved by the DISCOM."
+      },
+      {
+        "needs_human_review": "Solar modules must satisfy Domestic Content Requirement (domestically manufactured modules and cells)",
+        "source": "Solar modules used in the installation must satisfy the Domestic Content Requirement condition i.e., domestically manufactured modules manufactured from domestically manufactured cells."
+      },
+      {
+        "needs_human_review": "If consumer previously received CFA, additional CFA is only for capacity up to 3 kW beyond prior size",
+        "source": "A rooftop solar installation by residential consumers/RWAs that has availed CFA under a prior/current scheme for rooftop solar by Ministry of New and Renewable Energy and has subsequently increased the RTS installation size shall be eligible for additional CFA under the current scheme only for the balance capacity up to 3 kW of overall RTS plant size."
+      },
+      {
+        "needs_human_review": "CFA can be claimed only once per installation; relocated systems are ineligible",
+        "source": "A rooftop solar installation shall be eligible for CFA only once after installation. If an already installed rooftop solar is shifted/relocated to a new location, such a system shall not be eligible for CFA under the scheme."
+      },
+      {
+        "needs_human_review": "Applications before 13 Feb 2024 are covered under Phase II and eligible; applications on/after that date are eligible under the new scheme with specified subsidy limits",
+        "source": "Note: all applications received prior to launch of PM - Surya Ghar : Muft Bijli Yojana (before 13th Feb 2024 will be covered under the Phase II rooftop solar programme) and will be eligible for the CFA as indicate above. All applications submitted under the Phase II of rooftop solar programme will be admissible for CFA if the claim is received till October 2024. The claims received after October 2024 will not be entertained.\nApplication received under PM - Surya Ghar : Muft Bijli Yojana (on and after 13 th Feb 2024)"
+      }
+    ]
+  }
+}

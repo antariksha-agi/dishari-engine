@@ -1,0 +1,75 @@
+{
+  "scheme_id": "pmuy",
+  "version": 1,
+  "source_hash": "sha256:8d4a35d1cbfb9c60e5c99b1f0211f21d5016a4501994934e7c79fc76ca9a505f",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "gender",
+        "op": "eq",
+        "value": "female",
+        "source": "Adult woman belonging to any of the following categories."
+      },
+      {
+        "needs_human_review": "Eligibility based on listed social categories (SC, ST, PMAY‑Gramin, Most Backward Classes, AAY, Tea and Ex‑Tea Garden tribes, Forest Dwellers, River Islands, SECC Households, Poor Household as per 14‑point declaration) is not directly mappable to registry fields",
+        "source": "1. SC Households 2. ST Households 3. Pradhan Mantri Awas Yojana (Gramin) 4. Most Backward Classes 5. Antyodaya Anna Yojana (AAY) 6. Tea and Ex‑Tea Garden tribes 7. Forest Dwellers 8. People residing in Islands and River Islands 9. SECC Households (AHL TIN) 10. Poor Household as per 14‑point declaration"
+      },
+      {
+        "needs_human_review": "Migrant families eligibility (adult women of poor migrant families) is not directly mappable to registry fields",
+        "source": "The adult women of poor migrant families will be eligible to apply for a PMUY connection. Further, migrant applicants can submit a self‑declaration as proof of address and family composition."
+      },
+      {
+        "not": {
+          "field": "land_holding_acres",
+          "op": "gt",
+          "value": 2.5,
+          "source": "Own more than 2.5 acres of irrigated land with 1 irrigation equipment."
+        }
+      },
+      {
+        "not": {
+          "field": "annual_individual_income",
+          "op": "gt",
+          "value": 120000,
+          "source": "Any of the members of household earning more than Rs. 10,000 per month."
+        }
+      },
+      {
+        "not": {
+          "field": "land_holding_acres",
+          "op": "gte",
+          "value": 5,
+          "source": "Own 5 acres or more of irrigated land for two or more crop season."
+        }
+      },
+      {
+        "not": {
+          "field": "income_tax_payer_ever",
+          "op": "is_true",
+          "source": "Pay income tax."
+        }
+      },
+      {
+        "not": {
+          "field": "land_holding_acres",
+          "op": "gte",
+          "value": 7.5,
+          "source": "Own at least 7.5 acres of land or more with at least one irrigation equipment."
+        }
+      },
+      {
+        "needs_human_review": "Exclusion criteria items not represented in registry (motorized vehicle/fishing boat, professional tax, mechanized agricultural equipment, dwelling type, Kisan credit card limit, refrigerator ownership, household member government employee, landline phone, non‑agricultural enterprises)",
+        "source": "1. Motorized 2/3/4 wheeler / fishing boat. 2. Pay professional tax. 3. Own Mechanized 3/ 4-wheeler Agricultural equipment. 4. Dwell in 3 or more rooms with pucca walls and roof. 5. Possess Kisan credit card with credit limit of over ₹ 50,000/-. 6. Own a refrigerator. 7. Household member is a government employee. 8. Own landline phone. 9. Household with non‑agricultural enterprises registered with government."
+      }
+    ]
+  }
+}

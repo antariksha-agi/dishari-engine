@@ -1,0 +1,57 @@
+{
+  "scheme_id": "pm_kisan",
+  "version": 1,
+  "source_hash": "sha256:88c19b0c19bc351374288eba76ffee47996f44b1b8beddbcd3ca9730d50f971b",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": "2019-02-01",
+  "valid_from": null,
+  "valid_to": "2031-03-31",
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "occupation",
+        "op": "eq",
+        "value": "agriculture",
+        "source": "The scheme aims to supplement the financial needs of all landholding farmers’ families in procuring various inputs to ensure proper crop health and appropriate yields, commensurate with the anticipated farm income as well as for domestic needs."
+      },
+      {
+        "field": "land_holding_acres",
+        "op": "gt",
+        "value": 0,
+        "source": "The scheme aims to supplement the financial needs of all landholding farmers’ families in procuring various inputs to ensure proper crop health and appropriate yields, commensurate with the anticipated farm income as well as for domestic needs."
+      },
+      {
+        "not": {
+          "field": "income_tax_payer_ever",
+          "op": "is_true",
+          "source": "All Persons who paid Income Tax in last assessment year."
+        }
+      },
+      {
+        "not": {
+          "field": "occupation",
+          "op": "in",
+          "value": [
+            "other"
+          ],
+          "source": "Professionals like Doctors, Engineers, Lawyers, Chartered Accountants, and Architects registered with Professional bodies and carrying out profession by undertaking practices."
+        }
+      },
+      {
+        "not": {
+          "needs_human_review": "Exclusion of Non-resident Indians (NRIs) in terms of the provisions of the Income Tax Act, 1961. The registry does not have a field for NRI status or citizenship residency status distinct from indian_citizen.",
+          "source": "In case of new beneficiaries being uploaded on the PM-KISAN Portal, all land holding farmers’ families who are Non-resident Indians (NRIs) in terms of the provisions of the Income Tax Act, 1961 shall be excluded from any benefit under the Scheme."
+        }
+      },
+      {
+        "needs_human_review": "Eligibility depends on names being entered into land records, with specific exceptions for North-East States and Jharkhand. The registry does not have a field for 'name in land records' or specific state exceptions for this condition.",
+        "source": "The benefit shall be paid to only those farmers’ families whose names are entered into the land records. Exception has, however, been made for North-East States and Jharkhand in this regard."
+      }
+    ]
+  }
+}

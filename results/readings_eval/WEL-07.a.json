@@ -1,0 +1,47 @@
+{
+  "scheme_id": "nsap_ignwps",
+  "version": 1,
+  "source_hash": "sha256:728b3a5536456add46b1f5c22e58b5d6a4718f6ccca626d31d62129d8c29dbfe",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          40,
+          64
+        ],
+        "source": "In February 2009, Government of India approved pension to widows below poverty line in the age group of 40-64 years."
+      },
+      {
+        "field": "bpl",
+        "op": "is_true",
+        "source": "From the year 2007, the scheme was expanded to cover all eligible persons Below Poverty Line (BPL)."
+      },
+      {
+        "field": "indian_citizen",
+        "op": "is_true",
+        "source": "The scheme was introduced ... targeting the destitutes, defined as any person who has little or no regular means of subsistence ... to be identified by the States and UTs, with the objective of providing a basic level of financial support."
+      },
+      {
+        "field": "gender",
+        "op": "eq",
+        "value": "female",
+        "source": "In February 2009, Government of India approved pension to widows below poverty line in the age group of 40-64 years."
+      },
+      {
+        "needs_human_review": "widow status (must be a widow of a deceased spouse)",
+        "source": "In February 2009, Government of India approved pension to widows below poverty line in the age group of 40-64 years."
+      }
+    ]
+  }
+}

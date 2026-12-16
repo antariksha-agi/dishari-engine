@@ -1,0 +1,32 @@
+{
+  "scheme_id": "nsap_nfbs",
+  "version": 1,
+  "source_hash": "sha256:728b3a5536456add46b1f5c22e58b5d6a4718f6ccca626d31d62129d8c29dbfe",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "bpl",
+        "op": "is_true",
+        "source": "From the year 2007, the scheme was expanded to cover all eligible persons Below Poverty Line (BPL)."
+      },
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          60
+        ],
+        "source": "The death of such a bread- winner should have occurred whilst he/she is more than 18 years of age and less than 60 years of age."
+      }
+    ]
+  }
+}

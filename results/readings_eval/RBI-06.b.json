@@ -1,0 +1,98 @@
+{
+  "scheme_id": "kcc_2026",
+  "version": 1,
+  "source_hash": "sha256:5d252ae3cb1f62f457624b62a982c2f07b0a850df96ac87354f1f8389780e3b5",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": "2027-01-01",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "all": [
+          {
+            "field": "occupation",
+            "op": "eq",
+            "value": "agriculture",
+            "source": "Farmers (individual / joint borrowers), who are owner cultivators;"
+          },
+          {
+            "field": "land_holding_acres",
+            "op": "gt",
+            "value": 0,
+            "source": "Farmers (individual / joint borrowers), who are owner cultivators;"
+          }
+        ]
+      },
+      {
+        "all": [
+          {
+            "field": "occupation",
+            "op": "eq",
+            "value": "agriculture",
+            "source": "Tenant farmers, oral lessees, and sharecroppers; and"
+          },
+          {
+            "field": "land_holding_acres",
+            "op": "eq",
+            "value": 0,
+            "source": "Tenant farmers, oral lessees, and sharecroppers; and"
+          }
+        ]
+      },
+      {
+        "all": [
+          {
+            "field": "occupation",
+            "op": "eq",
+            "value": "agriculture",
+            "source": "Self-Help Groups (SHGs) and Joint Liability Groups (JLGs) of farmers / cultivators including tenant farmers, oral lessees, and sharecroppers."
+          },
+          {
+            "needs_human_review": "Condition requires the applicant to be part of a Self-Help Group (SHG) or Joint Liability Group (JLG), which is not a field in the registry.",
+            "source": "Self-Help Groups (SHGs) and Joint Liability Groups (JLGs) of farmers / cultivators including tenant farmers, oral lessees, and sharecroppers."
+          }
+        ]
+      },
+      {
+        "all": [
+          {
+            "field": "occupation",
+            "op": "in",
+            "value": [
+              "agriculture",
+              "other"
+            ],
+            "source": "Animal husbandry farmers, fishers, fish farmers and farmers (including tenant farmers and sharecroppers), undertaking allied activities as per para 8(2) as individual / joint borrowers; and"
+          },
+          {
+            "needs_human_review": "Condition specifies 'Animal husbandry farmers, fishers, fish farmers' which are specific sub-categories of agriculture/allied activities not distinctly mapped to the registry's occupation values (agriculture, labour, self_employed, salaried, student, unemployed, other).",
+            "source": "Animal husbandry farmers, fishers, fish farmers and farmers (including tenant farmers and sharecroppers), undertaking allied activities as per para 8(2) as individual / joint borrowers; and"
+          }
+        ]
+      },
+      {
+        "all": [
+          {
+            "field": "occupation",
+            "op": "in",
+            "value": [
+              "agriculture",
+              "other"
+            ],
+            "source": "SHGs / JLGs of individuals as above."
+          },
+          {
+            "needs_human_review": "Condition requires the applicant to be part of a Self-Help Group (SHG) or Joint Liability Group (JLG), which is not a field in the registry.",
+            "source": "SHGs / JLGs of individuals as above."
+          }
+        ]
+      }
+    ]
+  }
+}

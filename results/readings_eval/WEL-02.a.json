@@ -1,0 +1,62 @@
+{
+  "scheme_id": "pm_kmy",
+  "version": 1,
+  "source_hash": "sha256:bcc1920ac8e446a769079eeab75082ad0edf64469861e0a62bb1255e78bd17d4",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "age",
+        "op": "between",
+        "value": [
+          18,
+          40
+        ],
+        "source": "All Small and Marginal Farmers (SMFs) in all States and Union Territories of the country, who are of the age of 18 years and above and upto the age of 40 years, and who do not fall within the purview of the exclusion criteria as mentioned in the guidelines, are eligible to avail the benefits of this Scheme by joining it."
+      },
+      {
+        "field": "indian_citizen",
+        "op": "is_true",
+        "value": 2,
+        "source": "The Government of India has introduced an old age pension scheme for all land holding Small and Marginal Farmers (SMFs) in the country...",
+        "not": {
+          "any": [
+            {
+              "field": "income_tax_payer_ever",
+              "op": "is_true",
+              "source": "All Persons who paid Income Tax in last assessment year."
+            },
+            {
+              "needs_human_review": "Institutional land holder exclusion",
+              "source": "All Institutional Land holders;"
+            },
+            {
+              "needs_human_review": "Holder of constitutional post exclusion",
+              "source": "Former and present holders of constitutional posts"
+            },
+            {
+              "needs_human_review": "Minister/legislator exclusion",
+              "source": "Former and present Ministers/ State Ministers and former/present Members of Lok Sabha/ Rajya Sabha/ State Legislative Assemblies/ State Legislative Councils,former and present Mayors of Municipal Corporations, former and present Chairpersons of District Panchayats."
+            },
+            {
+              "needs_human_review": "Government employee exclusion",
+              "source": "All serving or retired officers and employees of Central/ State Government Ministries/ Offices/Departments and their field units, Central or State PSEs and Attached offices/ Autonomous Institutions under Government as well as regular employees of the Local Bodies (Excluding Multi Tasking Staff / Class IV/Group D employees)"
+            },
+            {
+              "needs_human_review": "Professional exclusion",
+              "source": "Professionals like Doctors, Engineers, Lawyers, Chartered Accountants, and Architects registered with Professional bodies and carrying out profession by undertaking practice."
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

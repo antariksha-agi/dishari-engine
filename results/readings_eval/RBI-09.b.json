@@ -1,0 +1,46 @@
+{
+  "scheme_id": "kcc_2026",
+  "version": 1,
+  "source_hash": "sha256:711399084ed33e4cf2088a9b401f07f378daf407631a1779c6aaa6d43f3b09df",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "qwen/qwen3.8-27b",
+    "prompt_version": "p4"
+  },
+  "reference_date": null,
+  "valid_from": "2027-01-01",
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "any": [
+      {
+        "all": [
+          {
+            "field": "occupation",
+            "op": "eq",
+            "value": "agriculture",
+            "source": "Farmers (individual / joint borrowers), who are owner cultivators;"
+          },
+          {
+            "field": "occupation",
+            "op": "eq",
+            "value": "agriculture",
+            "source": "Tenant farmers, oral lessees, and sharecroppers; and"
+          }
+        ]
+      },
+      {
+        "needs_human_review": "The text specifies eligibility for 'Self-Help Groups (SHGs) and Joint Liability Groups (JLGs) of farmers / cultivators including tenant farmers, oral lessees, and sharecroppers', but the registry does not have a field for group type or borrower structure.",
+        "source": "Self-Help Groups (SHGs) and Joint Liability Groups (JLGs) of farmers / cultivators including tenant farmers, oral lessees, and sharecroppers."
+      },
+      {
+        "needs_human_review": "The text specifies eligibility for 'Animal husbandry farmers, fishers, fish farmers and farmers (including tenant farmers and sharecroppers), undertaking allied activities as per para 7(2) as individual / joint borrowers', but the registry does not have specific fields for animal husbandry, fishing, or allied activities distinct from general agriculture.",
+        "source": "Animal husbandry farmers, fishers, fish farmers and farmers (including tenant farmers and sharecroppers), undertaking allied activities as per para 7(2) as individual / joint borrowers; and"
+      },
+      {
+        "needs_human_review": "The text specifies eligibility for 'SHGs / JLGs of individuals as above' for allied activities, but the registry does not have a field for group type or borrower structure.",
+        "source": "SHGs / JLGs of individuals as above."
+      }
+    ]
+  }
+}
