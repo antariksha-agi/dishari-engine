@@ -24,7 +24,8 @@ from starlette.responses import Response
 
 from .advisories import stored_advisories
 from .batch import BookError, parse_book, report_rows, to_csv
-from .compare import InvalidRowsError, compare, flag_rows
+from .clauses import CATALOGS, clause_diff, product_of
+from .compare import InvalidRowsError, compare, fields_used, flag_rows
 from .compilation import CompilationAdapters, CompilationError, prepare_compilation
 from .db import (
     Database, DatabaseConfigurationError, DatabaseDeadlineError, DatabaseError,
@@ -173,6 +174,15 @@ class CompareRequest(BaseModel):
     @classmethod
     def validate_evaluation_date(cls, value: Any) -> date:
         return parse_evaluation_date(value)
+
+
+class CrossIssuerRequest(CompareRequest):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
+        "scheme_a": {"scheme_id": "ins-03", "version": 1},
+        "scheme_b": {"scheme_id": "ins-08", "version": 1},
+        "rows": [{"id": "proposer-1", "facts": {"dob": "1984-05-01"}}],
+        "evaluation_date": "2026-11-29",
+    }]})
 
 
 def _nonempty_text(value: str) -> str:
@@ -818,6 +828,94 @@ def compare_schemes(body: CompareRequest, request: Request) -> dict | JSONRespon
                      "review_state": stored[0]["review_state"]},
         "scheme_b": {"scheme_id": stored[1]["scheme_id"], "version": stored[1]["version"],
                      "review_state": stored[1]["review_state"]},
+        "provenance_notes": provenance_notes,
+    }
+
+
+@production_router.post(
+    "/compare/cross-issuer", response_model=dict[str, Any],
+    responses={
+        **NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES,
+        409: {"model": ErrorResponse, "description":
+              "A requested revision is not approved, or was compiled against a fact registry version the "
+              "current registry does not support."},
+    },
+    summary="Compare two issuers' approved versions of one standard product",
+)
+def compare_issuers(body: CrossIssuerRequest, request: Request) -> dict | JSONResponse:
+    """Evaluate each row under two different approved schemes for the same product, and diff their clauses.
+
+    Analysis, not a decision: nothing is stored. Both revisions must be approved and on a supported
+    fact registry. Both schemes must belong to the same product in the source index; the fields each
+    rule reads are reported, not required to match. "clauses" compares the rules clause by clause
+    against each side's stored source text, and is null when the product has no clause catalog.
+    A superseded revision is allowed; latest_version shows it.
+    """
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    refs = (body.scheme_a, body.scheme_b)
+    if refs[0].scheme_id == refs[1].scheme_id:
+        return error_response(422, "Both revisions belong to one scheme; use /compare for revisions of one scheme.")
+    try:
+        products = [product_of(ref.scheme_id) for ref in refs]
+    except OSError:
+        LOGGER.error("The source index could not be read.")
+        return error_response(503, "Source index is unavailable.")
+    for ref, product in zip(refs, products):
+        if product is None:
+            return error_response(422, f"Scheme {ref.scheme_id} has no product in the source index.")
+    if products[0] != products[1]:
+        return error_response(
+            422, f"Schemes {refs[0].scheme_id} ({products[0]}) and {refs[1].scheme_id} ({products[1]}) "
+                 "are not versions of the same product.")
+    try:
+        registry, evaluate = _registries(database)
+        _reject_computed_facts(registry, [row.get("facts") for row in body.rows if isinstance(row, dict)])
+        stored = []
+        for ref in refs:
+            scheme = database.get_scheme(ref.scheme_id, ref.version, with_review=True)
+            if scheme is None:
+                return error_response(404, f"Scheme not found: {ref.scheme_id} version {ref.version}.")
+            if scheme["review_state"] != "approved":
+                reason = _not_approved_message(scheme["review_state"], scheme["reviewer"]).removeprefix("Scheme")
+                return error_response(409, f"Scheme {ref.scheme_id} version {ref.version}{reason}")
+            if (refused := _unsupported_registry(database, scheme, registry)) is not None:
+                return refused
+            stored.append({**scheme, "latest_version": database.get_latest_version(ref.scheme_id)})
+        rows, provenance_notes = _trusted_rows(body.rows, registry, body.evaluation_date.isoformat())
+        envelopes = [scheme["envelope"] for scheme in stored]
+        result = compare(envelopes[0], envelopes[1], rows, body.evaluation_date.isoformat(), evaluator=evaluate,
+                         prepare=lambda rows: book_prepass(rows, registry))
+    except InvalidSchemeRecordError:
+        return error_response(422, "Scheme identifier is invalid.")
+    except (InvalidRowsError, InvalidApplicantInput) as exc:
+        return error_response(422, str(exc))
+    except RegistryLoadError:
+        return error_response(503, "Fact registry is unavailable.")
+    except UnsupportedRuleError:
+        LOGGER.error("A stored scheme rule could not be compared.")
+        return error_response(500, "Stored scheme rule is unsupported.")
+    except DatabaseError as exc:
+        return _database_error(exc)
+
+    product = products[0]
+    catalog = CATALOGS.get(product)
+    clauses = None if catalog is None else {
+        "catalog": product,
+        **clause_diff(envelopes[0], stored[0]["source_text"], envelopes[1], stored[1]["source_text"], catalog),
+    }
+    fields_a, fields_b = (fields_used(envelope) for envelope in envelopes)
+    return {
+        **result,
+        **{key: {"scheme_id": scheme["scheme_id"], "version": scheme["version"],
+                 "review_state": scheme["review_state"], "latest_version": scheme["latest_version"],
+                 "product": product}
+           for key, scheme in zip(("scheme_a", "scheme_b"), stored)},
+        "fields": {"shared": sorted(fields_a & fields_b), "only_a": sorted(fields_a - fields_b),
+                   "only_b": sorted(fields_b - fields_a)},
+        "clauses": clauses,
+        "clauses_note": None if catalog is not None else f"No clause catalog for product {product}.",
         "provenance_notes": provenance_notes,
     }
 
@@ -1573,7 +1671,8 @@ def create_app(
             # Keep exception messages and request data out of logs and API responses.
             LOGGER.error("Unexpected error while handling an API request.")
             response = error_response(500, "An unexpected server error occurred.")
-        if request.url.path in ("/evaluate", "/compare", "/batch", "/path-to-eligible", "/readiness") or request.url.path.startswith(
+        if request.url.path in ("/evaluate", "/compare", "/compare/cross-issuer", "/batch", "/path-to-eligible",
+                                "/readiness") or request.url.path.startswith(
                 ("/evaluations/", "/mappings")):
             response.headers["Cache-Control"] = "no-store"
         return response

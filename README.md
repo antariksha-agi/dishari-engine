@@ -188,6 +188,8 @@ Some limits apply to a group of accounts, not to one applicant: KCC Rs 3 lakh pe
 
 `POST /compare` runs the pre-pass over the submitted rows. `POST /evaluate` sees one applicant, so computed fields are always missing there, and a rule that needs one returns `insufficient_data`. Both routes reject a client-supplied computed field with 422, because a borrower could otherwise send their own total to get past the cap.
 
+`POST /compare/cross-issuer` takes the same body as `/compare` but compares two *different* schemes of one standard product (e.g. `ins-03` and `ins-07`, both Arogya Sanjeevani by the `scheme_key` in `sources/index.csv`). Both revisions must be approved (409 otherwise) and on a supported registry (the same 409 recompile). Different products, or two revisions of one scheme, are refused with 422. Fields that only one rule reads are reported in `fields`, not refused. `clauses` diffs the rules clause by clause against each side's stored source text, with the same classes as `scripts/cross_issuer.py` (`dishari/clauses.py`), and is null with a `clauses_note` when the product has no clause catalog. `latest_version` flags a superseded revision. Nothing is stored.
+
 Use the existing virtual environment to run the core tests and development server.
 
 ```powershell

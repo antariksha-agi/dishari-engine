@@ -252,6 +252,7 @@ def test_swagger_and_openapi_match_the_endpoint_contract(client):
         "/schemes/{scheme_id}/{version}/approve": "post",
         "/schemes/{scheme_id}/{version}/reject": "post",
         "/compare": "post",
+        "/compare/cross-issuer": "post",
         "/batch": "post",
         "/proof/verify": "get",
         "/proof/head": "get",
@@ -284,6 +285,7 @@ def test_swagger_and_openapi_match_the_endpoint_contract(client):
     schemas = definition["components"]["schemas"]
     for path, request_model in (
         ("/compile", "CompileRequest"), ("/evaluate", "EvaluateRequest"), ("/compare", "CompareRequest"),
+        ("/compare/cross-issuer", "CrossIssuerRequest"),
     ):
         body = paths[path]["post"]["requestBody"]["content"]["application/json"]
         assert body["schema"] == {"$ref": f"#/components/schemas/{request_model}"}

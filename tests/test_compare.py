@@ -9,12 +9,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from dishari import api
+from dishari import api, db, registry
 from dishari.compare import MAX_ROWS, InvalidRowsError, compare, rule_diff
-from dishari.evaluate import UnsupportedRuleError
+from dishari.evaluate import UnsupportedRuleError, recompile_message
 from test_api_integration import (  # Synthetic compiler, verifier and source index; no network.
     BASE_FACTS, SCHEME, compile_scheme, database, synthetic_adapters, synthetic_compiler, synthetic_verifier,
 )
+from test_db import TEST_SALT, scheme_record, store, url
 from test_review import approve
 
 DATE = "2026-11-29"
@@ -257,3 +258,169 @@ def test_compare_api_rejects_duplicates_and_unknown_versions(client):
 def test_development_app_has_no_compare_route():
     with TestClient(api.create_development_app()) as client:
         assert client.post("/compare", json={}).status_code == 404
+
+
+# ---- POST /compare/cross-issuer ----------------------------------------------------------
+
+ROOT = Path(__file__).resolve().parents[1]
+CROSS = "/compare/cross-issuer"
+ADULT = {"id": "age-40", "facts": {"dob": "1986-01-01"}}  # ages on DATE
+CHILD = {"id": "age-10", "facts": {"dob": "2016-01-01"}}
+SENIOR = {"id": "age-70", "facts": {"dob": "1956-01-01"}}
+
+
+def approvable(node):
+    """The rule without its needs_human_review leaves. A live revision may not hold any
+    (db._trusted_leaves), so this is the most an officer could approve from these compilations."""
+    if "needs_human_review" in node:
+        return None
+    if "not" in node:
+        inner = approvable(node["not"])
+        return None if inner is None else {"not": inner}
+    for key in ("all", "any"):
+        if key in node:
+            kept = [child for child in map(approvable, node[key]) if child is not None]
+            return None if not kept else kept[0] if len(kept) == 1 else {key: kept}
+    return node
+
+
+def issuer_record(source_id, version=1, *, status="live", fact_schema_version="3", rule=None):
+    """A stored revision as the API would compile it: id = lowercase source_id, real rule and text."""
+    scheme_id = source_id.lower()
+    compiled = json.loads((ROOT / "rules" / f"{source_id}.json").read_text(encoding="utf-8"))
+    record = scheme_record(scheme_id, version, status=status)
+    record["source_text"] = (ROOT / "sources" / "text" / f"{source_id}.txt").read_text(encoding="utf-8")
+    record["source_hash"] = compiled["source_hash"]
+    record["envelope"] = {**compiled, "scheme_id": scheme_id, "version": version,
+                          "fact_schema_version": fact_schema_version,
+                          "rule": approvable(compiled["rule"]) if rule is None else rule}
+    return record
+
+
+def stored(database, record, decision="approved"):
+    store(database, record)
+    if decision:
+        database.decide(record["scheme_id"], record["version"], reviewer="Officer", decision=decision,
+                        reason=None if decision == "approved" else "Wrong clause.")
+
+
+@pytest.fixture
+def issuers(tmp_path):
+    database = db.Database(url(tmp_path / "issuers.sqlite3"), facts_salt=TEST_SALT)
+    with TestClient(api.create_app(database=database)) as test_client:
+        stored(database, issuer_record("INS-03"))
+        stored(database, issuer_record("INS-07"))
+        yield test_client, database
+
+
+def cross(client, a, b, rows=(ADULT,), version_a=1, version_b=1):
+    return client.post(CROSS, json={"scheme_a": {"scheme_id": a, "version": version_a},
+                                    "scheme_b": {"scheme_id": b, "version": version_b},
+                                    "rows": list(rows), "evaluation_date": DATE})
+
+
+def test_cross_issuer_reports_flips_clauses_and_fields_and_stores_nothing(issuers):
+    client, database = issuers
+    head = database.proof_head()
+    response = cross(client, "ins-03", "ins-07", rows=(ADULT, CHILD, SENIOR))
+
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    body = response.json()
+    assert body["summary"]["transitions"] == {"not_eligible->eligible": 2} and body["summary"]["unchanged"] == 1
+    flips = {change["id"]: change["decided_by_b"] for change in body["changes"]}
+    # Who flips, and which clause did it: the child is let in by INS-07's dependent-children clause,
+    # the 70-year-old by its bariatric "18 years or older" treatment condition.
+    assert "Dependent Children" in json.dumps(flips["age-10"])
+    assert "The member has to be 18 years of age or older" in json.dumps(flips["age-70"])
+    assert body["fields"] == {"shared": ["age"], "only_a": [], "only_b": []}
+    assert body["scheme_a"] == {"scheme_id": "ins-03", "version": 1, "review_state": "approved",
+                                "latest_version": 1, "product": "arogya_sanjeevani"}
+    assert body["scheme_b"]["scheme_id"] == "ins-07"
+    clauses = body["clauses"]
+    assert clauses["catalog"] == "arogya_sanjeevani" and body["clauses_note"] is None
+    assert [(a["clause"], a["encoding"]) for a in clauses["agreed"]] == [
+        ("proposer_age_18_65", "age between [18, 65]")]
+    # The same findings as results/cross_issuer.csv: INS-03's prospectus does not state the child
+    # range (b), and INS-07 compiled the bariatric condition as an entry condition (d).
+    assert [(r["clause"], r["class"], r["side"]) for r in clauses["differences"]] == [
+        ("child_3m_25", "b", "a"), ("bariatric_surgery", "d", "b")]
+    assert database.list_evaluations() == [] and database.proof_head() == head
+
+
+def test_cross_issuer_reports_disjoint_fields_instead_of_refusing(issuers):
+    client, database = issuers
+    citizens = {"field": "indian_citizen", "op": "eq", "value": True, "source": "Synthetic citizenship clause."}
+    stored(database, issuer_record("INS-04", rule=citizens))
+    response = cross(client, "ins-03", "ins-04")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["fields"] == {"shared": [], "only_a": ["age"], "only_b": ["indian_citizen"]}
+    assert body["changes"][0]["missing_b"] == ["indian_citizen"]
+    assert body["clauses"]["untagged"] == [
+        {"side": "b", "encoding": "indian_citizen eq true", "sentence": "Synthetic citizenship clause."}]
+
+
+@pytest.mark.parametrize("side", ["a", "b"])
+@pytest.mark.parametrize(("status", "decision", "message"), [
+    ("quarantined", None, "is not live: quarantined by the verifier."),
+    ("live", None, "is not live: awaiting officer approval."),
+    ("live", "rejected", "is not live: rejected by Officer."),
+])
+def test_cross_issuer_refuses_any_unapproved_side(issuers, side, status, decision, message):
+    client, database = issuers
+    stored(database, issuer_record("INS-04", status=status), decision=decision)
+    pair = ("ins-04", "ins-03") if side == "a" else ("ins-03", "ins-04")
+    response = cross(client, *pair)
+    assert (response.status_code, response.json()) == (409, {"error": f"Scheme ins-04 version 1 {message}"})
+    assert database.list_evaluations() == []
+
+
+def test_cross_issuer_gives_the_same_recompile_409_as_evaluate(issuers, monkeypatch):
+    client, database = issuers
+    legacy = {**registry.load(), "version": "2"}  # stands in for the registry before v3 was merged
+    with monkeypatch.context() as before_v3:
+        before_v3.setattr(registry, "load", lambda: copy.deepcopy(legacy))
+        stored(database, issuer_record("INS-04", fact_schema_version="2"))
+
+    response = cross(client, "ins-03", "ins-04")
+    expected = recompile_message("ins-04", "2", "3")
+    assert (response.status_code, response.json()) == (409, {"error": expected})
+    evaluated = client.post("/evaluate", json={"scheme_id": "ins-04", "facts": ADULT["facts"],
+                                               "evaluation_date": DATE})
+    assert (evaluated.status_code, evaluated.json()) == (409, {"error": expected})
+
+
+@pytest.mark.parametrize(("a", "b", "message"), [
+    ("ins-03", "fin-04", "Schemes ins-03 (arogya_sanjeevani) and fin-04 (apy) are not versions of the same product."),
+    ("ins-03", "ins-03", "Both revisions belong to one scheme; use /compare for revisions of one scheme."),
+    ("ins-03", SCHEME, f"Scheme {SCHEME} has no product in the source index."),
+])
+def test_cross_issuer_refuses_nonsense_pairs(issuers, a, b, message):
+    client, _ = issuers  # The product check comes first: fin-04 need not be stored.
+    response = cross(client, a, b, version_b=2 if a == b else 1)
+    assert (response.status_code, response.json()) == (422, {"error": message})
+
+
+def test_cross_issuer_without_a_catalog_still_compares(issuers):
+    client, database = issuers
+    for scheme_id in ("js-07", "js-08"):
+        stored(database, scheme_record(scheme_id, rule={"field": "age", "op": "gte", "value": 18, "source": "x"}))
+    body = cross(client, "js-07", "js-08").json()
+    assert body["clauses"] is None
+    assert body["clauses_note"] == "No clause catalog for product pm_svanidhi."
+    assert body["summary"]["unchanged"] == 1 and body["fields"]["shared"] == ["age"]
+
+
+def test_cross_issuer_flags_a_superseded_revision_and_404s_unknown_ones(issuers):
+    client, database = issuers
+    stored(database, issuer_record("INS-03", version=2), decision=None)
+    body = cross(client, "ins-03", "ins-07").json()
+    assert (body["scheme_a"]["version"], body["scheme_a"]["latest_version"]) == (1, 2)
+    missing = cross(client, "ins-03", "ins-07", version_b=7)
+    assert (missing.status_code, missing.json()) == (404, {"error": "Scheme not found: ins-07 version 7."})
+
+
+def test_development_app_has_no_cross_issuer_route():
+    with TestClient(api.create_development_app()) as client:
+        assert client.post(CROSS, json={}).status_code == 404
