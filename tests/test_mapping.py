@@ -327,6 +327,27 @@ def test_saving_needs_the_admin_key_and_a_confirmed_unambiguous_template(mapped_
     assert save(mapped_client).status_code == 503
 
 
+def test_save_mapping_is_503_without_a_configured_key_and_401_on_a_wrong_one(mapped_client, monkeypatch):
+    monkeypatch.delenv("DISHARI_ADMIN_KEY")
+    assert save(mapped_client).status_code == 503  # fail closed: no key configured, nobody saves
+    monkeypatch.setenv("DISHARI_ADMIN_KEY", ADMIN_KEY)
+    assert save(mapped_client, key="wrong-key").status_code == 401
+    assert save(mapped_client, key=None).status_code == 401
+    assert mapped_client.get("/mappings").json() == []
+    assert save(mapped_client).status_code == 201
+
+
+def test_suggest_and_batch_with_mapping_respect_the_body_size_limit(mapped_client, monkeypatch):
+    from dishari import api
+
+    assert save(mapped_client).status_code == 201
+    body = bank_csv().encode()
+    monkeypatch.setattr(api, "MAX_BOOK_BYTES", len(body) - 1)
+    response = mapped_client.post("/mappings/suggest", content=body, headers={"Content-Type": "text/csv"})
+    assert response.status_code == 413
+    assert post_book(mapped_client, bank_csv(), mapping="cbs-kcc").status_code == 413
+
+
 def test_batch_with_mapping_gives_the_same_flags_as_the_canonical_book(mapped_client):
     assert save(mapped_client).status_code == 201
     canonical = post_book(mapped_client, CANONICAL)
