@@ -1,0 +1,17 @@
+{
+  "Account No.": "account_id",
+  "Member Name": null,
+  "Date of Birth": "dob",
+  "Gender": "gender",
+  "Caste Category": "social_category",
+  "Village": null,
+  "Annual Family Income (Rs)": "annual_family_income",
+  "Loan Limit": "sanctioned_limit_inr",
+  "Outstanding Balance": "outstanding_inr",
+  "Farmer ID": "person_key",
+  "Survey No": "land_parcel_id",
+  "Land (Acres)": "land_holding_acres",
+  "Below Poverty Line": "bpl",
+  "Occupation": "occupation",
+  "Sanction Date": null
+}

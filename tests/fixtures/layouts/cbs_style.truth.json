@@ -1,0 +1,17 @@
+{
+  "ACCT_NO": "account_id",
+  "CUST_ID": "person_key",
+  "CUST_NAME": null,
+  "DOB": "dob",
+  "GENDER_CD": "gender",
+  "CAT": "social_category",
+  "STATE_CD": "state_of_residence",
+  "AREA_FLG": "area_type",
+  "ANN_INC_AMT": "annual_family_income",
+  "SANC_LMT": "sanctioned_limit_inr",
+  "DP": "drawing_power_inr",
+  "OS_AMT": "outstanding_inr",
+  "BPL_FLG": "bpl",
+  "BR_CODE": null,
+  "LAND_ACRES": "land_holding_acres"
+}

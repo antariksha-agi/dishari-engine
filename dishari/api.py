@@ -27,12 +27,16 @@ from .compare import InvalidRowsError, compare, flag_rows
 from .compilation import CompilationAdapters, CompilationError, prepare_compilation
 from .db import (
     Database, DatabaseConfigurationError, DatabaseDeadlineError, DatabaseError,
-    DuplicateReviewError, DuplicateSchemeVersionError, EvaluationNotFoundError, FactsMismatchError,
-    InvalidReviewError, InvalidSchemeRecordError, RegistryChangedError,
+    DuplicateMappingTemplateError, DuplicateReviewError, DuplicateSchemeVersionError, EvaluationNotFoundError,
+    FactsMismatchError, InvalidMappingTemplateError, InvalidReviewError, InvalidSchemeRecordError, RegistryChangedError,
     SchemeNotApprovedError, SchemeNotFoundError, SchemeNotReviewableError,
 )
 from .evaluate import (
     InvalidApplicantInput, UnsupportedRuleError, build_evaluator, parse_evaluation_date,
+)
+from .mapping import (
+    MappingError, TemplateError, apply_template, load_keywords, read_sample, require_confirmed,
+    suggest_mapping, validate_template,
 )
 from .prepass import book_prepass
 from .path import path_to_eligible
@@ -188,6 +192,22 @@ class ReplayRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class SaveMappingRequest(BaseModel):
+    template: dict[str, Any]
+    created_by: StrictStr
+    confirmed_columns: list[StrictStr]
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
+        "template": {"name": "cbs-v1", "source_system": "CBS export", "version": 1, "files": [{
+            "role": "primary", "columns": {"ACCT_NO": "account_id", "DOB": "dob", "CUST_NAME": None},
+            "transforms": {"dob": {"date_format": "DD-MM-YYYY"}}, "value_maps": {}}],
+            "required_fields": ["account_id"]},
+        "created_by": "Officer A. Sen", "confirmed_columns": ["ACCT_NO", "DOB", "CUST_NAME"],
+    }]})
+
+    _created_by = field_validator("created_by")(_nonempty_text)
+
+
 class ProofBreak(BaseModel):
     seq: int
     reason: Literal["hash_mismatch", "broken_link", "missing_entry", "gap"]
@@ -322,6 +342,9 @@ FIELD_ERRORS = {
     "scheme_b": "scheme_b must be an object with scheme_id and a positive integer version.",
     "rows": "rows must be a list of {id, facts} objects.",
     "provenance": "provenance must be a JSON object.",
+    "template": "template must be a JSON object.",
+    "created_by": "created_by must be nonempty text.",
+    "confirmed_columns": "confirmed_columns must be a list of column names.",
 }
 PATH_ERRORS = {
     "version": "version must be a positive integer.",
@@ -334,7 +357,9 @@ QUERY_ERRORS = {
     "version_b": "version_b must be a positive integer.",
     "evaluation_date": "evaluation_date must be a valid date in YYYY-MM-DD format.",
     "format": "format must be json or csv.",
+    "mapping": "mapping must be a template name.",
 }
+ADMIN_KEY_ENV = "DISHARI_ADMIN_KEY"
 MAX_BOOK_BYTES = 5 * 1024 * 1024
 MAX_BODY_BYTES = 1024 * 1024
 HTTP_ERRORS = {404: "Route not found.", 405: "HTTP method not allowed."}
@@ -761,8 +786,12 @@ async def batch_book(
     scheme_b: Annotated[str | None, Query(description="Optional second scheme: report flipped rows.")] = None,
     version_b: Annotated[int | None, Query(gt=0, description="Exact revision of scheme_b.")] = None,
     output_format: Annotated[Literal["json", "csv"], Query(alias="format")] = "json",
+    mapping: Annotated[str | None, Query(description="Saved mapping template to apply to the export first.")] = None,
 ) -> Response:
     """Body: the book as UTF-8 CSV text, account_id first, every other column a registered field.
+
+    With mapping=<name>, the body is the bank's own export and the saved template turns it into that
+    canonical book first; a cell that does not fit is a 422 naming its row and column, never its value.
 
     One revision: every not_eligible or insufficient_data account, with its clause. Two revisions:
     every account whose verdict flips. Book-level facts (e.g. a farmer's total across accounts) are
@@ -773,6 +802,16 @@ async def batch_book(
         return error_response(503, "Database is unavailable.")
     if (scheme_b is None) != (version_b is None):
         return error_response(422, "scheme_b and version_b must be given together.")
+    text = await _read_csv_body(request)
+    if isinstance(text, Response):
+        return text
+    refs = [(scheme_a, version_a)] + ([(scheme_b, version_b)] if scheme_b is not None else [])
+    # 10,000 rows of evaluation is CPU work: keep it off the event loop.
+    return await asyncio.to_thread(_run_batch, database, text, refs, evaluation_date, output_format, mapping)
+
+
+async def _read_csv_body(request: Request) -> str | JSONResponse:
+    """The UTF-8 CSV body (BOM stripped), or the error response that rejects it."""
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != "text/csv":
         return error_response(415, "Content-Type must be text/csv.")
     declared = request.headers.get("content-length", "")
@@ -785,12 +824,9 @@ async def batch_book(
             return _book_too_large()
         chunks.append(chunk)
     try:
-        text = b"".join(chunks).decode("utf-8-sig")
+        return b"".join(chunks).decode("utf-8-sig")
     except UnicodeDecodeError:
         return error_response(422, "Book must be UTF-8 text.")
-    refs = [(scheme_a, version_a)] + ([(scheme_b, version_b)] if scheme_b is not None else [])
-    # 10,000 rows of evaluation is CPU work: keep it off the event loop.
-    return await asyncio.to_thread(_run_batch, database, text, refs, evaluation_date, output_format)
 
 
 def _book_too_large() -> JSONResponse:
@@ -799,11 +835,24 @@ def _book_too_large() -> JSONResponse:
 
 def _run_batch(
     database: Database, text: str, refs: list[tuple[str, int]], evaluation_date: str, output_format: str,
+    mapping: str | None = None,
 ) -> Response:
     two_rules = len(refs) == 2
+    applied = None
     try:
         parse_evaluation_date(evaluation_date)
         registry = load_registry()  # Once, for the pre-pass and the evaluator alike.
+        if mapping is not None:
+            stored_template = database.get_mapping_template(mapping)
+            if stored_template is None:
+                return error_response(404, "Mapping template not found.")
+            try:
+                applied = apply_template({"primary": text}, stored_template["json"], registry)
+            except TemplateError:
+                return error_response(409, "Mapping template no longer fits the fact registry.")
+            except MappingError as exc:
+                return JSONResponse({"error": str(exc), "errors": exc.errors}, status_code=422)
+            text = applied.csv
         rows = parse_book(text, registry, check_columns=lambda columns: _reject_computed_facts(
             registry, [dict.fromkeys(columns)]))
         stored = []
@@ -823,6 +872,8 @@ def _run_batch(
             result = flag_rows(stored[0]["envelope"], rows, evaluation_date, **options)
     except InvalidSchemeRecordError:
         return error_response(422, "Scheme identifier is invalid.")
+    except InvalidMappingTemplateError:
+        return error_response(422, QUERY_ERRORS["mapping"])
     except (BookError, InvalidRowsError, InvalidApplicantInput) as exc:
         return error_response(422, str(exc))
     except RegistryLoadError:
@@ -848,7 +899,114 @@ def _run_batch(
     }
     if two_rules:
         body["rule_diff"] = result["rule_diff"]
+    if applied is not None:
+        body["mapping"] = {"name": mapping, "version": stored_template["version"],
+                           "unmapped_columns": applied.unmapped_columns}
     return JSONResponse(body)
+
+
+# ---- mapping templates: a bank's own export layout -> registry fields ----------------------
+
+MAPPING_RESPONSES = {**VALIDATION_RESPONSES, **SERVICE_RESPONSES}
+
+
+@production_router.post(
+    "/mappings/suggest", response_model=dict[str, Any],
+    responses={**MAPPING_RESPONSES, 413: {"model": ErrorResponse, "description": "Export too large."},
+               415: {"model": ErrorResponse, "description": "Body is not text/csv."}},
+    summary="Suggest how a bank export's columns map to registry fields",
+    openapi_extra={"requestBody": {"required": True, "content": {"text/csv": {
+        "schema": {"type": "string"}, "example": "ACCT_NO,DOB,SANC_LMT\n0001,01-02-1980,\"1,20,000\"\n"}}}},
+)
+async def suggest_mapping_route(request: Request) -> Response:
+    """Reads the header and the first 20 rows only, locally: no model, no network, nothing stored.
+
+    Each column gets up to three ranked fields with reasons and a status (confident, ambiguous or
+    unmapped), plus a draft template a human completes and confirms. Never echoes a cell value.
+    """
+    text = await _read_csv_body(request)
+    if isinstance(text, Response):
+        return text
+    try:
+        header, rows = read_sample(text)
+        result = suggest_mapping(header, rows, load_registry(), load_keywords())
+    except TemplateError as exc:
+        return error_response(422, str(exc))
+    except (RegistryLoadError, OSError, ValueError):
+        return error_response(503, "Fact registry or field keywords are unavailable.")
+    return JSONResponse(result)
+
+
+def _admin_denied(request: Request) -> JSONResponse | None:
+    expected = os.getenv(ADMIN_KEY_ENV, "")
+    if not expected:
+        return error_response(503, "Admin key is not configured.")
+    given = request.headers.get("x-admin-key", "")
+    if not hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8")):
+        return error_response(401, "A valid X-Admin-Key header is required.")
+    return None
+
+
+@production_router.post(
+    "/mappings", status_code=201, response_model=dict[str, Any],
+    responses={**MAPPING_RESPONSES, 401: {"model": ErrorResponse, "description": "Missing or wrong X-Admin-Key."},
+               409: {"model": ErrorResponse, "description": "A template with this name exists."}},
+    summary="Save a human-confirmed mapping template (X-Admin-Key)",
+)
+def save_mapping(body: SaveMappingRequest, request: Request) -> dict | JSONResponse:
+    """Every column must be confirmed by a human and none may be ambiguous; dates need an explicit format."""
+    denied = _admin_denied(request)
+    if denied is not None:
+        return denied
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        validate_template(body.template, load_registry())
+        require_confirmed(body.template, body.confirmed_columns)
+        stored = database.save_mapping_template(body.template, created_by=body.created_by)
+    except TemplateError as exc:
+        return error_response(422, str(exc))
+    except RegistryLoadError:
+        return error_response(503, "Fact registry is unavailable.")
+    except InvalidMappingTemplateError:
+        return error_response(422, "Mapping template record is invalid.")
+    except DuplicateMappingTemplateError:
+        return error_response(409, "A mapping template with this name already exists.")
+    except DatabaseError as exc:
+        return _database_error(exc)
+    return {key: stored[key] for key in ("name", "source_system", "version", "created_by", "created_at")}
+
+
+@production_router.get("/mappings", response_model=list[dict[str, Any]], responses=SERVICE_RESPONSES,
+                       summary="List saved mapping templates")
+def list_mappings(request: Request) -> list[dict] | JSONResponse:
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        return database.list_mapping_templates()
+    except DatabaseError as exc:
+        return _database_error(exc)
+
+
+@production_router.get("/mappings/{name}", response_model=dict[str, Any],
+                       responses={**MAPPING_RESPONSES, 404: {"model": ErrorResponse, "description": "Not found."}},
+                       summary="Get a saved mapping template")
+def get_mapping(request: Request, name: Annotated[str, PathParameter(description="Template name.")]) -> dict | JSONResponse:
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        stored = database.get_mapping_template(name)
+    except InvalidMappingTemplateError:
+        return error_response(422, "Mapping template name is invalid.")
+    except DatabaseError as exc:
+        return _database_error(exc)
+    if stored is None:
+        return error_response(404, "Mapping template not found.")
+    return {"name": stored["name"], "source_system": stored["source_system"], "version": stored["version"],
+            "created_by": stored["created_by"], "created_at": stored["created_at"], "template": stored["json"]}
 
 
 def _not_approved(review_state: str, reviewer: str | None) -> JSONResponse:
@@ -1105,7 +1263,8 @@ def create_app(
             # Keep exception messages and request data out of logs and API responses.
             LOGGER.error("Unexpected error while handling an API request.")
             response = error_response(500, "An unexpected server error occurred.")
-        if request.url.path in ("/evaluate", "/compare", "/batch", "/path-to-eligible") or request.url.path.startswith("/evaluations/"):
+        if request.url.path in ("/evaluate", "/compare", "/batch", "/path-to-eligible") or request.url.path.startswith(
+                ("/evaluations/", "/mappings")):
             response.headers["Cache-Control"] = "no-store"
         return response
 
