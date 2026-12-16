@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from dishari import api, db
 from dishari.compilation import ApprovedSource, CompilationAdapters
+from conftest import ADMIN_HEADERS
 from dishari.evaluate import evaluate
 
 
@@ -63,7 +64,8 @@ def synthetic_adapters():
 
 
 def compile_scheme(client, **changes):
-    return client.post("/compile", json={"name": NAME, "source_text": SOURCE, "scheme_id": SCHEME, **changes})
+    return client.post("/compile", json={"name": NAME, "source_text": SOURCE, "scheme_id": SCHEME, **changes},
+                       headers=ADMIN_HEADERS)
 
 
 REVIEWER = "Synthetic Officer"
@@ -75,7 +77,7 @@ def compile_approved(client, **changes):
     assert response.status_code == 200
     envelope = response.json()["envelope"]
     decision = client.post(f"/schemes/{envelope['scheme_id']}/{envelope['version']}/approve",
-                           json={"reviewer": REVIEWER})
+                           json={"reviewer": REVIEWER}, headers=ADMIN_HEADERS)
     assert decision.status_code == 200, decision.text
     return response
 

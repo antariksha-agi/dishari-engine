@@ -2,3 +2,5 @@ fastapi==0.141.1
 pydantic==2.14.3
 starlette==1.6.0
 uvicorn==0.52.4
+groq==0.37.1
+python-dotenv==1.2.3

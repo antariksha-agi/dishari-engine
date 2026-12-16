@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from dishari import adapters, api
 from dishari.compiler import load_text
+from conftest import ADMIN_HEADERS
 
 RULE_FILE = Path(__file__).resolve().parents[1] / "rules" / "FIN-04.json"
 
@@ -32,7 +33,7 @@ def llm_calls(monkeypatch):
 def client(tmp_path, monkeypatch, llm_calls):
     path = tmp_path / "production.sqlite3"
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{quote(path.as_posix(), safe='/:')}")
-    with TestClient(api.create_production_app()) as test_client:
+    with TestClient(api.create_production_app(), headers=ADMIN_HEADERS) as test_client:
         yield test_client
 
 

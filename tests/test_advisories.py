@@ -16,6 +16,7 @@ from dishari.advisories import advisories, stored_advisories, verify
 from dishari.compilation import ApprovedSource, CompilationAdapters, CompilationError, _verification_result
 from dishari.field_unit import check_field_unit
 from test_api_integration import SCHEME, TEST_SALT, compile_scheme, synthetic_adapters
+from conftest import ADMIN_HEADERS
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -130,7 +131,8 @@ def database(tmp_path):
 def test_officer_sees_boundary_advisory_in_queue_and_can_approve(database):
     app = api.create_app(database=database, compilation=fin04_adapters(gt_40_envelope()))
     with TestClient(app) as client:
-        compiled = client.post("/compile", json={"name": "APY", "source_text": FIN04_TEXT, "scheme_id": "apy"})
+        compiled = client.post("/compile", json={"name": "APY", "source_text": FIN04_TEXT, "scheme_id": "apy"},
+                               headers=ADMIN_HEADERS)
         assert compiled.status_code == 200, compiled.json()
         assert compiled.json()["verification"]["status"] == "live"
 
@@ -145,7 +147,7 @@ def test_officer_sees_boundary_advisory_in_queue_and_can_approve(database):
         assert details["advisories"] == queue[0]["advisories"]
         assert details["verification"]["advisories"] == queue[0]["advisories"]
 
-        approved = client.post("/schemes/apy/1/approve", json={"reviewer": OFFICER})
+        approved = client.post("/schemes/apy/1/approve", json={"reviewer": OFFICER}, headers=ADMIN_HEADERS)
         assert approved.status_code == 200
         assert approved.json()["decision"] == "approved"
         assert client.get("/schemes/apy").json()["review_state"] == "approved"
@@ -161,7 +163,7 @@ def test_old_verification_without_advisories_still_loads_and_queues(database):
         assert queue.status_code == 200
         assert [(row["scheme_id"], row["advisories"]) for row in queue.json()] == [(SCHEME, [])]
         assert client.get(f"/schemes/{SCHEME}").json()["advisories"] == []
-        assert client.post(f"/schemes/{SCHEME}/1/approve", json={"reviewer": OFFICER}).status_code == 200
+        assert client.post(f"/schemes/{SCHEME}/1/approve", json={"reviewer": OFFICER}, headers=ADMIN_HEADERS).status_code == 200
 
 
 def test_stored_advisories_tolerates_old_and_odd_shapes():
