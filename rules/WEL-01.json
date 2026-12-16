@@ -2,7 +2,7 @@
   "scheme_id": "pm_kisan",
   "version": 1,
   "source_hash": "sha256:88c19b0c19bc351374288eba76ffee47996f44b1b8beddbcd3ca9730d50f971b",
-  "fact_schema_version": "2",
+  "fact_schema_version": "3",
   "compiled_with": {
     "model": "openai/gpt-oss-120b",
     "prompt_version": "p3"

@@ -2,7 +2,7 @@
   "scheme_id": "pm_vishwakarma",
   "version": 1,
   "source_hash": "sha256:0e1c80e6c7cdb9e06f7a6b5cb0fd0279e18a54132de9a59d208a2e5699ed34d1",
-  "fact_schema_version": "2",
+  "fact_schema_version": "3",
   "compiled_with": {
     "model": "openai/gpt-oss-120b",
     "prompt_version": "p3"

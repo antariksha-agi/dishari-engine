@@ -2,6 +2,7 @@
 
 import copy
 import json
+import re
 import socket
 import sqlite3
 from pathlib import Path
@@ -80,7 +81,10 @@ def test_suggestions_never_contain_cell_values():
     header, rows = read_sample(text)
     dumped = json.dumps(suggest(text))
     values = {cell for row in rows for cell in row if len(cell) >= 4}
-    assert values and not [value for value in values if value in dumped]
+    # A whole cell value, not digits inside a longer number such as a score (0.608 is not the cell 0.60).
+    leaked = [value for value in values
+              if re.search(rf"(?<!\w)(?<!\d\.){re.escape(value)}(?!\w)(?!\.\d)", dumped)]
+    assert values and not leaked
 
 
 def test_a_names_column_never_maps_to_an_amount_even_when_named_like_one():

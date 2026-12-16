@@ -14,11 +14,21 @@ from fastapi.testclient import TestClient
 from dishari import api
 from dishari.dmn import DMN_NS, DmnExportRefused, dmn_variable, to_dmn
 from dishari.evaluate import build_evaluator
-from dishari.registry import load
+from dishari.registry import load as load_live
 from test_api_integration import SCHEME, compile_approved, compile_scheme, synthetic_adapters
+from test_db import approve, scheme_record, store
 from test_review import database  # noqa: F401  (fixture)
 
 ROOT = Path(__file__).resolve().parents[1]
+# A fixed registry with no provenance rules, so the DMN translation stays covered whatever provenance
+# the live registry adds. Live v3 puts min_source/max_age_days on income_tax_payer_ever, which DMN
+# cannot express: see test_api_refuses_fin04_under_the_live_registry_naming_provenance.
+FIXTURE_REGISTRY = json.loads((ROOT / "tests" / "fixtures" / "registry_dmn.json").read_text(encoding="utf-8"))
+
+
+def load():
+    return copy.deepcopy(FIXTURE_REGISTRY)
+
 APY = json.loads((ROOT / "rules" / "FIN-04.json").read_text(encoding="utf-8"))
 N = {"d": DMN_NS}
 DAY = "2026-12-02"
@@ -385,6 +395,19 @@ def test_api_unknown_version_is_404(client):
     compile_approved(client)
     assert client.get(f"/schemes/{SCHEME}/2/dmn").status_code == 404
     assert client.get(f"/schemes/{SCHEME}/0/dmn").status_code == 422
+
+
+def test_api_refuses_fin04_under_the_live_registry_naming_provenance(client, database):  # noqa: F811
+    assert "min_source" in load_live()["fields"]["income_tax_payer_ever"]
+    store(database, scheme_record(rule=APY["rule"]))
+    approve(database)
+    response = client.get(f"/schemes/{scheme_record()['scheme_id']}/1/dmn")
+    assert response.status_code == 422
+    body = response.json()
+    assert body["error"] == "Rule cannot be exported to DMN."
+    assert body["reasons"] == [
+        "rule.all[3].not: field income_tax_payer_ever has provenance rules (min_source/max_age_days); "
+        "Dishari drops facts that fail them"]
 
 
 def test_api_returns_422_with_reasons_when_the_rule_cannot_be_exported(client, monkeypatch):

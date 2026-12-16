@@ -2,7 +2,7 @@
   "scheme_id": "arogya_sanjeevani",
   "version": 1,
   "source_hash": "sha256:8af4910cf2bde04441367e4bae698aa624bffb1bc081e4aaef76baeb04638083",
-  "fact_schema_version": "2",
+  "fact_schema_version": "3",
   "compiled_with": {
     "model": "openai/gpt-oss-120b",
     "prompt_version": "p3"

@@ -4,17 +4,22 @@ Checks by hand that the exported DMN table for APY gives the same verdicts as Di
 automated version against Camunda 7 in Docker, see "DMN export" in the README
 (`scripts/dmn_parity.py`).
 
+## Registry used
+
+The live registry (v3) gives `income_tax_payer_ever` provenance rules (`min_source: bank_record`,
+`max_age_days: 365`). DMN cannot express those, so exporting APY against the live registry is
+refused with 422. `scripts/dmn_parity.py` therefore uses the fixed registry
+`tests/fixtures/registry_dmn.json` (the live registry without provenance rules) for both the DMN
+table and Dishari's verdicts, as `tests/test_dmn.py` and `tests/test_dmn_parity.py` do. Use the
+same fixture for the steps below.
+
 ## Steps
 
 1. Start the production API, compile `fin-04` and approve version 1 (see README).
-2. Export it:
+2. Export it offline against the fixture registry (`GET /schemes/fin-04/1/dmn` uses the live
+   registry and returns 422 naming the `income_tax_payer_ever` provenance rules):
 
-   ```powershell
-   curl.exe -o apy-v1.dmn http://127.0.0.1:8000/schemes/fin-04/1/dmn
-   ```
-
-   You can also export offline:
-   `python -c "import json; from dishari.dmn import to_dmn; from dishari.registry import load; print(to_dmn(json.load(open('rules/FIN-04.json', encoding='utf-8')), load()), end='')" > apy-v1.dmn`
+   `python -c "import json; from dishari.dmn import to_dmn; print(to_dmn(json.load(open('rules/FIN-04.json', encoding='utf-8')), json.load(open('tests/fixtures/registry_dmn.json', encoding='utf-8'))), end='')" > apy-v1.dmn`
 3. Open `apy-v1.dmn` in Camunda Modeler. Check:
    - [ ] the decision table opens, with hit policy **F** (First);
    - [ ] the inputs are `income_tax_payer_ever`, `indian_citizen`, `has_savings_bank_account` and `age`;
@@ -26,11 +31,13 @@ automated version against Camunda 7 in Docker, see "DMN export" in the README
 4. In the Modeler's DMN simulator (or the Camunda Platform evaluate endpoint), run the four
    applicants below. **age is an input, not dob**: compute it yourself in whole years at the
    evaluation date (2026-12-02), as Dishari does.
-5. Run the same facts through Dishari:
+5. Run the same facts through Dishari. `POST /evaluate` uses the live registry, so send
+   `income_tax_payer_ever` with provenance from a `bank_record` dated within 365 days; without it
+   the fact is not trusted and the verdict is `insufficient_data`:
 
    ```powershell
    curl.exe -s -X POST http://127.0.0.1:8000/evaluate -H "Content-Type: application/json" `
-     -d '{\"scheme_id\":\"fin-04\",\"evaluation_date\":\"2026-12-02\",\"facts\":{\"dob\":\"1996-04-12\",\"indian_citizen\":true,\"has_savings_bank_account\":true,\"income_tax_payer_ever\":false}}'
+     -d '{\"scheme_id\":\"fin-04\",\"evaluation_date\":\"2026-12-02\",\"facts\":{\"dob\":\"1996-04-12\",\"indian_citizen\":true,\"has_savings_bank_account\":true,\"income_tax_payer_ever\":false},\"provenance\":{\"income_tax_payer_ever\":{\"source\":\"bank_record\",\"as_of\":\"2026-11-01\"}}}'
    ```
 
 6. Fill in the table. Every row should match.

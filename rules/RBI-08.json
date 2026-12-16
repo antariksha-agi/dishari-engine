@@ -2,7 +2,7 @@
   "scheme_id": "kcc_2026",
   "version": 1,
   "source_hash": "sha256:c6621eac039507e24875045ec64cd28b02f8b5d99a2885a09e52990bbcbcb72f",
-  "fact_schema_version": "2",
+  "fact_schema_version": "3",
   "compiled_with": {
     "model": "openai/gpt-oss-120b",
     "prompt_version": "p3"

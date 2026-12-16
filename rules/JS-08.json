@@ -2,7 +2,7 @@
   "scheme_id": "pm_svanidhi",
   "version": 1,
   "source_hash": "sha256:7f4397a69aa1e13294e66691da8f5da5ec22b3908263c73870b4f527b845caa4",
-  "fact_schema_version": "2",
+  "fact_schema_version": "3",
   "compiled_with": {
     "model": "openai/gpt-oss-120b",
     "prompt_version": "p3"

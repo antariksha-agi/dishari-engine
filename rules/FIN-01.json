@@ -2,7 +2,7 @@
   "scheme_id": "pmay_u2_iss",
   "version": 1,
   "source_hash": "sha256:204c6e180843cf5e73fab1e2695b178618f7783c023260416ae16f394e176bb9",
-  "fact_schema_version": "2",
+  "fact_schema_version": "3",
   "compiled_with": {
     "model": "openai/gpt-oss-120b",
     "prompt_version": "p3"

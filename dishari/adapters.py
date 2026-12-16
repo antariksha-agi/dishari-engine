@@ -50,5 +50,5 @@ def compile_text(source_text: str, scheme_id: str) -> dict:
     parsed, _usage = ask_llm(chunk, row["title"])
     envelope = build_envelope(row, source_text, parsed)
     envelope["scheme_id"] = scheme_id  # build_envelope uses scheme_key ("apy"); the API keys on source_id
-    envelope["fact_schema_version"] = load_registry()["version"]  # build_envelope hardcodes "2"
+    envelope["fact_schema_version"] = load_registry()["version"]  # build_envelope hardcodes "3"
     return envelope

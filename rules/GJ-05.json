@@ -2,7 +2,7 @@
   "scheme_id": "gj_ganga_swarupa",
   "version": 1,
   "source_hash": "sha256:17a518a457e376ea1f733ff80860fecbfd71554536ae9c8cf1636d7c2a52be3d",
-  "fact_schema_version": "2",
+  "fact_schema_version": "3",
   "compiled_with": {
     "model": "openai/gpt-oss-120b",
     "prompt_version": "p4"

@@ -12,9 +12,7 @@ from pathlib import Path
 import pytest
 
 from dishari.dmn import to_dmn
-from dishari.evaluate import evaluate
-from dishari.registry import load
-from test_dmn import run_table
+from test_dmn import load, run_table  # the fixed no-provenance fixture registry, not the live one
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -28,8 +26,10 @@ def load_script():
 
 def test_parity_applicants_offline():
     parity = load_script()
+    assert parity.load_registry() == load()  # the script uses the same fixed registry as these tests
+    evaluate = parity.evaluate
     envelope = json.loads(parity.RULE_PATH.read_text(encoding="utf-8"))
-    xml = to_dmn(envelope, load())
+    xml = to_dmn(envelope, parity.load_registry())
     _, inputs = parity.table_inputs(xml)
     found = parity.applicants(envelope)
     assert [kind for _, kind, _ in found].count("bound") == 6

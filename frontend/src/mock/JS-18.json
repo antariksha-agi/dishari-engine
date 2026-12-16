@@ -2,7 +2,7 @@
   "scheme_id": "standup_india",
   "version": 1,
   "source_hash": "sha256:8e632b2d5f561c92bc9f4985744378760d25e6436c9313da2c537432ea23ae75",
-  "fact_schema_version": "2",
+  "fact_schema_version": "3",
   "compiled_with": {
     "model": "openai/gpt-oss-120b",
     "prompt_version": "p3"

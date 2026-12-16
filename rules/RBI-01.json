@@ -2,7 +2,7 @@
   "scheme_id": "rbi_psl",
   "version": 1,
   "source_hash": "sha256:98282aafbd11f15f096e580910a96d4c273e45a95087c26c6c02f86e600ceae2",
-  "fact_schema_version": "2",
+  "fact_schema_version": "3",
   "compiled_with": {
     "model": "openai/gpt-oss-120b",
     "prompt_version": "p3"

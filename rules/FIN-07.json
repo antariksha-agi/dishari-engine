@@ -2,7 +2,7 @@
   "scheme_id": "scss",
   "version": 1,
   "source_hash": "sha256:3ee569112d755667686e3369cab258ff22dab2d327f924595c0565f8b8be1e99",
-  "fact_schema_version": "2",
+  "fact_schema_version": "3",
   "compiled_with": {
     "model": "openai/gpt-oss-120b",
     "prompt_version": "p4"

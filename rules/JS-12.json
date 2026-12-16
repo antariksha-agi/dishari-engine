@@ -2,7 +2,7 @@
   "scheme_id": "pm_surya_ghar",
   "version": 1,
   "source_hash": "sha256:cd6c40d5c3b97772bb12d5c261a41e2f116837c75eceedc43b6ebcd55b0d4c6e",
-  "fact_schema_version": "2",
+  "fact_schema_version": "3",
   "compiled_with": {
     "model": "openai/gpt-oss-120b",
     "prompt_version": "p3"

@@ -10,7 +10,7 @@ from enum import Enum
 from math import isfinite
 from types import MappingProxyType
 
-from .registry import RegistryLoadError, computed_fields, load
+from .registry import RegistryLoadError, RegistryVersionUnavailable, computed_fields, load
 
 
 class InvalidApplicantInput(ValueError):
@@ -19,6 +19,14 @@ class InvalidApplicantInput(ValueError):
 
 class UnsupportedRuleError(ValueError):
     """The envelope contains invalid or unsupported semantics."""
+
+
+class FactSchemaVersionUnavailable(UnsupportedRuleError):
+    """The rule was compiled against a registry snapshot the current registry cannot rebuild."""
+
+    def __init__(self, rule_version: str, registry_version: str):
+        super().__init__("Envelope uses an unsupported fact schema version.")
+        self.rule_version, self.registry_version = rule_version, registry_version
 
 
 class _Truth(Enum):
@@ -490,6 +498,9 @@ def build_pinned_evaluator(latest: dict, snapshot_for: Callable[[str], dict]) ->
             raise UnsupportedRuleError("Envelope uses an unsupported fact schema version.")
         try:
             evaluator, names = pinned(version)
+        except RegistryVersionUnavailable:
+            # e.g. a rule stamped "2" under base "3": not supported; the scheme must be recompiled.
+            raise FactSchemaVersionUnavailable(version, latest["version"]) from None
         except RegistryLoadError:
             raise UnsupportedRuleError("Envelope uses an unsupported fact schema version.") from None
         if names is not None and isinstance(facts, dict):

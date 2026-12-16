@@ -37,7 +37,7 @@ def scheme_record(scheme_id=SCHEME, version=1, *, status="live", rule=None):
         "source_text": SOURCE, "source_hash": SOURCE_HASH,
         "envelope": {
             "scheme_id": scheme_id, "version": version, "source_hash": SOURCE_HASH,
-            "fact_schema_version": "2", "compiled_with": {"model": "synthetic", "prompt_version": "p3"},
+            "fact_schema_version": "3", "compiled_with": {"model": "synthetic", "prompt_version": "p3"},
             "reference_date": None, "valid_from": None, "valid_to": None, "conversions": [],
             "rule": deepcopy(INCOME_RULE if rule is None else rule),
         },

@@ -20,31 +20,6 @@ VALIDATOR = Draft202012Validator(
     SCHEMA, format_checker=Draft202012Validator.FORMAT_CHECKER
 )
 ENVELOPE = read_json(EXAMPLES / f"{SCHEME}.envelope.json")
-IMMUTABLE = {"dob", "age", "gender", "social_category", "disability_percent", "indian_citizen"}
-NOT_SUGGESTIBLE = {
-    "state_of_residence", "area_type", "annual_family_income",
-    "annual_individual_income", "bpl", "education_level", "marks_percent",
-    "occupation", "parent_occupation", "land_holding_acres", "enterprise_status",
-    "project_cost", "sector", "prior_govt_subsidy", "family_member_benefited",
-    "loan_amount_requested", "income_tax_payer_ever",
-}
-ACTIONABLE = {"has_savings_bank_account"}
-OCCUPATIONS = [
-    "agriculture", "labour", "self_employed", "salaried", "student", "unemployed",
-    "other",
-]
-ENUMS = {
-    "gender": ["male", "female", "transgender"],
-    "social_category": ["GEN", "EWS", "OBC", "SC", "ST"],
-    "area_type": ["rural", "urban"],
-    "education_level": [
-        "below_8", "class_8", "class_10", "class_12", "diploma", "ug", "pg", "phd",
-    ],
-    "occupation": OCCUPATIONS,
-    "parent_occupation": OCCUPATIONS,
-    "enterprise_status": ["new", "existing"],
-    "sector": ["manufacturing", "service", "trading", "agri_allied"],
-}
 DOCUMENTS = {
     "income_certificate", "caste_certificate", "domicile_certificate",
     "disability_certificate", "ration_card",
@@ -56,6 +31,24 @@ DOCUMENT_FIELDS = {
     for document in REGISTRY["documents"]
 }
 FIELDS = {**REGISTRY["fields"], **DOCUMENT_FIELDS}
+# Field classes come from the live registry, so a new registry version needs no hand-copied lists.
+CLASSIFICATIONS = ("immutable", "not_suggestible", "actionable")
+IMMUTABLE, NOT_SUGGESTIBLE, ACTIONABLE = (
+    {name for name, metadata in REGISTRY["fields"].items() if metadata["classification"] == classification}
+    for classification in CLASSIFICATIONS
+)
+ENUMS = {name: metadata["allowed_values"] for name, metadata in FIELDS.items() if metadata["type"] == "enum"}
+UNITS = {"years", "percent", "rupees_per_year", "rupees", "acres", "count"}
+# Which rule.schema.json field groups may hold a field of each registry type.
+SCHEMA_GROUPS_BY_TYPE = {
+    "integer": {"integerField", "disabilityField"},
+    "decimal": {"decimalField"},
+    "boolean": {"booleanField"},
+    "date": {"birthDateField", "issuanceField", "dateField"},
+    "string": {"stateField", "idField"},
+    "enum": {"genderField", "socialCategoryField", "areaTypeField", "educationField", "occupationField",
+             "enterpriseStatusField", "sectorField", "productField"},
+}
 VALUES_BY_TYPE = {
     "date": ("2026-07-02", "2026-02-30"),
     "integer": (1, 1.5),
@@ -78,8 +71,9 @@ def rule_is_valid(rule):
 
 
 def test_registry_version_classifications_and_no_defaults():
-    assert REGISTRY["version"] == SCHEMA["properties"]["fact_schema_version"]["const"] == "2"
+    assert REGISTRY["version"] == SCHEMA["properties"]["fact_schema_version"]["const"] == "3"
     assert REGISTRY["missing_fact_behavior"] == "unknown"
+    assert IMMUTABLE and NOT_SUGGESTIBLE and ACTIONABLE
     assert set(REGISTRY["fields"]) == IMMUTABLE | NOT_SUGGESTIBLE | ACTIONABLE
     assert PROPOSED_V2 <= set(REGISTRY["fields"])
     for name in PROPOSED_V2:
@@ -87,37 +81,26 @@ def test_registry_version_classifications_and_no_defaults():
     for name, metadata in FIELDS.items():
         assert metadata["label"].strip()
         assert "default" not in metadata
-        if name in IMMUTABLE:
-            assert metadata["classification"] == "immutable"
-        elif name in NOT_SUGGESTIBLE:
-            assert metadata["classification"] == "not_suggestible"
-        else:
-            assert metadata["classification"] == "actionable"
+        assert metadata["classification"] in CLASSIFICATIONS, name
+        if metadata.get("applicant_supplied") is False:
+            # Derived or computed by the engine: never something to advise the applicant to change.
+            assert metadata["classification"] != "actionable", name
 
 
 def test_registry_types_units_and_bounds():
-    assert {
-        field: metadata["type"] for field, metadata in REGISTRY["fields"].items()
-    } == {
-        "dob": "date", "age": "integer", "disability_percent": "integer",
-        "state_of_residence": "string", "annual_family_income": "integer",
-        "annual_individual_income": "integer", "bpl": "boolean",
-        "marks_percent": "decimal", "land_holding_acres": "decimal",
-        "project_cost": "integer", "prior_govt_subsidy": "boolean",
-        "family_member_benefited": "boolean", "loan_amount_requested": "integer",
-        **dict.fromkeys(PROPOSED_V2, "boolean"),
-        **dict.fromkeys(ENUMS, "enum"),
+    definitions = SCHEMA["$defs"]
+    group_of = {
+        name: group["$ref"].split("/")[-1]
+        for group in definitions["field"]["anyOf"]
+        for name in definitions[group["$ref"].split("/")[-1]]["enum"]
     }
-    assert {name: item["unit"] for name, item in FIELDS.items() if "unit" in item} == {
-        "age": "years",
-        "disability_percent": "percent",
-        "annual_family_income": "rupees_per_year",
-        "annual_individual_income": "rupees_per_year",
-        "marks_percent": "percent",
-        "land_holding_acres": "acres",
-        "project_cost": "rupees",
-        "loan_amount_requested": "rupees",
-    }
+    for name, metadata in FIELDS.items():
+        # The schema validates each field's values as its registry type says.
+        assert group_of[name] in SCHEMA_GROUPS_BY_TYPE[metadata["type"]], name
+    assert {item["unit"] for item in FIELDS.values() if "unit" in item} <= UNITS
+    for name, metadata in FIELDS.items():
+        if metadata["type"] in ("integer", "decimal"):
+            assert "unit" in metadata, name
     assert FIELDS["dob"]["format"] == "date"
     disability = FIELDS["disability_percent"]
     assert (disability["minimum"], disability["maximum"]) == (0, 100)
@@ -129,6 +112,9 @@ def test_registry_enums_including_education_order():
         for field, metadata in FIELDS.items()
         if metadata["type"] == "enum"
     } == ENUMS
+    for name, values in ENUMS.items():
+        assert values and len(values) == len(set(values)), name
+    assert ENUMS["occupation"] == ENUMS["parent_occupation"]
     assert FIELDS["education_level"]["ordered"] is True
 
 
@@ -175,7 +161,7 @@ def test_scholarship_envelope_matches_brief():
         "scheme_id": SCHEME,
         "version": 1,
         "source_hash": "sha256:<hash of the normalised source text>",
-        "fact_schema_version": "2",
+        "fact_schema_version": "3",
         "compiled_with": {"model": "<model name>", "prompt_version": "p3"},
         "reference_date": None,
         "valid_from": None,
@@ -311,6 +297,8 @@ def test_registered_field_values_follow_registry(field):
     if metadata["type"] == "enum":
         values = metadata["allowed_values"]
         invalid = "not_a_registered_value"
+    elif metadata["type"] == "string" and "pattern" not in metadata:
+        values, invalid = ["B-01"], ""  # free-text keys: any nonempty text
     else:
         valid, invalid = VALUES_BY_TYPE[metadata["type"]]
         values = [valid]
@@ -357,8 +345,8 @@ def test_documented_envelope_metadata_is_required(field):
 
 def test_envelope_rejects_wrong_fact_schema_version_and_unknown_metadata():
     assert not VALIDATOR.is_valid({**ENVELOPE, "fact_schema_version": "1"})
-    assert not VALIDATOR.is_valid({**ENVELOPE, "fact_schema_version": "3"})
-    assert not VALIDATOR.is_valid({**ENVELOPE, "fact_schema_version": 2})
+    assert not VALIDATOR.is_valid({**ENVELOPE, "fact_schema_version": "2"})
+    assert not VALIDATOR.is_valid({**ENVELOPE, "fact_schema_version": 3})
     assert not VALIDATOR.is_valid({**ENVELOPE, "extra": True})
     assert not VALIDATOR.is_valid({**ENVELOPE, "compiled_with": {"model": "<model name>"}})
     assert not VALIDATOR.is_valid({**ENVELOPE, "source_hash": "unprefixed"})
