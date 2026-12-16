@@ -35,8 +35,8 @@ from .evaluate import (
     InvalidApplicantInput, UnsupportedRuleError, build_evaluator, parse_evaluation_date,
 )
 from .mapping import (
-    MappingError, TemplateError, apply_template, load_keywords, read_sample, require_confirmed,
-    suggest_mapping, validate_template,
+    PRIMARY, MappingError, TemplateError, apply_template, load_keywords, read_sample, require_confirmed,
+    suggest_mapping, valid_role, validate_template,
 )
 from .prepass import book_prepass
 from .path import path_to_eligible
@@ -196,14 +196,15 @@ class ReplayRequest(BaseModel):
 class SaveMappingRequest(BaseModel):
     template: dict[str, Any]
     created_by: StrictStr
-    confirmed_columns: list[StrictStr]
+    # {role: [column, ...]}: confirmed per file. A flat list is accepted for a single-file template only.
+    confirmed_columns: dict[StrictStr, list[StrictStr]] | list[StrictStr]
 
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
         "template": {"name": "cbs-v1", "source_system": "CBS export", "version": 1, "files": [{
             "role": "primary", "columns": {"ACCT_NO": "account_id", "DOB": "dob", "CUST_NAME": None},
             "transforms": {"dob": {"date_format": "DD-MM-YYYY"}}, "value_maps": {}}],
             "required_fields": ["account_id"]},
-        "created_by": "Officer A. Sen", "confirmed_columns": ["ACCT_NO", "DOB", "CUST_NAME"],
+        "created_by": "Officer A. Sen", "confirmed_columns": {"primary": ["ACCT_NO", "DOB", "CUST_NAME"]},
     }]})
 
     _created_by = field_validator("created_by")(_nonempty_text)
@@ -345,7 +346,8 @@ FIELD_ERRORS = {
     "provenance": "provenance must be a JSON object.",
     "template": "template must be a JSON object.",
     "created_by": "created_by must be nonempty text.",
-    "confirmed_columns": "confirmed_columns must be a list of column names.",
+    "confirmed_columns": "confirmed_columns must be an object {role: [column, ...]} (or, for a single-file "
+                         "template, a list of column names).",
 }
 PATH_ERRORS = {
     "version": "version must be a positive integer.",
@@ -359,6 +361,7 @@ QUERY_ERRORS = {
     "evaluation_date": "evaluation_date must be a valid date in YYYY-MM-DD format.",
     "format": "format must be json or csv.",
     "mapping": "mapping must be a template name.",
+    "role": "role must be 1-32 lowercase letters, digits or '_', starting with a letter.",
 }
 MAX_BOOK_BYTES = 5 * 1024 * 1024
 MAX_BODY_BYTES = 1024 * 1024
@@ -770,13 +773,20 @@ def compare_schemes(body: CompareRequest, request: Request) -> dict | JSONRespon
               "description": "Flagged accounts as JSON, or as CSV when format=csv."},
         409: {"model": ErrorResponse, "description": "A requested revision is quarantined."},
         413: {"model": ErrorResponse, "description": f"Book is larger than {MAX_BOOK_BYTES} bytes."},
-        415: {"model": ErrorResponse, "description": "Body is not text/csv."},
+        415: {"model": ErrorResponse, "description": "Body is not text/csv (or application/json with mapping)."},
     },
     summary="Screen an exported loan book (CSV) against one or two stored revisions",
-    openapi_extra={"requestBody": {"required": True, "content": {"text/csv": {
-        "schema": {"type": "string"},
-        "example": "account_id,state_of_residence,annual_family_income\nACC-1,WB,200000\nACC-2,WB,\n",
-    }}}},
+    openapi_extra={"requestBody": {"required": True, "content": {
+        "text/csv": {
+            "schema": {"type": "string"},
+            "example": "account_id,state_of_residence,annual_family_income\nACC-1,WB,200000\nACC-2,WB,\n",
+        },
+        "application/json": {
+            "schema": {"type": "object", "required": ["files"], "additionalProperties": False,
+                       "properties": {"files": {"type": "object", "additionalProperties": {"type": "string"}}}},
+            "example": {"files": {"primary": "ACCT_NO,CUST_ID\n0001,C7\n", "customers": "CUST_ID,DOB\nC7,01-02-1980\n"}},
+        },
+    }}},
 )
 async def batch_book(
     request: Request,
@@ -792,6 +802,8 @@ async def batch_book(
 
     With mapping=<name>, the body is the bank's own export and the saved template turns it into that
     canonical book first; a cell that does not fit is a 422 naming its row and column, never its value.
+    A template that joins several files takes application/json {"files": {"<role>": "<csv text>"}}
+    instead, one CSV per file role; the whole body is under the same size cap as a CSV book.
 
     One revision: every not_eligible or insufficient_data account, with its clause. Two revisions:
     every account whose verdict flips. Book-level facts (e.g. a farmer's total across accounts) are
@@ -802,22 +814,50 @@ async def batch_book(
         return error_response(503, "Database is unavailable.")
     if (scheme_b is None) != (version_b is None):
         return error_response(422, "scheme_b and version_b must be given together.")
-    text = await _read_csv_body(request)
-    if isinstance(text, Response):
-        return text
+    if mapping is not None and _content_type(request) == "application/json":
+        files = await _read_files_body(request)
+    else:
+        files = await _read_csv_body(
+            request, "Content-Type must be text/csv." if mapping is None
+            else "Content-Type must be text/csv, or application/json with files.")
+        if not isinstance(files, Response):
+            files = {PRIMARY: files}
+    if isinstance(files, Response):
+        return files
     refs = [(scheme_a, version_a)] + ([(scheme_b, version_b)] if scheme_b is not None else [])
     # 10,000 rows of evaluation is CPU work: keep it off the event loop.
-    return await asyncio.to_thread(_run_batch, database, text, refs, evaluation_date, output_format, mapping)
+    return await asyncio.to_thread(_run_batch, database, files, refs, evaluation_date, output_format, mapping)
 
 
-async def _read_csv_body(request: Request) -> str | JSONResponse:
+def _content_type(request: Request) -> str:
+    return request.headers.get("content-type", "").split(";")[0].strip().lower()
+
+
+async def _read_files_body(request: Request) -> dict[str, str] | JSONResponse:
+    """{"files": {role: csv text}} from a JSON body, or the error response that rejects it.
+    Size is checked by BodySizeLimitMiddleware, as for a CSV book."""
+    message = 'Body must be a JSON object {"files": {"<role>": "<csv text>"}}.'
+    try:
+        body = json.loads(await request.body(), parse_constant=reject_non_json_constant)
+    except (UnicodeDecodeError, ValueError):
+        return error_response(422, message)
+    if not isinstance(body, dict) or set(body) != {"files"} or not isinstance(body["files"], dict) \
+            or not body["files"]:
+        return error_response(422, message)
+    files = body["files"]
+    if not all(valid_role(role) and isinstance(text, str) for role, text in files.items()):
+        return error_response(422, message + " Each role is 1-32 lowercase letters, digits or '_'.")
+    return {role: text.lstrip("\ufeff") for role, text in files.items()}
+
+
+async def _read_csv_body(request: Request, unsupported: str = "Content-Type must be text/csv.") -> str | JSONResponse:
     """The UTF-8 CSV body (BOM stripped), or the error response that rejects it.
 
     Size is not checked here: BodySizeLimitMiddleware refuses an oversized body with 413 before or
     while it is read (MAX_BOOK_BYTES for /batch, MAX_BODY_BYTES for every other route).
     """
-    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "text/csv":
-        return error_response(415, "Content-Type must be text/csv.")
+    if _content_type(request) != "text/csv":
+        return error_response(415, unsupported)
     try:
         return (await request.body()).decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -825,11 +865,12 @@ async def _read_csv_body(request: Request) -> str | JSONResponse:
 
 
 def _run_batch(
-    database: Database, text: str, refs: list[tuple[str, int]], evaluation_date: str, output_format: str,
-    mapping: str | None = None,
+    database: Database, files: dict[str, str], refs: list[tuple[str, int]], evaluation_date: str,
+    output_format: str, mapping: str | None = None,
 ) -> Response:
+    """files: {role: csv text}; without a mapping, only {"primary": the canonical book}."""
     two_rules = len(refs) == 2
-    applied = None
+    applied, text = None, files.get(PRIMARY, "")
     try:
         parse_evaluation_date(evaluation_date)
         registry = load_registry()  # Once, for the pre-pass and the evaluator alike.
@@ -838,7 +879,7 @@ def _run_batch(
             if stored_template is None:
                 return error_response(404, "Mapping template not found.")
             try:
-                applied = apply_template({"primary": text}, stored_template["json"], registry)
+                applied = apply_template(files, stored_template["json"], registry)
             except TemplateError:
                 return error_response(409, "Mapping template no longer fits the fact registry.")
             except MappingError as exc:
@@ -893,6 +934,8 @@ def _run_batch(
     if applied is not None:
         body["mapping"] = {"name": mapping, "version": stored_template["version"],
                            "unmapped_columns": applied.unmapped_columns}
+        if applied.joined:
+            body["mapping"]["joined_files"] = applied.joined
     return JSONResponse(body)
 
 
@@ -909,18 +952,25 @@ MAPPING_RESPONSES = {**VALIDATION_RESPONSES, **SERVICE_RESPONSES}
     openapi_extra={"requestBody": {"required": True, "content": {"text/csv": {
         "schema": {"type": "string"}, "example": "ACCT_NO,DOB,SANC_LMT\n0001,01-02-1980,\"1,20,000\"\n"}}}},
 )
-async def suggest_mapping_route(request: Request) -> Response:
+async def suggest_mapping_route(
+    request: Request,
+    role: Annotated[str, Query(description="Which file of a multi-file export this is: primary (accounts) "
+                                           "or the role of a file to join, e.g. customers.")] = PRIMARY,
+) -> Response:
     """Reads the header and the first 20 rows only, locally: no model, no network, nothing stored.
 
     Each column gets up to three ranked fields with reasons and a status (confident, ambiguous or
     unmapped), plus a draft template a human completes and confirms. Never echoes a cell value.
+    One file per call: for role=primary a draft template, for any other role a draft file to add.
     """
+    if not valid_role(role):
+        return error_response(422, QUERY_ERRORS["role"])
     text = await _read_csv_body(request)
     if isinstance(text, Response):
         return text
     try:
         header, rows = read_sample(text)
-        result = suggest_mapping(header, rows, load_registry(), load_keywords())
+        result = suggest_mapping(header, rows, load_registry(), load_keywords(), role=role)
     except TemplateError as exc:
         return error_response(422, str(exc))
     except (RegistryLoadError, OSError, ValueError):
@@ -935,7 +985,8 @@ async def suggest_mapping_route(request: Request) -> Response:
     summary="Save a human-confirmed mapping template (X-Admin-Key)",
 )
 def save_mapping(body: SaveMappingRequest, request: Request) -> dict | JSONResponse:
-    """Every column must be confirmed by a human and none may be ambiguous; dates need an explicit format."""
+    """Every column must be confirmed by a human and none may be ambiguous; dates need an explicit format.
+    confirmed_columns is {role: [column, ...]}; a flat list only for a single-file template."""
     database = request.app.state.database
     if database is None:
         return error_response(503, "Database is unavailable.")
@@ -1261,6 +1312,8 @@ def create_app(
         # Use only known field names. Validation details can contain submitted values.
         for issue in exc.errors():
             location = issue.get("loc", ())
+            if len(location) > 2 and location[:2] == ("body", "confirmed_columns"):
+                location = location[:2]  # a union (per-file object or flat list): errors point inside it
             if len(location) == 2 and location[0] == "body" and location[1] in FIELD_ERRORS:
                 field = location[1]
                 message = f"{field} is required." if issue["type"] == "missing" else FIELD_ERRORS[field]
