@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dishari import api, db
+from dishari.evaluate import FactSchemaVersionUnavailable, build_evaluator
 from dishari.path import path_to_eligible
 from dishari.registry import load
 from test_db import TEST_SALT, scheme_record, store, url
@@ -221,12 +222,127 @@ OTHER_RULES = (
 )
 
 
-def test_other_rules_lists_eligible_and_insufficient_sorted_by_scheme_id():
-    answer = path({**ELIGIBLE, "dob": "1983-06-01"}, other_rules=OTHER_RULES)
-    assert answer["other_schemes"]["eligible"] == [{"scheme_id": "zz-citizens", "version": 2}]
-    [needs] = answer["other_schemes"]["insufficient_data"]
-    assert (needs["scheme_id"], [item["field"] for item in needs["provide"]]) == ("aa-bpl", ["bpl"])
-    assert "Scheme mm-unchecked version 1 could not be checked." in answer["info"]
+AGE_43 = {**ELIGIBLE, "dob": "1983-06-01"}
+
+
+def others(answer):
+    return [(entry["scheme_id"], entry["version"]) for entry in answer["other_schemes"]["ranked"]]
+
+
+def entry_for(answer, scheme_id, version=None):
+    [entry] = [entry for entry in answer["other_schemes"]["ranked"]
+               if entry["scheme_id"] == scheme_id and version in (None, entry["version"])]
+    return entry
+
+
+def test_a_not_eligible_other_scheme_is_listed_with_its_blockers():
+    young = entry_for(path(AGE_43, other_rules=OTHER_RULES), "bb-young")
+    assert (young["verdict"], young["provide"]) == ("not_eligible", [])
+    [blocker] = young["blockers"]
+    assert (blocker["field"], blocker["fact"], blocker["kind"]) == ("age", 43, "cannot_change")
+    assert blocker["requirement"] == "Age must be less than 30; you have 43."
+    assert "advice" not in blocker
+
+
+NOT_YET_OPEN = "2027-01-01"
+RANKING_RULES = (
+    ("x-tie", 1, {"rule": leaf("c")}),
+    ("closed", 1, {"rule": {"not": leaf("d")}, "valid_from": NOT_YET_OPEN}),  # would be eligible
+    ("unfix-one", 1, {"rule": leaf("secret")}),
+    ("fix-two", 1, {"rule": {"all": [leaf("a"), leaf("b")]}}),
+    ("insuf-two", 1, {"rule": {"all": [leaf("months_saved", "gte", 6), leaf("income", "lte", 5)]}}),
+    ("w-tie", 2, {"rule": leaf("c")}),
+    ("w-tie", 1, {"rule": leaf("c")}),
+    ("insuf-one", 1, {"rule": leaf("months_saved", "gte", 6)}),
+    ("fix-one", 1, {"rule": leaf("d")}),
+    ("elig", 1, {"rule": {"not": leaf("b")}}),
+)
+
+
+def test_ranking_eligible_then_insufficient_then_all_fix_then_fewest_blockers_and_not_open_last():
+    answer = synthetic(ALL_FALSE, leaf("fixed"), other_rules=RANKING_RULES)
+    assert others(answer) == [
+        ("elig", 1),
+        ("insuf-one", 1), ("insuf-two", 1),                          # fewer facts to provide first
+        ("fix-one", 1), ("w-tie", 1), ("w-tie", 2), ("x-tie", 1),    # one fix: scheme id, then version
+        ("fix-two", 1),                                              # all fixes beat one that cannot be
+        ("unfix-one", 1),
+        ("closed", 1),
+    ]
+    assert entry_for(answer, "closed")["scheme_not_open"]["reason"] == "Scheme is not open on the evaluation date."
+    assert entry_for(answer, "elig") == {"scheme_id": "elig", "version": 1, "verdict": "eligible",
+                                         "blockers": [], "provide": []}
+
+
+@pytest.mark.parametrize("facts, envelope, registry, rules", [
+    (ALL_FALSE, {"rule": leaf("fixed")}, SYNTHETIC, RANKING_RULES),
+    (AGE_43, APY, REGISTRY, [rule for rule in OTHER_RULES if rule[0] != "mm-unchecked"]),
+])
+def test_each_other_scheme_is_explained_exactly_as_if_it_were_the_main_scheme(facts, envelope, registry, rules):
+    answer = path(facts, envelope, registry, other_rules=rules)
+    for scheme_id, version, other in rules:
+        alone = path(facts, other, registry)
+        entry = entry_for(answer, scheme_id, version)
+        if alone == {"eligible": True}:
+            assert entry["verdict"] == "eligible"
+            continue
+        assert entry["verdict"] == alone["verdict"]
+        assert (entry["blockers"], entry["provide"]) == (alone["blockers"], alone["provide"])
+        assert entry.get("scheme_not_open") == alone.get("scheme_not_open")
+
+
+def test_other_schemes_see_the_same_trusted_facts_after_provenance():
+    stale = {"has_savings_bank_account": {"source": "self_declared", "as_of": days_ago(400)}, **TAX_FROM_BANK}
+    account = ("account", 1, {"rule": leaf("has_savings_bank_account")})
+    answer = path(AGE_43, registry=strict_registry(), provenance=stale, other_rules=[account])
+    entry = entry_for(answer, "account")
+    assert (entry["verdict"], entry["blockers"]) == ("insufficient_data", [])
+    [item] = entry["provide"]
+    assert item["field"] == "has_savings_bank_account" and "bank_record" in item["message"]
+    assert item["provenance_note"].startswith("has_savings_bank_account:")
+
+
+def test_a_rule_from_an_old_registry_is_skipped_with_the_recompile_message():
+    plain = build_evaluator(REGISTRY)
+
+    def pinned(facts, envelope, evaluation_date):
+        if envelope.get("fact_schema_version") == "2":
+            raise FactSchemaVersionUnavailable("2", "3")
+        return plain(facts, envelope, evaluation_date)
+
+    old = ("old-scheme", 4, {"fact_schema_version": "2", "rule": leaf("indian_citizen")})
+    answer = path(AGE_43, other_rules=[*OTHER_RULES[:1], old], evaluator=pinned)
+    assert answer["other_schemes"]["skipped"] == [{
+        "scheme_id": "old-scheme", "version": 4, "reason": "recompile",
+        "message": "Scheme old-scheme was compiled against fact registry version 2, which the current registry "
+                   "(version 3) does not support. Recompile the scheme."}]
+    assert others(answer) == [("zz-citizens", 2)]
+    without = path(AGE_43, other_rules=OTHER_RULES[:1])
+    assert {key: value for key, value in answer.items() if key != "other_schemes"} == {
+        key: value for key, value in without.items() if key != "other_schemes"}
+
+
+def test_an_unsupported_other_rule_is_skipped_not_guessed():
+    answer = path(AGE_43, other_rules=OTHER_RULES)
+    assert answer["other_schemes"]["skipped"] == [{
+        "scheme_id": "mm-unchecked", "version": 1, "reason": "unsupported",
+        "message": "Scheme mm-unchecked version 1 could not be checked."}]
+    assert ("mm-unchecked", 1) not in others(answer)
+    assert others(answer) == [("zz-citizens", 2), ("aa-bpl", 1), ("bb-young", 1)]
+
+
+def test_other_schemes_never_advise_a_not_suggestible_fact_or_an_exclusion_away():
+    rules = [("income-cap", 1, {"rule": leaf("income", "lte", 250000)}),
+             ("not-a", 1, {"rule": {"not": leaf("a")}})]
+    answer = synthetic({"fixed": False, "income": 900000, "a": True}, leaf("fixed"), other_rules=rules)
+    [cap] = entry_for(answer, "income-cap")["blockers"]
+    [exclusion] = entry_for(answer, "not-a")["blockers"]
+    assert cap["kind"] == "requirement_not_met" and "advice" not in cap and "boundary" not in cap
+    assert (exclusion["kind"], exclusion["negated"]) == ("requirement_not_met", True)
+    assert "advice" not in exclusion
+    for blocker in (cap, exclusion):
+        words = " ".join(str(value) for key, value in blocker.items() if key != "source").lower()
+        assert not any(word in words for word in ADVICE_WORDS)
 
 
 def test_inputs_are_not_mutated_and_output_is_deterministic():
@@ -239,6 +355,8 @@ def test_inputs_are_not_mutated_and_output_is_deterministic():
     second = path_to_eligible(*before[:2], DATE, before[2], provenance=before[3], other_rules=before[4])
     assert arguments == before and first == second
     assert [item["field"] for item in first["blockers"]] == ["age", "income_tax_payer_ever"]
+    shuffled = path_to_eligible(*before[:2], DATE, before[2], provenance=before[3], other_rules=before[4][::-1])
+    assert shuffled == first
 
 
 # ---- API ---------------------------------------------------------------------------------
@@ -272,6 +390,8 @@ def test_api_lists_only_approved_other_schemes_and_writes_nothing(setup):
     approved(database, "citizens", citizens)
     store(database, scheme_record("quarantined", rule=citizens, status="quarantined"))
     store(database, scheme_record("awaiting", rule=citizens))
+    store(database, scheme_record("rejected", rule=citizens))
+    database.decide("rejected", 1, reviewer="Officer", decision="rejected", reason="Wrong clause.")
     approved(database, "superseded", citizens)
     store(database, scheme_record("superseded", 2, rule=citizens))  # latest revision not approved
     head = database.proof_head()
@@ -281,8 +401,9 @@ def test_api_lists_only_approved_other_schemes_and_writes_nothing(setup):
     assert response.headers["cache-control"] == "no-store"
     body = response.json()
     assert body["blockers"][0]["kind"] == "cannot_change"
-    assert body["other_schemes"] == {"eligible": [{"scheme_id": "citizens", "version": 1}],
-                                     "insufficient_data": []}
+    # Quarantined, awaiting, rejected and superseded-by-unapproved would all be eligible; none is listed.
+    assert body["other_schemes"] == {"ranked": [{"scheme_id": "citizens", "version": 1, "verdict": "eligible",
+                                                 "blockers": [], "provide": []}], "skipped": []}
     assert database.list_evaluations() == [] and database.proof_head() == head
 
 

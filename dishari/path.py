@@ -11,11 +11,15 @@ filter and evaluator as /evaluate, then explains the result:
     not_suggestible  -> kind "requirement_not_met": the requirement and its clause only. Dishari
                         never suggests changing, or misstating, such a fact.
   Any other classification is treated like not_suggestible: advice only for "actionable".
+
+other_schemes: every other rule passed in is evaluated on the same trusted facts and explained the
+same way, then ranked (see _rank). A rule that cannot be checked, such as one compiled against a
+registry the current one cannot rebuild, is listed under "skipped", never guessed at.
 """
 
 import copy
 
-from .evaluate import UnsupportedRuleError, build_evaluator
+from .evaluate import FactSchemaVersionUnavailable, UnsupportedRuleError, build_evaluator, recompile_message
 from .provenance import apply_provenance, fact_fields
 
 KIND_BY_CLASS = {"actionable": "fix", "immutable": "cannot_change"}
@@ -196,18 +200,54 @@ def path_to_eligible(
     answer["provide"] = explainer.provide(missing, removed)
     info = notes + list(result["info"])
 
-    eligible_elsewhere, needs_data = [], []
-    for scheme_id, version, other in sorted(other_rules, key=lambda rule: (rule[0], rule[1])):
+    ranked, skipped = [], []
+    for scheme_id, version, other in other_rules:
         try:
-            other_result = evaluate(trusted, other, evaluation_date)
+            ranked.append(_other_scheme(scheme_id, version, other, registry, evaluate, trusted, removed,
+                                        evaluation_date))
+        except FactSchemaVersionUnavailable as exc:
+            skipped.append({"scheme_id": scheme_id, "version": version, "reason": "recompile",
+                            "message": recompile_message(scheme_id, exc.rule_version, exc.registry_version)})
         except UnsupportedRuleError:
-            info.append(f"Scheme {scheme_id} version {version} could not be checked.")
-            continue
-        if other_result["verdict"] == "eligible":
-            eligible_elsewhere.append({"scheme_id": scheme_id, "version": version})
-        elif other_result["verdict"] == "insufficient_data":
-            needs_data.append({"scheme_id": scheme_id, "version": version,
-                               "provide": explainer.provide(other_result["missing"], removed)})
-    answer["other_schemes"] = {"eligible": eligible_elsewhere, "insufficient_data": needs_data}
+            skipped.append({"scheme_id": scheme_id, "version": version, "reason": "unsupported",
+                            "message": f"Scheme {scheme_id} version {version} could not be checked."})
+    ranked.sort(key=_rank)
+    skipped.sort(key=lambda item: (item["scheme_id"], item["version"]))
+    answer["other_schemes"] = {"ranked": ranked, "skipped": skipped}
     answer["info"] = info
     return answer
+
+
+def _other_scheme(scheme_id: str, version, envelope: dict, registry: dict, evaluate, trusted: dict,
+                  removed: dict[str, str], evaluation_date: str) -> dict:
+    """One other scheme, explained exactly as it would be if it were the main scheme.
+
+    Raises UnsupportedRuleError (or FactSchemaVersionUnavailable) when the rule cannot be checked.
+    """
+    result = evaluate(trusted, envelope, evaluation_date)
+    explainer = _Explainer(registry, evaluate, trusted, envelope, evaluation_date)
+    entry = {"scheme_id": scheme_id, "version": version, "verdict": result["verdict"], "blockers": []}
+    missing = list(result["missing"])
+    closed = [item for item in result["decided_by"] if "reason" in item]
+    if closed:
+        entry["scheme_not_open"] = dict(closed[0])
+    elif result["verdict"] == "not_eligible":
+        entry["blockers"], extra = explainer.explain_false(envelope["rule"])
+        missing += extra
+    entry["provide"] = explainer.provide(missing, removed)
+    return entry
+
+
+_TIER = {"eligible": 0, "insufficient_data": 1, "not_eligible": 2}
+
+
+def _rank(entry: dict) -> tuple:
+    """Eligible, then insufficient_data, then not_eligible; a scheme not open yet comes last.
+
+    Within a tier, as in explain_false: every blocker a fix first, then fewest blockers; then
+    fewest facts to provide, then scheme id and version.
+    """
+    blockers = entry["blockers"]
+    tier = 3 if "scheme_not_open" in entry else _TIER[entry["verdict"]]
+    return (tier, not all(item["kind"] == "fix" for item in blockers), len(blockers), len(entry["provide"]),
+            entry["scheme_id"], entry["version"])

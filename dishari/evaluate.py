@@ -29,6 +29,12 @@ class FactSchemaVersionUnavailable(UnsupportedRuleError):
         self.rule_version, self.registry_version = rule_version, registry_version
 
 
+def recompile_message(scheme_id: str, rule_version: object, registry_version: str) -> str:
+    """For a rule compiled against a registry the current one cannot rebuild (e.g. "2" under "3")."""
+    return (f"Scheme {scheme_id} was compiled against fact registry version {rule_version}, "
+            f"which the current registry (version {registry_version}) does not support. Recompile the scheme.")
+
+
 class _Truth(Enum):
     TRUE = "eligible"
     FALSE = "not_eligible"
