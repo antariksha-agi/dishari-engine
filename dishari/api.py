@@ -359,7 +359,6 @@ QUERY_ERRORS = {
     "format": "format must be json or csv.",
     "mapping": "mapping must be a template name.",
 }
-ADMIN_KEY_ENV = "DISHARI_ADMIN_KEY"
 MAX_BOOK_BYTES = 5 * 1024 * 1024
 MAX_BODY_BYTES = 1024 * 1024
 HTTP_ERRORS = {404: "Route not found.", 405: "HTTP method not allowed."}
@@ -811,26 +810,17 @@ async def batch_book(
 
 
 async def _read_csv_body(request: Request) -> str | JSONResponse:
-    """The UTF-8 CSV body (BOM stripped), or the error response that rejects it."""
+    """The UTF-8 CSV body (BOM stripped), or the error response that rejects it.
+
+    Size is not checked here: BodySizeLimitMiddleware refuses an oversized body with 413 before or
+    while it is read (MAX_BOOK_BYTES for /batch, MAX_BODY_BYTES for every other route).
+    """
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != "text/csv":
         return error_response(415, "Content-Type must be text/csv.")
-    declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > MAX_BOOK_BYTES:
-        return _book_too_large()
-    chunks, size = [], 0
-    async for chunk in request.stream():
-        size += len(chunk)
-        if size > MAX_BOOK_BYTES:
-            return _book_too_large()
-        chunks.append(chunk)
     try:
-        return b"".join(chunks).decode("utf-8-sig")
+        return (await request.body()).decode("utf-8-sig")
     except UnicodeDecodeError:
         return error_response(422, "Book must be UTF-8 text.")
-
-
-def _book_too_large() -> JSONResponse:
-    return error_response(413, f"Book is larger than {MAX_BOOK_BYTES:,} bytes.")
 
 
 def _run_batch(
@@ -912,7 +902,7 @@ MAPPING_RESPONSES = {**VALIDATION_RESPONSES, **SERVICE_RESPONSES}
 
 @production_router.post(
     "/mappings/suggest", response_model=dict[str, Any],
-    responses={**MAPPING_RESPONSES, 413: {"model": ErrorResponse, "description": "Export too large."},
+    responses={**MAPPING_RESPONSES, 413: {"model": ErrorResponse, "description": f"Export is larger than {MAX_BODY_BYTES} bytes."},
                415: {"model": ErrorResponse, "description": "Body is not text/csv."}},
     summary="Suggest how a bank export's columns map to registry fields",
     openapi_extra={"requestBody": {"required": True, "content": {"text/csv": {
@@ -937,27 +927,14 @@ async def suggest_mapping_route(request: Request) -> Response:
     return JSONResponse(result)
 
 
-def _admin_denied(request: Request) -> JSONResponse | None:
-    expected = os.getenv(ADMIN_KEY_ENV, "")
-    if not expected:
-        return error_response(503, "Admin key is not configured.")
-    given = request.headers.get("x-admin-key", "")
-    if not hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8")):
-        return error_response(401, "A valid X-Admin-Key header is required.")
-    return None
-
-
 @production_router.post(
-    "/mappings", status_code=201, response_model=dict[str, Any],
-    responses={**MAPPING_RESPONSES, 401: {"model": ErrorResponse, "description": "Missing or wrong X-Admin-Key."},
+    "/mappings", status_code=201, response_model=dict[str, Any], dependencies=ADMIN_ONLY,
+    responses={**MAPPING_RESPONSES, **ADMIN_RESPONSES,
                409: {"model": ErrorResponse, "description": "A template with this name exists."}},
     summary="Save a human-confirmed mapping template (X-Admin-Key)",
 )
 def save_mapping(body: SaveMappingRequest, request: Request) -> dict | JSONResponse:
     """Every column must be confirmed by a human and none may be ambiguous; dates need an explicit format."""
-    denied = _admin_denied(request)
-    if denied is not None:
-        return denied
     database = request.app.state.database
     if database is None:
         return error_response(503, "Database is unavailable.")
