@@ -187,12 +187,31 @@ async def prepare_compilation(
     ):
         raise CompilationError(502, "Scheme verifier changed the rule envelope.")
     verification = _verification_result(output)
+    compiled_at = datetime.now(UTC).isoformat()
+    if verification["status"] == "live":
+        # Fail closed: a model draft the verifier passes but the evaluator cannot run is stored
+        # quarantined for an officer to revise, never live (and not a 502 at persistence).
+        try:
+            check_executable(envelope, effective, datetime.fromisoformat(compiled_at).date().isoformat())
+        except RuleNotExecutableError as exc:
+            verification = _not_executable(verification, exc.reason)
     return {
         "scheme_id": identifier, "name": name, "version": version, "source_text": source_text,
         "source_hash": source_hash, "envelope": envelope, "verification": verification,
         "status": verification["status"], "channel": source.channel,
-        "compiled_at": datetime.now(UTC).isoformat(), "source_use": source.use,
+        "compiled_at": compiled_at, "source_use": source.use,
     }
+
+
+def _not_executable(verification: dict, reason: str) -> dict:
+    """The stored verification of a verified but non-executable draft: the verifier's checks and
+    advisories unchanged, verifier_status (its own status, live) beside them, status quarantined.
+    A live verifier result has no review reasons, so the one review reason is the server's."""
+    result = deepcopy(verification)
+    result["verifier_status"] = verification["status"]
+    result["status"] = "quarantined"
+    result["review_reasons"] = [f"not_executable: {reason}"]
+    return result
 
 
 # ---- officer-authored revisions (maker-checker) ----------------------------------------------

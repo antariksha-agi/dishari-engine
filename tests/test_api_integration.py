@@ -295,14 +295,60 @@ def test_human_review_cannot_be_published(database, claims_live):
     adapters = replace(synthetic_adapters(), compiler=compiler, verifier=verifier)
     with TestClient(api.create_app(database=database, compilation=adapters)) as client:
         response = compile_scheme(client)
-        assert response.status_code == (502 if claims_live else 200)
-        if not claims_live:
-            assert evaluate_scheme(client, {}).status_code == 409
+        assert response.status_code == 200
+        assert evaluate_scheme(client, {}).status_code == 409
     stored = database.get_scheme(SCHEME)
-    if claims_live:
-        assert stored is None
-    else:
-        assert stored["status"] == "quarantined"
+    assert stored["status"] == "quarantined"
+    if claims_live:  # a verifier that passes it is overruled, fail-closed
+        assert stored["verification"]["verifier_status"] == "live"
+        assert stored["verification"]["review_reasons"] == [
+            "not_executable: A live scheme must have a valid rule without human-review nodes."]
+
+
+def test_verified_but_unevaluable_draft_is_quarantined_not_502(database, caplog):
+    """The verifier says live, but the evaluator has no is_true for an integer field: store it quarantined."""
+    def compiler(source, identifier):
+        envelope = synthetic_compiler(source, identifier)
+        envelope["rule"]["all"].append({"field": "age", "op": "is_true", "source": "Synthetic age sentence."})
+        return envelope
+
+    adapters = replace(synthetic_adapters(), compiler=compiler)
+    with TestClient(api.create_app(database=database, compilation=adapters)) as client:
+        response = compile_scheme(client)
+        assert response.status_code == 200, response.json()
+        verification = response.json()["verification"]
+        verifier_own = synthetic_verifier(response.json()["envelope"], SOURCE)
+        assert verification == {
+            **verifier_own, "status": "quarantined", "verifier_status": "live",
+            "review_reasons": ["not_executable: Rule uses an unsupported operator or field combination."],
+        }
+        assert verification["checks"] == verifier_own["checks"]  # the verifier's checks, unchanged
+        assert client.get(f"/schemes/{SCHEME}").json()["review_state"] == "quarantined"
+        assert evaluate_scheme(client, BASE_FACTS).status_code == 409
+    stored = database.get_scheme(SCHEME)
+    assert (stored["status"], stored["verification"]) == ("quarantined", verification)
+    assert "Synthetic age sentence." not in caplog.text and SOURCE not in caplog.text
+
+
+def test_executable_live_draft_stays_live(configured_app, database):
+    response = compile_scheme(configured_app)
+    assert response.status_code == 200
+    assert response.json()["verification"] == synthetic_verifier(response.json()["envelope"], SOURCE)
+    assert "verifier_status" not in response.json()["verification"]
+    assert database.get_scheme(SCHEME)["status"] == "live"
+
+
+def test_persistence_validation_502_logs_only_the_reason(database, monkeypatch, caplog):
+    def refuse(**_):
+        raise db.InvalidSchemeRecordError("Scheme metadata does not match the envelope.")
+
+    monkeypatch.setattr(database, "save_scheme", refuse)
+    with TestClient(api.create_app(database=database, compilation=synthetic_adapters())) as client:
+        with caplog.at_level("WARNING", logger=api.LOGGER.name):
+            response = compile_scheme(client)
+    assert (response.status_code, response.json()) == (502, {"error": "Compiled scheme failed persistence validation."})
+    assert "Scheme metadata does not match the envelope." in caplog.text
+    assert SOURCE not in caplog.text and '"rule"' not in caplog.text
 
 
 def test_blocking_compiler_timeout_returns_without_late_write(database, monkeypatch):
