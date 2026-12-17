@@ -1,49 +1,121 @@
-// API client. The base URL comes only from VITE_API_URL.
-// Applicant facts live in React state for the request only; nothing is
-// written to localStorage, sessionStorage or cookies.
+// The one client for the Dishari API.
+//
+// The base address comes only from VITE_API_BASE. The officer key lives in this module's closure,
+// never in React state, browser storage, the URL or history. It is sent as X-Admin-Key only on keyed
+// routes, and it is never logged. Errors are plain {status, message} objects.
 
-import { ApiError } from './errors.js';
-import { DEMO_NO_MATCH, MOCK_EVALUATION_DATE, mockApi } from './mock/mockApi.js';
+export const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '');
+export const CONFIGURED = API_BASE !== '';
 
-export { ApiError, DEMO_NO_MATCH, MOCK_EVALUATION_DATE };
+const HIDDEN_LIMIT_MS = 15 * 60 * 1000;
+export const BOOK_LIMIT_BYTES = 5 * 1024 * 1024;
 
-const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
-export const MOCK_MODE = import.meta.env.VITE_MOCK === '1' || API_URL === '';
+let officerKey = '';
+const listeners = new Set();
 
-async function request(path, { method = 'GET', body, timeoutMs = 20000 } = {}) {
+function notify(reason) {
+  for (const listener of listeners) listener(reason);
+}
+
+export function setKey(value) {
+  officerKey = typeof value === 'string' ? value.trim() : '';
+}
+
+export function clearKey(reason = 'cleared') {
+  const had = officerKey !== '';
+  officerKey = '';
+  if (had || reason !== 'cleared') notify(reason);
+}
+
+export function hasKey() {
+  return officerKey !== '';
+}
+
+/** Called with a reason ('cleared', 'rejected', 'hidden') whenever the key is dropped. */
+export function onKeyCleared(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+// Drop the key when the tab has been hidden for 15 minutes, so a shared desk does not keep it.
+let hiddenTimer = null;
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      hiddenTimer = setTimeout(() => clearKey('hidden'), HIDDEN_LIMIT_MS);
+    } else if (hiddenTimer !== null) {
+      clearTimeout(hiddenTimer);
+      hiddenTimer = null;
+    }
+  });
+}
+
+function apiError(status, message) {
+  return { status, message };
+}
+
+async function request(path, { method = 'GET', body, keyed = false, timeoutMs = 30000 } = {}) {
+  if (!CONFIGURED) throw apiError(0, 'VITE_API_BASE is not set.');
+  const headers = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (keyed) {
+    if (!officerKey) throw apiError(401, 'No key is held.');
+    headers['X-Admin-Key'] = officerKey;
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  let res;
+  let response;
   try {
-    res = await fetch(`${API_URL}${path}`, {
+    response = await fetch(`${API_BASE}${path}`, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
+      headers,
+      body: body === undefined ? undefined : body,
       cache: 'no-store',
       credentials: 'omit',
       signal: controller.signal,
     });
-  } catch (e) {
-    throw new ApiError(e?.name === 'AbortError' ? 'timeout' : 'unreachable');
+  } catch (error) {
+    throw apiError(0, error?.name === 'AbortError'
+      ? 'The Dishari API did not answer in time.'
+      : 'The Dishari API could not be reached.');
   } finally {
     clearTimeout(timer);
   }
   let data = null;
   try {
-    data = await res.json();
+    data = await response.json();
   } catch {
     data = null;
   }
-  if (!res.ok) throw new ApiError(res.status, data?.error);
+  if (!response.ok) {
+    if (response.status === 401 && keyed) clearKey('rejected');
+    const message = data && typeof data.error === 'string' ? data.error : `The server answered ${response.status}.`;
+    throw apiError(response.status, message);
+  }
   return data;
 }
 
-const realApi = {
+const enc = encodeURIComponent;
+
+export function jsonBody(value) {
+  return JSON.stringify(value);
+}
+
+/** Size in bytes of a request body as it will be sent (UTF-8). */
+export function byteLength(text) {
+  return new TextEncoder().encode(text).length;
+}
+
+export const api = {
   registry: () => request('/registry'),
   listSchemes: () => request('/schemes'),
-  getScheme: (id) => request(`/schemes/${encodeURIComponent(id)}`),
-  evaluate: (payload) => request('/evaluate', { method: 'POST', body: payload }),
-  compile: (payload) => request('/compile', { method: 'POST', body: payload, timeoutMs: 75000 }),
+  getRevision: (schemeId, version) => request(`/schemes/${enc(schemeId)}/${enc(String(version))}`),
+  /** body: the JSON text of {book, bank_profile?}, already size-checked by the caller. */
+  batch: (schemeId, version, evaluationDate, body) => request(
+    `/batch?scheme_a=${enc(schemeId)}&version_a=${enc(String(version))}&evaluation_date=${enc(evaluationDate)}`,
+    { method: 'POST', body, timeoutMs: 120000 },
+  ),
 };
 
-export const api = MOCK_MODE ? mockApi : realApi;
+// Keyed routes (compile, revisions, approve, reject) arrive with the Circular and Sign-off steps.
+export const keyedRequest = (path, options = {}) => request(path, { ...options, keyed: true });

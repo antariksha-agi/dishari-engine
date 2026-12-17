@@ -1,95 +1,184 @@
-import { useEffect, useState } from 'react';
-import { api, MOCK_MODE } from './api.js';
-import { errorText } from './lib/messages.js';
-import { AddScheme } from './components/AddScheme.jsx';
-import { CheckEligibility } from './components/CheckEligibility.jsx';
-import { CompassMark, ErrorNote, Spinner } from './components/common.jsx';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, clearKey, CONFIGURED, hasKey, onKeyCleared, setKey } from './api.js';
+import BookScreen, { initialBook } from './screens/BookScreen.jsx';
+import Placeholder from './screens/Placeholder.jsx';
+import RuleScreen from './screens/RuleScreen.jsx';
+import { inPack } from './pack.js';
 
-const TABS = [
-  { id: 'check', label: 'Check eligibility' },
-  { id: 'add', label: 'Add scheme' },
+const STEPS = [
+  { id: 'circular', label: 'Circular' },
+  { id: 'rule', label: 'Rule' },
+  { id: 'signoff', label: 'Sign-off' },
+  { id: 'book', label: 'Book' },
+  { id: 'report', label: 'Report' },
 ];
 
+const KEY_NOTES = {
+  rejected: 'That key was not accepted. Paste it again.',
+  hidden: 'The key was cleared after 15 minutes away from this tab. Paste it again to sign.',
+  cleared: 'Key cleared.',
+};
+
 export default function App() {
-  const [tab, setTab] = useState('check');
+  if (!CONFIGURED) {
+    return <p className="unconfigured">Set VITE_API_BASE to the Dishari API address and rebuild</p>;
+  }
+  return <Console />;
+}
+
+function Console() {
+  const [step, setStep] = useState('rule');
+  const [present, setPresent] = useState(false);
   const [registry, setRegistry] = useState(null);
-  const [registryError, setRegistryError] = useState(null);
-  const [schemesVersion, setSchemesVersion] = useState(0);
+  const [schemes, setSchemes] = useState(null);
+  const [schemesError, setSchemesError] = useState(null);
+  const [selection, setSelection] = useState(null);
+  const [revisions, setRevisions] = useState({});
+  const [focus, setFocus] = useState(null);
+  const [book, setBook] = useState(initialBook);
+  const inflight = useRef(new Set());
 
   useEffect(() => {
-    api
-      .registry()
-      .then(setRegistry)
-      .catch((e) => setRegistryError(errorText(e, 'load')));
+    api.registry().then(setRegistry, () => setRegistry(null));
+    api.listSchemes().then(
+      (list) => setSchemes(Array.isArray(list) ? list : []),
+      (error) => setSchemesError(error),
+    );
   }, []);
 
-  function onTabKey(e) {
-    const i = TABS.findIndex((t) => t.id === tab);
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-      const next = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
-      setTab(next.id);
-      document.getElementById(`tab-${next.id}`)?.focus();
-    }
-  }
+  useEffect(() => {
+    document.documentElement.classList.toggle('present', present);
+  }, [present]);
+
+  const loadRevision = useCallback((schemeId, version) => {
+    const key = `${schemeId}@${version}`;
+    if (inflight.current.has(key)) return;
+    inflight.current.add(key);
+    setRevisions((current) => ({ ...current, [key]: { loading: true } }));
+    api.getRevision(schemeId, version).then(
+      (data) => setRevisions((current) => ({ ...current, [key]: { data } })),
+      (error) => {
+        inflight.current.delete(key); // allow a retry on the next visit
+        setRevisions((current) => ({ ...current, [key]: { error } }));
+      },
+    );
+  }, []);
+
+  const trace = (request) => {
+    setSelection({ schemeId: request.schemeId, version: request.version });
+    setFocus({ ...request, nonce: Date.now() });
+    setStep('rule');
+  };
+
+  const reachable = {
+    circular: true,
+    rule: Boolean(schemes && schemes.length),
+    signoff: Boolean(selection),
+    book: Boolean(schemes && schemes.some((item) => inPack(item.scheme_id) && item.review_state === 'approved')),
+    report: book.results.length > 0,
+  };
 
   return (
-    <div className="shell">
-      <header className="header">
+    <div className="app">
+      <header className="top">
         <div className="brand">
-          <CompassMark />
-          <div>
-            <p className="wordmark">Dishari</p>
-            <p className="tagline">Every verdict, with the rule it came from</p>
-          </div>
+          <span className="name">Dishari</span>
+          <span className="tag">Officer console</span>
         </div>
-        {MOCK_MODE && (
-          <span className="mock-badge" title="Using built-in sample data. No real service is contacted.">
-            Mock mode
-          </span>
+        {!present && (
+          <nav aria-label="Steps">
+            <ol className="steps">
+              {STEPS.map((item, index) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    className={`step${step === item.id ? ' current' : ''}`}
+                    aria-current={step === item.id ? 'step' : undefined}
+                    disabled={!reachable[item.id]}
+                    onClick={() => setStep(item.id)}
+                  >
+                    <span className="step-number">{index + 1}</span> {item.label}
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </nav>
         )}
+        <div className="header-tools">
+          {!present && <KeyField />}
+          <button type="button" className="toggle" aria-pressed={present} onClick={() => setPresent((on) => !on)}>
+            Present
+          </button>
+        </div>
       </header>
 
-      <nav className="tabs" role="tablist" aria-label="Sections" onKeyDown={onTabKey}>
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            id={`tab-${t.id}`}
-            role="tab"
-            type="button"
-            aria-selected={tab === t.id}
-            aria-controls={`panel-${t.id}`}
-            tabIndex={tab === t.id ? 0 : -1}
-            className={`tab${tab === t.id ? ' is-on' : ''}`}
-            onClick={() => setTab(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
-      </nav>
-
       <main>
-        {registryError && <ErrorNote error={registryError} />}
-        {!registry && !registryError && (
-          <div className="card">
-            <Spinner label="Loading…" />
-          </div>
+        {present && step === 'rule' && book.results.length > 0 && (
+          <button type="button" className="link back" onClick={() => setStep('book')}>Back to flagged accounts</button>
         )}
-        {registry && (
-          <>
-            <div id="panel-check" role="tabpanel" aria-labelledby="tab-check" hidden={tab !== 'check'}>
-              <CheckEligibility registry={registry} schemesVersion={schemesVersion} />
-            </div>
-            <div id="panel-add" role="tabpanel" aria-labelledby="tab-add" hidden={tab !== 'add'}>
-              <AddScheme registry={registry} onCompiled={() => setSchemesVersion((v) => v + 1)} />
-            </div>
-          </>
+        {step === 'rule' && (
+          <RuleScreen
+            schemes={schemes}
+            schemesError={schemesError}
+            registry={registry}
+            selection={selection}
+            onSelect={(next) => { setSelection(next); setFocus(null); }}
+            revisions={revisions}
+            loadRevision={loadRevision}
+            focus={focus}
+            present={present}
+          />
         )}
+        {step === 'book' && (
+          <BookScreen
+            schemes={schemes}
+            schemesError={schemesError}
+            registry={registry}
+            revisions={revisions}
+            loadRevision={loadRevision}
+            book={book}
+            setBook={setBook}
+            onTrace={trace}
+            present={present}
+          />
+        )}
+        {(step === 'circular' || step === 'signoff' || step === 'report') && <Placeholder step={step} />}
       </main>
+    </div>
+  );
+}
 
-      <footer className="page-footer">
-        Dishari gives screening results from published scheme rules. Your answers are not stored in
-        this browser.
-      </footer>
+function KeyField() {
+  const inputRef = useRef(null);
+  const [held, setHeld] = useState(hasKey());
+  const [note, setNote] = useState(null);
+
+  useEffect(() => onKeyCleared((reason) => {
+    if (inputRef.current) inputRef.current.value = '';
+    setHeld(false);
+    setNote(KEY_NOTES[reason] || null);
+  }), []);
+
+  return (
+    <div className="key-field">
+      <label>
+        <span>Officer key</span>
+        <input
+          ref={inputRef}
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => {
+            setKey(event.target.value);
+            setHeld(hasKey());
+            setNote(null);
+          }}
+        />
+      </label>
+      <button type="button" onClick={() => clearKey('cleared')} disabled={!held}>Clear</button>
+      <span className="key-note" role="status" aria-live="polite">
+        {note || (held ? 'Held in this tab only.' : '')}
+      </span>
     </div>
   );
 }
