@@ -31,7 +31,9 @@ polarity   a leaf whose own sentence uses exclusion wording ("not eligible",
            exclusion list in the source, must be negated: under an odd number
            of `not` nodes, or not_in under an even number.
 
-A leaf with no wording to judge it by is "undetermined", never passed.
+A leaf with no wording to judge it by is "undetermined", never passed. A leaf
+whose value the probes cannot read (an expression such as {"mul": [...]}, a
+string where a number is due) is a failure of kind "unsupported_value".
 Pure: no network, no LLM, no clock; output depends only on the inputs.
 """
 
@@ -43,8 +45,8 @@ from decimal import Decimal
 from . import registry
 from .cut import find_eligibility
 from .evaluate import InvalidApplicantInput, UnsupportedRuleError, evaluate
-from .verify_backup import (_ENUM, _SUBSECTION, _collapse, _cue_for, _cues, _declared_conversions,
-                            _is_number, _normalise)
+from .verify_backup import (UNSUPPORTED_VALUE, _ENUM, _SUBSECTION, _collapse, _cue_for, _cues,
+                            _declared_conversions, _is_number, _normalise, unreadable_value)
 
 # Used only when the envelope has no reference_date; a constant, so runs are repeatable.
 FALLBACK_DATE = "2025-01-01"
@@ -285,6 +287,11 @@ def check_boundary(envelope: dict, source_text: str) -> dict:
         if registry._resolve(leaf["field"]) is None:
             undetermined.append({"leaf": _describe(path, leaf), "reason": "field is not registered",
                                  "source": sentence})
+            continue
+        reason = unreadable_value(leaf, registry._resolve(leaf["field"])[0])
+        if reason:  # fail closed: no probe can be built for a value this check cannot read
+            detail.append({"kind": UNSUPPORTED_VALUE, "leaf": _describe(path, leaf), "probe": "structure",
+                           "reason": reason, "source": sentence})
             continue
         negated = (depth % 2 == 1) != (leaf["op"] == "not_in")
         worded = bool(_EXCLUSION_WORDS.search(sentence))

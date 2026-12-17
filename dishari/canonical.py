@@ -23,6 +23,10 @@ their text compared with whitespace and case folded), because they change what t
 Deliberately not rewritten (each is a known false disagreement, not a wrong agreement):
 duplicate children (all[A, A] vs A), not_in vs not(in), De Morgan forms, ordered-enum ranges.
 
+Fail closed: a leaf whose value is not one the checks can read (an expression such as
+{"mul": [...]}, a string where a number is due) has no canonical form. canonical() raises
+UnreadableReading naming it, and two readings with such a leaf never agree, even when identical.
+
 Pure: no database, network, LLM or clock. Integer fields are looked up in the registry in effect
 (dishari.registry.using inside /compile, else registry.json); an unknown field is not an integer.
 """
@@ -33,6 +37,11 @@ from decimal import Decimal, InvalidOperation
 
 from . import registry
 from .compare import rule_diff
+from .verify_backup import unreadable_value
+
+
+class UnreadableReading(ValueError):
+    """A leaf value canonical() cannot read; the message starts "unsupported_value:"."""
 
 
 def canonical(envelope: dict) -> dict:
@@ -53,8 +62,21 @@ def same_reading(envelope_a: dict, envelope_b: dict) -> bool:
     """Strict: the two readings are the same reading only if their canonical forms are equal.
 
     Compared as JSON text, not Python values: in Python True == 1, in a rule they differ.
+    A reading with a value canonical() cannot read is never the same reading as anything.
     """
-    return _key(canonical(envelope_a)) == _key(canonical(envelope_b))
+    try:
+        return _key(canonical(envelope_a)) == _key(canonical(envelope_b))
+    except UnreadableReading:
+        return False
+
+
+def unreadable(envelope: dict) -> list[str]:
+    """Why canonical() cannot read the envelope: [] when it can, else one "unsupported_value:" reason."""
+    try:
+        canonical(envelope)
+    except UnreadableReading as exc:
+        return [str(exc)]
+    return []
 
 
 def compare_readings(envelope_a: dict, envelope_b: dict) -> dict:
@@ -62,11 +84,15 @@ def compare_readings(envelope_a: dict, envelope_b: dict) -> dict:
 
     structure_differs: the readings disagree but rule_diff lists nothing, i.e. the same leaves are
     combined differently (all vs any, other grouping, De Morgan), which rule_diff cannot see.
+    unreadable: why either reading has no canonical form ([] normally); then agreed is False.
     """
-    agreed = same_reading(envelope_a, envelope_b)
+    reasons = [f"reading {side}: {reason}"
+               for side, envelope in (("a", envelope_a), ("b", envelope_b)) for reason in unreadable(envelope)]
+    agreed = not reasons and same_reading(envelope_a, envelope_b)
     diff = rule_diff(envelope_a, envelope_b)
     listed = any(diff[key] for key in ("added", "removed", "changed", "dates"))
-    return {"agreed": agreed, "rule_diff": diff, "structure_differs": not agreed and not listed}
+    return {"agreed": agreed, "rule_diff": diff, "structure_differs": not agreed and not listed and not reasons,
+            "unreadable": reasons}
 
 
 # ---- nodes ----------------------------------------------------------------------------------
@@ -88,6 +114,11 @@ def _node(node: object) -> object:
             return {kind: _plain(children)}
         return _group(kind, [_node(child) for child in children])
     if "field" in node and "op" in node:
+        # Checked here, on the rule as written: _leaf's own rewrites pass Decimal values back in.
+        resolved = registry._resolve(node["field"])
+        reason = unreadable_value(node, resolved[0] if resolved else None)
+        if reason:
+            raise UnreadableReading(reason)
         return _leaf(node)
     return {"unknown": _plain({key: value for key, value in node.items() if key != "source"})}
 
