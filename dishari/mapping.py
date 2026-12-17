@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .batch import FALSE_TEXT, ID_COLUMN, PROVENANCE_SUFFIXES, TRUE_TEXT, column_types
-from .registry import SOURCES
+from .registry import SOURCES, is_bank_field
 
 KEYWORDS_PATH = Path(__file__).resolve().parents[1] / "contracts" / "field_keywords.json"
 
@@ -193,7 +193,7 @@ def _fields(registry: dict, keywords: dict) -> list[_Field]:
     types = {ID_COLUMN: ACCOUNT_FIELD, **column_types(registry)}
     fields = []
     for name, metadata in types.items():
-        if "computed_by" in metadata or "derived_from" in metadata or metadata.get("applicant_supplied") is False:
+        if _engine_derived(metadata):
             continue
         base, _, document = name.partition(".")
         label = metadata["label"].replace("{document}", document.replace("_", " "))
@@ -555,7 +555,9 @@ def _provenance_type(name: str, metadata: dict, kind: str) -> dict:
 
 
 def _engine_derived(metadata: dict) -> bool:
-    return "computed_by" in metadata or "derived_from" in metadata or metadata.get("applicant_supplied") is False
+    """Never a column of a bank export: computed, derived, or a bank profile fact (sent in bank_profile)."""
+    return ("computed_by" in metadata or "derived_from" in metadata or metadata.get("applicant_supplied") is False
+            or is_bank_field(metadata))
 
 
 def validate_template(template: object, registry: dict) -> None:

@@ -16,7 +16,9 @@ MODEL = "openai/gpt-oss-120b"
 # p4 = same instructions, but all fixed text moved into the system message (prompt caching),
 # p5 = the REGISTRY section is generated from the live registry (every field, computed book-level
 #      totals described with what they aggregate and over which group) instead of a hand-copied list
-PROMPT_VERSION = "p5"
+# p6 = p5 + bank profile facts under their own heading, with the one arithmetic form allowed:
+#      a limit written as a share of a bank figure -> {"mul": [coef, bank_field]}
+PROMPT_VERSION = "p6"
 
 # Everything that never changes for a given registry lives in the system message, so the prefix is
 # byte-for-byte identical on every call and Groq can cache it. No dates, scheme names or counters.
@@ -64,6 +66,20 @@ BOOK_LEVEL_HEADING = (
     "group across all their accounts, not to a single loan:"
 )
 
+BANK_HEADING = (
+    "Bank profile facts. Facts about the bank itself, sent once with each request, never on an account or "
+    "an applicant. Never use one as a condition's \"field\"; use one only inside a threshold (see ARITHMETIC):"
+)
+
+ARITHMETIC_BLOCK = """ARITHMETIC (the only arithmetic allowed):
+When the text sets a limit as a percentage of a bank figure listed under "Bank profile facts" (e.g. "shall not be
+more than 15 per cent of its capital funds"), the "value" of an lt, lte, gt or gte condition is
+  {"mul": [coef, "<bank profile field>"]}
+coef is the percentage as a fraction: 15 per cent -> 0.15. It must be above 0, at most 1, with at most 4 decimal
+places. "field" is the account or applicant field being limited, in the same unit as the bank field (rupees
+against capital funds). Nothing else: no other operator, no nesting, no sums or differences, no "mul" inside
+"between", eq, in or not_in. A limit on a share of anything else is a needs_human_review node."""
+
 # How each book_prepass reduction reads in the prompt: (of, group_by) -> text.
 _REDUCE_TEXT = {
     "sum": "sum of {of} over all accounts with the same {group_by}",
@@ -104,6 +120,8 @@ def field_line(name, metadata):
         extras.append(f"pattern {metadata['pattern']}")
     if metadata.get("derived_from"):
         extras.append(f"derived from {metadata['derived_from']} by the engine")
+    if metadata.get("scope") == "bank" and metadata.get("max_age_days"):
+        extras.append(f"bank profile fact, at most {metadata['max_age_days']} days old")
     if metadata.get("computed_by"):
         template = _REDUCE_TEXT.get(metadata.get("reduce"), "{reduce} of {of} over all accounts with the same {group_by}")
         extras.append("book-level total: " + template.format(
@@ -118,8 +136,9 @@ def registry_section(effective):
     there), then document fields, then computed book-level totals under their own heading.
     """
     fields = effective.get("fields", {})
-    plain = [field_line(n, m) for n, m in fields.items() if not m.get("computed_by")]
+    plain = [field_line(n, m) for n, m in fields.items() if not m.get("computed_by") and m.get("scope") != "bank"]
     computed = [field_line(n, m) for n, m in fields.items() if m.get("computed_by")]
+    bank = [field_line(n, m) for n, m in fields.items() if m.get("scope") == "bank"]
     documents = [field_line(f"{namespace}.<document>", {**m, "label": m["label"].replace("{document}", "<document>")})
                  for namespace, m in effective.get("document_fields", {}).items()]
     lines = plain + documents
@@ -127,6 +146,8 @@ def registry_section(effective):
         lines.append("Documents: " + ", ".join(effective["documents"]))
     if computed:
         lines += ["", BOOK_LEVEL_HEADING] + computed
+    if bank:
+        lines += ["", BANK_HEADING] + bank + ["", ARITHMETIC_BLOCK]
     return "\n".join(lines) + "\n"
 
 

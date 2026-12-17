@@ -51,6 +51,8 @@ Request bodies over 1 MiB (1,048,576 bytes) are refused with 413 before they are
 | `POST /evaluate` | Uses the latest stored live revision, validates registered facts, calls the pure evaluator, and stores the privacy-safe result before returning `verdict`, `decided_by`, `missing`, and `info`. The latest quarantined revision returns 409. |
 | `GET /schemes/{scheme_id}/{version}/dmn` | Exports an officer-approved revision as a DMN 1.3 decision table (`application/xml`, downloaded as `<scheme_id>-v<version>.dmn`). Any other review state returns 409 with `review_state`. A rule DMN cannot express faithfully returns 422 with `reasons`. See "DMN export". |
 
+**Bank profile.** A rule may set a limit as a share of a bank figure: `{"mul": [0.15, "capital_funds_inr"]}` as the value of `lt`, `lte`, `gt` or `gte` (15% of capital funds). The bank figure is sent with the request as `bank_profile` (`{"as_of", "source", "facts"}`), never as an applicant fact or a book column. `/batch` takes it in a JSON body `{"book": "<csv>", "bank_profile": {...}}`. Without a profile, or with one older than 456 days, such a limit is `insufficient_data` and the field is listed in `bank_profile_missing`. See [contracts/CONTRACT.md](contracts/CONTRACT.md#bank-profile-facts).
+
 Errors contain one plain-English `error` string. Validation errors can name a field and omit its supplied value. The API validates applicant facts against the registry and keeps raw facts in request memory.
 
 ## Development evaluation

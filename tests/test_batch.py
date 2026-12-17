@@ -269,6 +269,11 @@ def test_api_required_query_parameters(kcc_client):  # noqa: F811
 def test_api_body_must_be_csv_and_small(kcc_client, monkeypatch):  # noqa: F811
     response = kcc_client.post("/batch", params={"scheme_a": SCHEME, "version_a": 1, "evaluation_date": DATE},
                                json={"rows": []})
+    # A JSON body without a mapping is {"book": csv, "bank_profile"?}: anything else is refused.
+    assert (response.status_code, response.json()) == (
+        422, {"error": 'Body must be a JSON object {"book": "<csv text>", "bank_profile": {...}}.'})
+    response = kcc_client.post("/batch", params={"scheme_a": SCHEME, "version_a": 1, "evaluation_date": DATE},
+                               content=b"[]", headers={"Content-Type": "application/xml"})
     assert (response.status_code, response.json()) == (415, {"error": "Content-Type must be text/csv."})
     exact = "account_id\na1\n"  # 14 bytes: the cap is inclusive.
     monkeypatch.setattr(api, "MAX_BOOK_BYTES", len(exact))

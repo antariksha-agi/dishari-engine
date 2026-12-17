@@ -5,5 +5,12 @@
   "group_exposure_limit_percent": 15,
   "evaluation_date": "2026-03-31",
   "note": "Synthetic. Exposure limit for a borrower group = capital_funds_inr x group_exposure_limit_percent / 100.",
+  "bank_profile": {
+    "as_of": "2026-03-31",
+    "source": "Synthetic balance sheet as at 2026-03-31 (fictional bank)",
+    "facts": {
+      "capital_funds_inr": 10000000
+    }
+  },
   "seed": 2026
 }

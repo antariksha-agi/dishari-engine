@@ -208,6 +208,9 @@ def test_bank_profile(files):
     assert profile["capital_funds_inr"] * profile["group_exposure_limit_percent"] // 100 == GROUP_CAP
     assert profile["evaluation_date"] == EVALUATION_DATE == "2026-03-31"
     assert profile["bank"] == "Synthetic Small Finance Bank (fictional)"
+    inline = profile["bank_profile"]
+    assert inline["facts"] == {"capital_funds_inr": profile["capital_funds_inr"]}
+    assert inline["as_of"] == profile["capital_funds_as_of"]
 
 
 def test_sanction_dates_fall_in_fy_2025_26(files):
@@ -222,7 +225,7 @@ def test_expected_clauses(flags):
         "P4": "RBI-11 3(ii) covers one farmer with several accounts; circular is silent on different "
               "farmers on one parcel — officer decides",
         "P5": "RBI-11 2(i) table", "P6": P6_CLAUSE, "P7": per_farmer,
-        "P8": "pending: RBI-12 para 10 group limit 15% of capital funds — needs arithmetic",
+        "P8": "RBI-12 para 10: group exposure at most 15% of capital funds (Rs 1500000 at capital Rs 10000000)",
     }
     assert {(f["case_id"], f["expected_clause"]) for f in flags
             if f["expected_verdict"] != "eligible"} == set(expected.items())

@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import date
 
 from .compare import MAX_ROWS
-from .registry import SOURCES
+from .registry import SOURCES, is_bank_field
 
 ID_COLUMN = "account_id"
 CSV_COLUMNS = ("account_id", "verdict_a", "verdict_b", "changed", "clause_a", "clause_b", "missing", "notes")
@@ -85,6 +85,8 @@ def parse_book(
         if name not in types:
             raise BookError(f"Unknown column: {name}. Every column after account_id must be a registered field.")
         metadata = types[name]
+        if is_bank_field(metadata):
+            raise BookError(f"Column {name} is a bank profile fact, not an account fact: send it once in bank_profile.")
         if "computed_by" not in metadata and (
             "derived_from" in metadata or metadata.get("applicant_supplied") is False
         ):
@@ -164,6 +166,31 @@ def _convert(cell: str, metadata: dict, number: int, name: str):
     raise BookError(f"Row {number}, column {name}: expected {expected}.")
 
 
+def partial_book_warnings(envelopes: list[dict], registry: dict, accounts: int) -> list[str]:
+    """One warning per book-level total a rule compares against a share of a bank fact.
+
+    The pre-pass sums only the accounts in this upload. A threshold such as 15% of capital funds is a
+    limit on the bank's whole exposure, so on a partial book (one branch, one product) a group's total
+    is understated and an over-limit group can pass. Nothing is blocked: the reader is told."""
+    from .arithmetic import MUL, mul_leaves
+
+    warnings = []
+    for envelope in envelopes:
+        for leaf in mul_leaves(envelope.get("rule") if isinstance(envelope, dict) else None):
+            field = leaf["field"]
+            metadata = registry["fields"].get(field) if isinstance(field, str) else None
+            if not isinstance(metadata, dict) or "computed_by" not in metadata:
+                continue
+            bank_field = leaf["value"][MUL][1] if len(leaf["value"][MUL]) == 2 else "a bank fact"
+            text = (f"Partial book: {field} is summed over the {accounts} accounts in this upload only "
+                    f"(by {metadata['group_by']}), but its limit is a share of {bank_field}, the bank's whole "
+                    "exposure. If this is not the bank's whole book, totals are understated and an over-limit "
+                    "group can pass.")
+            if text not in warnings:
+                warnings.append(text)
+    return warnings
+
+
 def clause(decided_by: list[dict]) -> str:
     """The rule's source sentences that decided a verdict, in order, each once."""
     sentences = []
@@ -181,13 +208,20 @@ def report_rows(result: dict, *, two_rules: bool) -> list[dict]:
             "account_id": change["id"], "verdict_a": change["verdict_a"], "verdict_b": change["verdict_b"],
             "changed": True, "decided_by_a": change["decided_by_a"], "decided_by_b": change["decided_by_b"],
             "missing": sorted(set(change["missing_a"]) | set(change["missing_b"])),
+            **_bank_missing(change),
         } for change in result["changes"]]
     else:
         rows = [{
             "account_id": row["id"], "verdict_a": row["verdict"], "verdict_b": None, "changed": None,
             "decided_by_a": row["decided_by"], "decided_by_b": None, "missing": row["missing"],
+            **_bank_missing(row),
         } for row in result["flagged"]]
     return sorted(rows, key=lambda row: row["account_id"])
+
+
+def _bank_missing(row: dict) -> dict:
+    """bank_profile_missing, only on a row whose threshold had no bank fact (the bank must send it)."""
+    return {"bank_profile_missing": row["bank_profile_missing"]} if row.get("bank_profile_missing") else {}
 
 
 def escape_cell(value: str) -> str:
@@ -206,7 +240,9 @@ def to_csv(rows: list[dict], errors: list[dict], notes: dict[str, list[str]] | N
         "account_id": row["account_id"], "verdict_a": row["verdict_a"], "verdict_b": row["verdict_b"] or "",
         "changed": "" if row["changed"] is None else str(row["changed"]).lower(),
         "clause_a": clause(row["decided_by_a"]), "clause_b": clause(row["decided_by_b"] or []),
-        "missing": CLAUSE_SEPARATOR.join(row["missing"]),
+        # A bank fact the threshold needed is not the account's to supply: named as bank_profile.<field>.
+        "missing": CLAUSE_SEPARATOR.join(
+            row["missing"] + [f"bank_profile.{name}" for name in row.get("bank_profile_missing", [])]),
     } for row in rows]
     for line in lines:
         line["notes"] = CLAUSE_SEPARATOR.join(notes.get(line["account_id"], []))

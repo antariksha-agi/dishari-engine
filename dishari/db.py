@@ -143,9 +143,17 @@ CREATE TABLE IF NOT EXISTS evaluations (
     decided_by TEXT NOT NULL CHECK (json_valid(decided_by) AND json_type(decided_by) = 'array'),
     missing TEXT NOT NULL CHECK (json_valid(missing) AND json_type(missing) = 'array'),
     created_at TEXT NOT NULL,
+    {bank_as_of},
     FOREIGN KEY (scheme_id, version) REFERENCES schemes (scheme_id, version)
 )
 """
+# bank_profile.as_of of the evaluation's inline bank profile; NULL when none was sent. Written exactly
+# as SQLite writes it into an older table on ALTER TABLE ADD COLUMN (after the last column), so a
+# migrated database and a new one have the same schema text.
+_BANK_AS_OF_COLUMN = ("bank_as_of TEXT CHECK (bank_as_of IS NULL OR (length(bank_as_of) = 10 "
+                      "AND bank_as_of GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'))")
+_LEGACY_EVALUATIONS_SQL = _EVALUATIONS_SQL.replace("    {bank_as_of},\n", "")
+_EVALUATIONS_SQL = _EVALUATIONS_SQL.replace("{bank_as_of}", _BANK_AS_OF_COLUMN)
 _EVALUATION_INDEX_SQL = """
 CREATE INDEX IF NOT EXISTS evaluations_scheme_version_idx ON evaluations (scheme_id, version)
 """
@@ -364,11 +372,23 @@ def hash_facts(facts: dict, salt: str | None = None) -> str:
 
 
 PROVENANCE_HASH_PREFIX = "dishari-facts-with-provenance-v1\n"
+BANK_PROFILE_HASH_PREFIX = "dishari-facts-with-bank-profile-v1\n"
 
 
-def hash_evaluation_input(facts: dict, provenance: dict | None, salt: str | None = None) -> str:
+def hash_evaluation_input(facts: dict, provenance: dict | None, salt: str | None = None,
+                          bank_profile: dict | None = None) -> str:
     """hash_facts(facts) when no provenance was given, so earlier rows still replay. Otherwise the
-    hash covers facts and provenance; the prefix keeps the two forms from ever colliding."""
+    hash covers facts and provenance; the prefix keeps the two forms from ever colliding.
+
+    With a bank profile the hash covers facts, provenance (or null) and the whole profile, under its
+    own prefix, so a decision made with one profile can be replayed only with that same profile."""
+    if bank_profile is not None:
+        if type(facts) is not dict or type(bank_profile) is not dict or (
+                provenance is not None and type(provenance) is not dict):
+            raise InvalidEvaluationRecordError("Applicant facts, provenance and bank profile must be JSON objects.")
+        canonical = _json_text({"facts": facts, "provenance": provenance or None, "bank_profile": bank_profile},
+                               InvalidEvaluationRecordError, "Applicant facts must be valid JSON.", canonical=True)
+        return _salted_hash(BANK_PROFILE_HASH_PREFIX + canonical, salt)
     if not provenance:
         return hash_facts(facts, salt)
     if type(facts) is not dict or type(provenance) is not dict:
@@ -486,6 +506,9 @@ def _entry_payload(seq: int, prev_hash: str, evaluation: sqlite3.Row | dict) -> 
     registry_version = json.loads(record["envelope"]).get("fact_schema_version")
     if isinstance(registry_version, str) and "." in registry_version:
         payload["registry_version"] = registry_version
+    # Likewise only when a bank profile was sent, so every earlier entry hashes as it always did.
+    if record.get("bank_as_of") is not None:
+        payload["bank_as_of"] = record["bank_as_of"]
     return payload
 
 
@@ -545,6 +568,19 @@ def _scalar(value: object) -> bool:
     return type(value) in {str, bool, int} or (type(value) is float and isfinite(value))
 
 
+def _threshold(op: str, value: object) -> bool:
+    """A {"mul": [coef, bank_field]} operand on lt/lte/gt/gte (the evaluator checks the rest)."""
+    from .arithmetic import MUL_OPS, MulError, parse_mul
+
+    if op not in MUL_OPS:
+        return False
+    try:
+        parse_mul(value)
+    except MulError:
+        return False
+    return True
+
+
 def _trusted_leaves(rule: dict) -> list[dict]:
     leaves = []
     nodes = [rule]
@@ -577,7 +613,7 @@ def _trusted_leaves(rule: dict) -> list[dict]:
                     if op == "between" and valid:
                         valid = len(value) == 2
                 else:
-                    valid = _scalar(value)
+                    valid = _scalar(value) or _threshold(op, value)
                 if not valid:
                     raise InvalidSchemeRecordError("A live scheme has an invalid rule operand.")
             leaves.append(node)
@@ -635,6 +671,11 @@ def _sanitize_evidence(envelope: dict, evaluation_date: str, verdict: str, decis
         keys = {"field", "op", "source", "fact"}
         if decision["op"] != "is_true":
             keys.add("value")
+        if _threshold(decision["op"], decision.get("value")):
+            # The computed threshold is reproducible from the rule and the hashed bank profile.
+            if not isinstance(decision.get("threshold"), str):
+                raise InvalidEvaluationRecordError(_BAD_EVIDENCE)
+            keys.add("threshold")
         if "negated" in decision:
             if decision["negated"] is not True:
                 raise InvalidEvaluationRecordError(_BAD_EVIDENCE)
@@ -655,9 +696,20 @@ def _sanitize_evidence(envelope: dict, evaluation_date: str, verdict: str, decis
     return safe
 
 
+_RESULT_KEYS = frozenset({"verdict", "decided_by", "missing", "info"})
+
+
 def _validate_evaluation(result: dict, facts: dict, contract: dict) -> tuple[str, list, list[str]]:
+    if isinstance(result, dict) and "bank_profile_missing" in result:
+        names = result["bank_profile_missing"]
+        if (not isinstance(names, list) or not names or len(names) != len(set(names))
+                or not all(isinstance(name, str) and registry.is_bank_field(contract["fields"].get(name))
+                           for name in names)
+                or result.get("verdict") != "insufficient_data"):
+            raise InvalidEvaluationRecordError("Evaluation contains invalid bank profile field names.")
+        result = {key: value for key, value in result.items() if key != "bank_profile_missing"}
     if (
-        not isinstance(result, dict) or result.keys() != {"verdict", "decided_by", "missing", "info"}
+        not isinstance(result, dict) or result.keys() != _RESULT_KEYS
         or not isinstance(result["verdict"], str) or result["verdict"] not in _VERDICTS
         or not isinstance(result["decided_by"], list) or not isinstance(result["missing"], list)
         or not isinstance(result["info"], list) or not all(isinstance(note, str) for note in result["info"])
@@ -722,8 +774,15 @@ class Database:
             raise DatabaseOperationError("SQLite could not complete the database operation.") from None
 
     def init_db(self) -> None:
-        """Create or verify the schema atomically. Existing rows are preserved."""
+        """Create or verify the schema atomically. Existing rows are preserved.
+
+        An evaluations table from before bank profiles gains the nullable bank_as_of column; every
+        stored row keeps NULL there, so its proof entry hashes exactly as before."""
         with self._connection(write=True, initialize=True) as connection:
+            existing = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'evaluations'").fetchone()
+            if existing is not None and _sql_signature(existing[0]) == _sql_signature(_LEGACY_EVALUATIONS_SQL):
+                connection.execute(f"ALTER TABLE evaluations ADD COLUMN {_BANK_AS_OF_COLUMN}")
             _check_schema(connection, allow_missing=True)
             had_proof_log = connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'proof_log'"
@@ -880,7 +939,7 @@ class Database:
 
     def save_evaluation(
         self, scheme_id: str, version: int, evaluation_date: str, facts: dict, result: dict,
-        *, provenance: dict | None = None, created_at: str | None = None,
+        *, provenance: dict | None = None, created_at: str | None = None, bank_profile: dict | None = None,
     ) -> int:
         """Persist a trusted evaluator result for an exact live revision and return its ID.
 
@@ -893,8 +952,17 @@ class Database:
         timestamp = datetime.now(UTC).isoformat() if created_at is None else created_at
         if not _is_timestamp(timestamp):
             raise InvalidEvaluationRecordError("Evaluation creation timestamp is invalid.")
-        facts_hash = hash_evaluation_input(facts, provenance, self._facts_salt)
+        facts_hash = hash_evaluation_input(facts, provenance, self._facts_salt, bank_profile)
         _registry_data()
+        bank_as_of = None
+        if bank_profile is not None:
+            from .bank_profile import validate_bank_profile
+
+            try:
+                validate_bank_profile(bank_profile, registry.load(), evaluation_date)
+            except ValueError:
+                raise InvalidEvaluationRecordError(_BAD_EVALUATION) from None
+            bank_as_of = bank_profile["as_of"]
 
         with self._connection(write=True) as connection:
             row = connection.execute(
@@ -922,11 +990,11 @@ class Database:
             evidence = _sanitize_evidence(envelope, evaluation_date, verdict, decisions)
             cursor = connection.execute(
                 """INSERT INTO evaluations (scheme_id, version, evaluation_date, facts_hash, verdict,
-                                            decided_by, missing, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                                            decided_by, missing, created_at, bank_as_of)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (scheme_id, version, evaluation_date, facts_hash, verdict,
                  _json_text(evidence, InvalidEvaluationRecordError, _BAD_EVIDENCE),
-                 _json_text(missing, InvalidEvaluationRecordError, _BAD_EVALUATION), timestamp),
+                 _json_text(missing, InvalidEvaluationRecordError, _BAD_EVALUATION), timestamp, bank_as_of),
             )
             # Same transaction: if the proof entry cannot be written, the evaluation is not stored.
             _append_proof_entry(connection, cursor.lastrowid, timestamp)
@@ -1141,12 +1209,15 @@ class Database:
                 _effective(connection)  # The new effective registry must still build, or nothing commits.
             return dict(connection.execute("SELECT * FROM registry_extensions WHERE seq = ?", (seq,)).fetchone())
 
-    def replay_evaluation(self, evaluation_id: int, facts: dict, provenance: dict | None = None) -> dict:
-        """Re-run a stored decision with the applicant's original facts and provenance. Never writes."""
+    def replay_evaluation(self, evaluation_id: int, facts: dict, provenance: dict | None = None,
+                          bank_profile: dict | None = None) -> dict:
+        """Re-run a stored decision with the applicant's original facts, provenance and bank profile.
+        Never writes. A decision made with a bank profile replays only with that exact profile."""
         stored = self.get_evaluation(evaluation_id)
         if stored is None:
             raise EvaluationNotFoundError("Evaluation was not found.")
-        if hash_evaluation_input(facts, provenance, self._facts_salt) != stored["facts_hash"]:
+        if hash_evaluation_input(facts, provenance, self._facts_salt, bank_profile) != stored["facts_hash"] or (
+                stored.get("bank_as_of") != (bank_profile or {}).get("as_of")):
             raise FactsMismatchError("facts do not match the stored decision")
         scheme = self.get_scheme(stored["scheme_id"], stored["version"])
         if scheme is None:
@@ -1164,7 +1235,11 @@ class Database:
         latest = self.effective_registry()
         evaluation_date = stored["evaluation_date"]
         trusted = _trusted_facts(facts, provenance, latest, evaluation_date)
-        result = build_pinned_evaluator(latest, lambda _version: pinned)(trusted, scheme["envelope"], evaluation_date)
+        from .bank_profile import check_bank_profile
+
+        bank, _ = check_bank_profile(bank_profile, latest, evaluation_date)
+        result = build_pinned_evaluator(latest, lambda _version: pinned)(
+            trusted, scheme["envelope"], evaluation_date, bank)
         verdict, decisions, missing = _validate_evaluation(result, trusted, pinned)
         # Sanitized exactly as save_evaluation stores it, so the two sides compare like for like.
         evidence = json.loads(_json_text(

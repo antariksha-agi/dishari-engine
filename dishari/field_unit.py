@@ -32,8 +32,9 @@ import re
 from decimal import Decimal
 
 from . import registry
+from .arithmetic import MulError, is_mul, parse_mul
 from .boundary import _describe, _leaves
-from .verify_backup import _CURRENCY, _collapse, _declared_conversions, _is_number, _numbers_in
+from .verify_backup import _CURRENCY, _collapse, _declared_conversions, _is_number, _numbers_in, coordination_text
 
 _NUMERIC_OPS = frozenset({"lt", "lte", "gt", "gte", "eq", "between"})
 _NUMERIC_TYPES = frozenset({"integer", "decimal"})
@@ -127,6 +128,40 @@ def _entry(status, kind, path, leaf, message, sentence):
             "message": message, "source": sentence}
 
 
+def _mul_entries(path: str, leaf: dict, data: dict, keywords: dict) -> list[dict]:
+    """A threshold {"mul": [coef, bank_field]}: the leaf's sentence must name its own field, and the
+    field must be in the bank field's unit (rupees against capital funds). The percentage itself is
+    number grounding's job (it must be written as a percentage beside the bank field's name)."""
+    sentence = _collapse(leaf.get("source"))
+    field = leaf.get("field")
+    metadata = data["fields"].get(field) if isinstance(field, str) else None
+    try:
+        _, bank_name = parse_mul(leaf["value"])
+    except MulError:
+        return []  # the schema check reports a malformed threshold
+    bank = data["fields"].get(bank_name)
+    if metadata is None or bank is None:
+        return [_entry("undetermined", "field", path, leaf, "field is not a registered base field", sentence)]
+    entries = []
+    text = coordination_text(_sentence_text(sentence))
+    words = keywords.get(field, [])
+    if not words:
+        entries.append(_entry("undetermined", "wrong_field", path, leaf,
+                              f"{field} has no keywords, so the field cannot be checked against the sentence",
+                              sentence))
+    elif not any(_has_word(text, word) for word in words):
+        shown = ", ".join(repr(word) for word in words[:4])
+        entries.append(_entry("failed", "wrong_field", path, leaf,
+                              f"threshold may be on the wrong field: the sentence never names {field} "
+                              f"(no {shown}{', ...' if len(words) > 4 else ''})", sentence))
+    unit, bank_unit = registry.unit_family(metadata.get("unit")), registry.unit_family(bank.get("unit"))
+    if unit is None or unit != bank_unit:
+        entries.append(_entry("failed", "unit_mismatch", path, leaf,
+                              f"unit mismatch: {field} is in {_UNIT_WORDS.get(unit, unit)}, but the threshold "
+                              f"is a share of {bank_name}, in {_UNIT_WORDS.get(bank_unit, bank_unit)}", sentence))
+    return entries
+
+
 def check_field_unit(envelope: dict, source_text: str = "", *, data: dict | None = None,
                      keywords: dict | None = None) -> dict:
     """Run the field/unit advisory. data is the parsed registry, keywords {field: words}."""
@@ -139,6 +174,9 @@ def check_field_unit(envelope: dict, source_text: str = "", *, data: dict | None
     _leaves(rule, "rule", 0, found)
     detail = []
     for path, leaf, _ in found:
+        if is_mul(leaf.get("value")):
+            detail += _mul_entries(path, leaf, data, keywords)
+            continue
         values = _numeric_values(leaf)
         if not values:
             continue
@@ -154,12 +192,13 @@ def check_field_unit(envelope: dict, source_text: str = "", *, data: dict | None
         text = _sentence_text(sentence)
         words = keywords.get(field, [])
         unit = registry.unit_family(metadata.get("unit"))
+        named = coordination_text(text)
 
         if not words:
             detail.append(_entry("undetermined", "wrong_field", path, leaf,
                                  f"{field} has no keywords, so the field cannot be checked against the sentence",
                                  sentence))
-        elif not any(_has_word(text, word) for word in words):
+        elif not any(_has_word(named, word) for word in words):
             shown = ", ".join(repr(word) for word in words[:4])
             detail.append(_entry("failed", "wrong_field", path, leaf,
                                  f"number may be on the wrong field: the sentence never names {field} "

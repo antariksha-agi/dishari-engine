@@ -51,12 +51,17 @@ def compare(
             unchanged += 1
             continue
         transitions[f"{result_a['verdict']}->{result_b['verdict']}"] += 1
-        changes.append({
+        change = {
             "id": row["id"],
             "verdict_a": result_a["verdict"], "verdict_b": result_b["verdict"],
             "decided_by_a": result_a["decided_by"], "decided_by_b": result_b["decided_by"],
             "missing_a": result_a["missing"], "missing_b": result_b["missing"],
-        })
+        }
+        bank_missing = list(dict.fromkeys(
+            result_a.get("bank_profile_missing", []) + result_b.get("bank_profile_missing", [])))
+        if bank_missing:
+            change["bank_profile_missing"] = bank_missing
+        changes.append(change)
 
     return {
         "summary": {
@@ -95,8 +100,11 @@ def flag_rows(
             continue
         verdicts[result["verdict"]] += 1
         if result["verdict"] in FLAGGED_VERDICTS:
-            flagged.append({"id": row["id"], "verdict": result["verdict"],
-                            "decided_by": result["decided_by"], "missing": result["missing"]})
+            item = {"id": row["id"], "verdict": result["verdict"],
+                    "decided_by": result["decided_by"], "missing": result["missing"]}
+            if result.get("bank_profile_missing"):
+                item["bank_profile_missing"] = result["bank_profile_missing"]
+            flagged.append(item)
 
     return {
         "summary": {

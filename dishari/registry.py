@@ -71,6 +71,40 @@ def _validate_field_definitions(definitions: dict, *, document_templates: bool =
             raise ValueError("Invalid unit.")
         if "keywords" in metadata:
             _validate_keywords(metadata["keywords"])
+        if "scope" in metadata:
+            if document_templates:
+                raise ValueError("Document fields cannot have a scope.")
+            _validate_bank_field(metadata)
+
+
+# --- bank-scope fields ----------------------------------------------------------------------
+# "scope": "bank" marks a fact about the bank itself (capital funds), not about an applicant or an
+# account. It arrives once per request or batch in an inline bank_profile {as_of, source, facts},
+# never as an applicant fact or a book column, and a rule uses it only inside a threshold
+# {"mul": [coef, field]} on lt / lte / gt / gte. It may carry max_age_days (checked against
+# bank_profile.as_of), never min_source: the profile's source is free text echoed for audit.
+
+BANK_SCOPE = "bank"
+
+
+def _validate_bank_field(metadata: dict) -> None:
+    if metadata["scope"] != BANK_SCOPE:
+        raise ValueError("Invalid scope.")
+    if metadata["type"] not in ("integer", "decimal") or "unit" not in metadata:
+        raise ValueError("A bank field must be an integer or decimal with a unit.")
+    if any(key in metadata for key in ("computed_by", "derived_from", "applicant_supplied", "allowed_values",
+                                       "min_source")):
+        raise ValueError("A bank field cannot be computed, derived, enumerated or carry min_source.")
+
+
+def is_bank_field(metadata: object) -> bool:
+    """A fact about the bank, sent in bank_profile: never an applicant fact or a book column."""
+    return isinstance(metadata, dict) and metadata.get("scope") == BANK_SCOPE
+
+
+def bank_fields(fields: dict) -> dict[str, dict]:
+    """{name: metadata} of every bank-scope field, in registry order."""
+    return {name: metadata for name, metadata in fields.items() if is_bank_field(metadata)}
 
 
 # Optional "unit" on a field. rupees and rupees_per_year predate this list (registry.json uses
@@ -135,8 +169,9 @@ def computed_fields(fields: dict) -> dict[str, dict[str, str]]:
     for name, spec in found.items():
         for key in ("group_by", "of"):
             source = spec[key]
-            if not isinstance(source, str) or source not in fields or source in found:
-                raise ValueError(f"Computed field {name}: {key} must be a registered, non-computed field.")
+            if not isinstance(source, str) or source not in fields or source in found or is_bank_field(fields[source]):
+                raise ValueError(f"Computed field {name}: {key} must be a registered, non-computed, "
+                                 "non-bank field.")
         reduce, kind = spec["reduce"], fields[name]["type"]
         if reduce not in REDUCE_KINDS:
             raise ValueError(f"Computed field {name}: unknown reduce.")

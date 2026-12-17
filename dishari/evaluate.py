@@ -10,7 +10,9 @@ from enum import Enum
 from math import isfinite
 from types import MappingProxyType
 
-from .registry import RegistryLoadError, RegistryVersionUnavailable, computed_fields, load
+from .arithmetic import MUL, MulError, decimal_text, exact, is_mul, parse_mul, threshold
+from .registry import (RegistryLoadError, RegistryVersionUnavailable, computed_fields, is_bank_field, load,
+                       unit_family)
 
 
 class InvalidApplicantInput(ValueError):
@@ -53,6 +55,8 @@ class _Result:
     evidence: tuple[_Evidence, ...] = ()
     missing: tuple[str, ...] = ()
     winning_any: bool = False
+    # Bank profile facts a mul threshold needed but did not get: never applicant facts.
+    bank_missing: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -61,6 +65,8 @@ class _Dates:
     reference: date
     valid_from: date | None
     valid_to: date | None
+    # The trusted bank profile facts for this evaluation, or None when no profile was given.
+    bank: Mapping | None = None
 
 
 @dataclass(frozen=True)
@@ -74,6 +80,8 @@ class _Field:
     maximum: int | float | None
     pattern: re.Pattern[str] | None
     max_length: int | None
+    unit: str | None = None
+    bank: bool = False
 
     @classmethod
     def from_metadata(cls, metadata: dict) -> "_Field":
@@ -101,6 +109,8 @@ class _Field:
             maximum=maximum,
             pattern=re.compile(metadata["pattern"]) if "pattern" in metadata else None,
             max_length=max_length,
+            unit=unit_family(metadata.get("unit")),
+            bank=is_bank_field(metadata),
         )
 
 
@@ -174,8 +184,43 @@ def _validate_facts(facts: dict, fields: Mapping[str, _Field]) -> None:
             raise InvalidApplicantInput("Unregistered applicant field.")
         if field.derived:
             raise InvalidApplicantInput(f"Derived applicant field cannot be supplied: {name}.")
+        if field.bank:
+            raise InvalidApplicantInput(
+                f"Bank field cannot be supplied as an applicant fact: {name}. Send it in bank_profile.facts.")
         if not _valid_value(field, value):
             raise InvalidApplicantInput(f"Invalid applicant fact: {name}.")
+
+
+def _validate_bank(bank: object, fields: Mapping[str, _Field]) -> None:
+    """bank: None (no profile) or {bank field: value}, already checked for age by dishari.bank_profile."""
+    if bank is None:
+        return
+    if not isinstance(bank, Mapping):
+        raise InvalidApplicantInput("bank_profile.facts must be a JSON object.")
+    for name, value in bank.items():
+        field = fields.get(name)
+        if field is None or not field.bank:
+            shown = f": {name}" if isinstance(name, str) and _FIELD_NAME.fullmatch(name) else ""
+            raise InvalidApplicantInput(f"Not a bank profile field{shown}.")
+        if not _valid_value(field, value):
+            raise InvalidApplicantInput(f"Invalid bank profile fact: {name}.")
+
+
+def _prepare_mul(name: str, field: _Field, op: object, value: object,
+                 fields: Mapping[str, _Field]) -> tuple:
+    """(coef, bank field) for a mul threshold; UnsupportedRuleError when it breaks the grammar."""
+    try:
+        coef, bank_name = parse_mul(value)
+    except MulError as exc:
+        raise UnsupportedRuleError(f"Rule threshold is invalid: {exc}") from None
+    bank_field = fields.get(bank_name)
+    if op not in _ORDER_OPS:
+        raise UnsupportedRuleError("A mul threshold is allowed only on lt, lte, gt and gte.")
+    if bank_field is None or not bank_field.bank:
+        raise UnsupportedRuleError(f"Rule threshold names a field that is not a bank profile field: {bank_name}.")
+    if field.kind not in _NUMERIC_TYPES or field.derived or field.unit is None or field.unit != bank_field.unit:
+        raise UnsupportedRuleError(f"A mul threshold on {name} must compare a numeric field in the bank field's unit.")
+    return coef, bank_name
 
 
 def _ordered_value(field: _Field, value):
@@ -255,6 +300,8 @@ def _evaluate_leaf(
         raise UnsupportedRuleError("Rule uses an unregistered field.")
     if field.kind not in _FIELD_TYPES or (field.derived and name != "age"):
         raise UnsupportedRuleError("Rule uses an unsupported field.")
+    if field.bank:
+        raise UnsupportedRuleError("Rule uses a bank profile field outside a mul threshold.")
     fact_name = field.derived_from if field.derived else name
     if fact_name is None or (field.derived and (
         field.kind != "integer" or fact_name not in fields or fields[fact_name].kind != "date"
@@ -262,11 +309,15 @@ def _evaluate_leaf(
         raise UnsupportedRuleError("Rule uses an invalid age definition.")
     if not isinstance(source, str) or not source.strip():
         raise UnsupportedRuleError("Rule leaf requires a source sentence.")
+    mul = None
     if op == "is_true":
         if "value" in node:
             raise UnsupportedRuleError("Rule leaf has an invalid operand.")
         compatible = field.kind == "boolean"
         operand = None
+    elif "value" in node and is_mul(node["value"]):
+        mul = _prepare_mul(name, field, op, node["value"], fields)
+        compatible, operand = True, None
     else:
         if "value" not in node:
             raise UnsupportedRuleError("Rule leaf has an invalid operand.")
@@ -280,6 +331,8 @@ def _evaluate_leaf(
         operand = _prepare_operand(field, op, node["value"]) if compatible else None
     if not compatible:
         raise UnsupportedRuleError("Rule uses an unsupported operator or field combination.")
+    if mul is not None:
+        return _evaluate_mul(node, mul, facts, fact_name, dates.bank)
     if fact_name not in facts:
         return _Result(_Truth.UNKNOWN, missing=(fact_name,))
 
@@ -298,6 +351,20 @@ def _evaluate_leaf(
     evidence = {**node, "fact": fact}
     if isinstance(node.get("value"), list):
         evidence["value"] = node["value"].copy()
+    return _Result(truth, evidence=(_Evidence(evidence),))
+
+
+def _evaluate_mul(node: dict, mul: tuple, facts: dict, fact_name: str, bank: Mapping | None) -> _Result:
+    """fact <op> coef x bank fact, in exact decimals. A missing fact or bank fact is unknown, never zero."""
+    coef, bank_name = mul
+    missing = () if fact_name in facts else (fact_name,)
+    bank_missing = () if bank is not None and bank_name in bank else (bank_name,)
+    if missing or bank_missing:
+        return _Result(_Truth.UNKNOWN, missing=missing, bank_missing=bank_missing)
+    limit = threshold(coef, bank[bank_name])
+    fact = facts[fact_name]
+    truth = _Truth.TRUE if _ORDER_OPS[node["op"]](exact(fact), limit) else _Truth.FALSE
+    evidence = {**node, "value": {MUL: list(node["value"][MUL])}, "fact": fact, "threshold": decimal_text(limit)}
     return _Result(truth, evidence=(_Evidence(evidence),))
 
 
@@ -351,7 +418,8 @@ def _evaluate_node(
     unknowns = [result for result in results if result.truth is _Truth.UNKNOWN]
     if unknowns:
         missing = tuple(dict.fromkeys(field for child in unknowns for field in child.missing))
-        return _Result(_Truth.UNKNOWN, missing=missing)
+        bank_missing = tuple(dict.fromkeys(field for child in unknowns for field in child.bank_missing))
+        return _Result(_Truth.UNKNOWN, missing=missing, bank_missing=bank_missing)
 
     truth = _Truth.TRUE if group == "all" else _Truth.FALSE
     # The brief's successful ALL explains the winning alternative inside it.
@@ -408,7 +476,7 @@ def _validate_envelope(envelope: dict, version: str) -> None:
         raise UnsupportedRuleError("Invalid rule envelope conversions.")
 
 
-def _scheme_dates(envelope: dict, evaluation: date) -> _Dates:
+def _scheme_dates(envelope: dict, evaluation: date, bank: Mapping | None = None) -> _Dates:
     parsed = {}
     for key in ("reference_date", "valid_from", "valid_to"):
         raw = envelope.get(key)
@@ -419,15 +487,17 @@ def _scheme_dates(envelope: dict, evaluation: date) -> _Dates:
     start, end = parsed["valid_from"], parsed["valid_to"]
     if start is not None and end is not None and start > end:
         raise UnsupportedRuleError("Envelope validity range has reversed dates.")
-    return _Dates(evaluation, parsed["reference_date"] or evaluation, start, end)
+    return _Dates(evaluation, parsed["reference_date"] or evaluation, start, end,
+                  None if bank is None else MappingProxyType(dict(bank)))
 
 
 def _evaluate(facts: dict, envelope: dict, evaluation_date: str, version: str,
-              fields: Mapping[str, _Field]) -> dict:
+              fields: Mapping[str, _Field], bank: Mapping | None = None) -> dict:
     evaluation = parse_evaluation_date(evaluation_date)
     _validate_facts(facts, fields)
+    _validate_bank(bank, fields)
     _validate_envelope(envelope, version)
-    dates = _scheme_dates(envelope, evaluation)
+    dates = _scheme_dates(envelope, evaluation, bank)
     if "dob" in facts and _calendar_date(facts["dob"]) > evaluation:
         raise InvalidApplicantInput("Date of birth cannot be after the evaluation date.")
     notes: list[str] = []
@@ -455,7 +525,7 @@ def _evaluate(facts: dict, envelope: dict, evaluation_date: str, version: str,
         result = _Result(_Truth.UNKNOWN)
     decided_by = [{**item.leaf, "negated": True} if item.negated else item.leaf for item in result.evidence]
 
-    return {
+    answer = {
         "verdict": result.truth.value,
         "decided_by": decided_by,
         "missing": list(result.missing),
@@ -464,6 +534,10 @@ def _evaluate(facts: dict, envelope: dict, evaluation_date: str, version: str,
             for index, item in enumerate(result.evidence, 1) if item.negated
         ],
     }
+    if result.bank_missing:
+        # Separate from "missing": the applicant cannot provide these; the bank's profile must.
+        answer["bank_profile_missing"] = list(result.bank_missing)
+    return answer
 
 
 def build_evaluator(registry: dict) -> Callable[[dict, dict, str], dict]:
@@ -487,8 +561,8 @@ def build_evaluator(registry: dict) -> Callable[[dict, dict, str], dict]:
     snapshot = MappingProxyType(fields)
     version = registry["version"]
 
-    def evaluate_with_registry(facts: dict, envelope: dict, evaluation_date: str) -> dict:
-        return _evaluate(facts, envelope, evaluation_date, version, snapshot)
+    def evaluate_with_registry(facts: dict, envelope: dict, evaluation_date: str, bank: Mapping | None = None) -> dict:
+        return _evaluate(facts, envelope, evaluation_date, version, snapshot, bank)
 
     return evaluate_with_registry
 
@@ -513,7 +587,7 @@ def build_pinned_evaluator(latest: dict, snapshot_for: Callable[[str], dict]) ->
             evaluators[version] = (build_evaluator(snapshot), frozenset(names))
         return evaluators[version]
 
-    def evaluate_pinned(facts: dict, envelope: dict, evaluation_date: str) -> dict:
+    def evaluate_pinned(facts: dict, envelope: dict, evaluation_date: str, bank: Mapping | None = None) -> dict:
         version = envelope.get("fact_schema_version", latest["version"]) if isinstance(envelope, dict) else None
         if not isinstance(version, str):
             raise UnsupportedRuleError("Envelope uses an unsupported fact schema version.")
@@ -529,7 +603,7 @@ def build_pinned_evaluator(latest: dict, snapshot_for: Callable[[str], dict]) ->
             if newer:
                 latest_check(newer)
                 facts = {name: value for name, value in facts.items() if name in names}
-        return evaluator(facts, envelope, evaluation_date)
+        return evaluator(facts, envelope, evaluation_date, bank)
 
     return evaluate_pinned
 
@@ -551,8 +625,12 @@ except RegistryLoadError as exc:
     _REGISTRY_ERROR = str(exc)
 
 
-def evaluate(facts: dict, envelope: dict, evaluation_date: str) -> dict:
-    """Evaluate a v1 rule against the registry snapshot built at import."""
+def evaluate(facts: dict, envelope: dict, evaluation_date: str, bank: Mapping | None = None) -> dict:
+    """Evaluate a v1 rule against the registry snapshot built at import.
+
+    bank: trusted bank profile facts ({capital_funds_inr: ...}) for mul thresholds, or None, which
+    leaves every mul threshold unknown (reported in "bank_profile_missing").
+    """
     if _DEFAULT_EVALUATOR is None:
         raise RegistryLoadError(_REGISTRY_ERROR)
-    return _DEFAULT_EVALUATOR(facts, envelope, evaluation_date)
+    return _DEFAULT_EVALUATOR(facts, envelope, evaluation_date, bank)

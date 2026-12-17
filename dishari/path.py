@@ -19,6 +19,8 @@ registry the current one cannot rebuild, is listed under "skipped", never guesse
 
 import copy
 
+from .arithmetic import MUL, decimal_text, exact, is_mul, percent
+from .bank_profile import check_bank_profile, echo
 from .evaluate import FactSchemaVersionUnavailable, UnsupportedRuleError, build_evaluator, recompile_message
 from .provenance import apply_provenance, fact_fields
 
@@ -48,6 +50,13 @@ def _condition(op: str, value) -> str:
     return f"{words[op]} {_text(value)}"
 
 
+def _threshold_condition(op: str, leaf: dict, label_of) -> str:
+    """"at most 1500000 (15% of Bank's capital funds)" for a mul threshold the evaluator computed."""
+    words = {"gte": "at least", "gt": "more than", "lte": "at most", "lt": "less than"}
+    coef, bank_name = leaf["value"][MUL]
+    return f"{words[op]} {leaf['threshold']} ({decimal_text(percent(exact(coef)))}% of {label_of(bank_name)})"
+
+
 def _boundary(op: str, value, fact) -> str | None:
     """The nearest passing boundary for a failing numeric leaf, relative to the applicant's fact."""
     if op in ("gte", "gt", "lte", "lt"):
@@ -57,12 +66,20 @@ def _boundary(op: str, value, fact) -> str | None:
     return None
 
 
+def _run(evaluate, facts: dict, envelope: dict, evaluation_date: str, bank: dict | None) -> dict:
+    """evaluate with the bank facts; a plain three-argument evaluator still works without a profile."""
+    return evaluate(facts, envelope, evaluation_date) if bank is None else evaluate(facts, envelope, evaluation_date, bank)
+
+
 class _Explainer:
-    def __init__(self, registry: dict, evaluate, trusted: dict, envelope: dict, evaluation_date: str):
+    def __init__(self, registry: dict, evaluate, trusted: dict, envelope: dict, evaluation_date: str,
+                 bank: dict | None = None):
         self.fields = fact_fields(registry)
         self.evaluate = evaluate
         self.trusted = trusted
         self.date = evaluation_date
+        self.bank = bank
+        self.bank_missing: list[str] = []  # bank fields any sub-evaluation needed and did not get
         # Sub-rules are evaluated in the compact envelope form with the scheme's reference date,
         # so derived age is computed exactly as in the full evaluation.
         self.context = {key: envelope[key] for key in ("fact_schema_version", "reference_date") if key in envelope}
@@ -78,7 +95,11 @@ class _Explainer:
         return self.fields.get(name, {}).get("classification", "unknown")
 
     def run(self, node) -> dict:
-        return self.evaluate(self.trusted, {**self.context, "rule": node}, self.date)
+        result = _run(self.evaluate, self.trusted, {**self.context, "rule": node}, self.date, self.bank)
+        for name in result.get("bank_profile_missing", []):
+            if name not in self.bank_missing:
+                self.bank_missing.append(name)
+        return result
 
     # ---- blockers ----------------------------------------------------------------------------
 
@@ -90,7 +111,11 @@ class _Explainer:
         if "value" in leaf:
             item["value"] = copy.deepcopy(leaf["value"])
         item.update(fact=fact, source=leaf["source"], classification=classification)
-        condition = _condition(op, leaf.get("value")) if op != "is_true" else None
+        threshold = "threshold" in leaf and is_mul(leaf.get("value"))
+        if threshold:
+            condition = _threshold_condition(op, leaf, self.label)
+        else:
+            condition = _condition(op, leaf.get("value")) if op != "is_true" else None
         if negated:
             # The applicant matches an exclusion. Never advise un-matching it.
             item["negated"] = True
@@ -104,8 +129,10 @@ class _Explainer:
         item["requirement"] = (
             f"{label}: required; you have {_text(fact)}." if op == "is_true"
             else f"{label} must be {condition}; you have {_text(fact)}.")
+        if threshold:
+            item["threshold"] = leaf["threshold"]
         if item["kind"] == "fix":
-            boundary = _boundary(op, leaf.get("value"), fact)
+            boundary = condition if threshold else _boundary(op, leaf.get("value"), fact)
             if boundary is not None:
                 item["boundary"] = boundary
                 item["advice"] = f"{label} must be {boundary}; you have {_text(fact)}."
@@ -168,10 +195,25 @@ class _Explainer:
             items.append(item)
         return items
 
+    def bank_items(self, names: list[str], bank_notes: list[str]) -> list[dict]:
+        """What the bank's profile must carry. Never advice to the applicant, never a blocker."""
+        items = []
+        for name in dict.fromkeys(names):
+            metadata = self.fields.get(name, {})
+            message = f"Send {self.label(name)} in bank_profile.facts"
+            if "max_age_days" in metadata:
+                message += f", with bank_profile.as_of within {metadata['max_age_days']} days of the evaluation date"
+            item = {"field": name, "label": self.label(name), "message": message + "."}
+            stale = [note for note in bank_notes if note.startswith(f"{name}:")]
+            if stale:
+                item["bank_profile_note"] = stale[0]
+            items.append(item)
+        return items
+
 
 def path_to_eligible(
     facts: dict, envelope: dict, evaluation_date: str, registry: dict,
-    *, provenance: dict | None = None, other_rules=(), evaluator=None,
+    *, provenance: dict | None = None, other_rules=(), evaluator=None, bank_profile: dict | None = None,
 ) -> dict:
     """Explain what would honestly change the verdict. Never mutates its arguments.
 
@@ -182,13 +224,15 @@ def path_to_eligible(
     """
     evaluate = build_evaluator(registry) if evaluator is None else evaluator
     trusted, notes = apply_provenance(facts, provenance, registry, evaluation_date)
-    result = evaluate(trusted, envelope, evaluation_date)
+    bank, bank_notes = check_bank_profile(bank_profile, registry, evaluation_date)
+    result = _run(evaluate, trusted, envelope, evaluation_date, bank)
+    echoed = {} if bank_profile is None else {"bank_profile": echo(bank_profile)}
     if result["verdict"] == "eligible":
-        return {"eligible": True}
+        return {"eligible": True, **echoed}
 
     # apply_provenance writes one note per removed fact, in facts order.
     removed = dict(zip([name for name in facts if name not in trusted], notes))
-    explainer = _Explainer(registry, evaluate, trusted, envelope, evaluation_date)
+    explainer = _Explainer(registry, evaluate, trusted, envelope, evaluation_date, bank)
     answer = {"eligible": False, "verdict": result["verdict"], "blockers": [], "provide": []}
     missing = list(result["missing"])
     closed = [item for item in result["decided_by"] if "reason" in item]
@@ -198,13 +242,16 @@ def path_to_eligible(
         answer["blockers"], extra = explainer.explain_false(envelope["rule"])
         missing += extra
     answer["provide"] = explainer.provide(missing, removed)
-    info = notes + list(result["info"])
+    bank_missing = list(dict.fromkeys(result.get("bank_profile_missing", []) + explainer.bank_missing))
+    if bank_missing:
+        answer["bank_profile_missing"] = explainer.bank_items(bank_missing, bank_notes)
+    info = notes + bank_notes + list(result["info"])
 
     ranked, skipped = [], []
     for scheme_id, version, other in other_rules:
         try:
             ranked.append(_other_scheme(scheme_id, version, other, registry, evaluate, trusted, removed,
-                                        evaluation_date))
+                                        evaluation_date, bank, bank_notes))
         except FactSchemaVersionUnavailable as exc:
             skipped.append({"scheme_id": scheme_id, "version": version, "reason": "recompile",
                             "message": recompile_message(scheme_id, exc.rule_version, exc.registry_version)})
@@ -215,17 +262,19 @@ def path_to_eligible(
     skipped.sort(key=lambda item: (item["scheme_id"], item["version"]))
     answer["other_schemes"] = {"ranked": ranked, "skipped": skipped}
     answer["info"] = info
+    answer.update(echoed)
     return answer
 
 
 def _other_scheme(scheme_id: str, version, envelope: dict, registry: dict, evaluate, trusted: dict,
-                  removed: dict[str, str], evaluation_date: str) -> dict:
+                  removed: dict[str, str], evaluation_date: str, bank: dict | None = None,
+                  bank_notes: list[str] = ()) -> dict:
     """One other scheme, explained exactly as it would be if it were the main scheme.
 
     Raises UnsupportedRuleError (or FactSchemaVersionUnavailable) when the rule cannot be checked.
     """
-    result = evaluate(trusted, envelope, evaluation_date)
-    explainer = _Explainer(registry, evaluate, trusted, envelope, evaluation_date)
+    result = _run(evaluate, trusted, envelope, evaluation_date, bank)
+    explainer = _Explainer(registry, evaluate, trusted, envelope, evaluation_date, bank)
     entry = {"scheme_id": scheme_id, "version": version, "verdict": result["verdict"], "blockers": []}
     missing = list(result["missing"])
     closed = [item for item in result["decided_by"] if "reason" in item]
@@ -235,6 +284,9 @@ def _other_scheme(scheme_id: str, version, envelope: dict, registry: dict, evalu
         entry["blockers"], extra = explainer.explain_false(envelope["rule"])
         missing += extra
     entry["provide"] = explainer.provide(missing, removed)
+    bank_missing = list(dict.fromkeys(result.get("bank_profile_missing", []) + explainer.bank_missing))
+    if bank_missing:
+        entry["bank_profile_missing"] = explainer.bank_items(bank_missing, list(bank_notes))
     return entry
 
 

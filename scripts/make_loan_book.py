@@ -52,6 +52,12 @@ BANK_PROFILE = {
     "evaluation_date": "2026-03-31",
     "note": "Synthetic. Exposure limit for a borrower group = capital_funds_inr x "
             "group_exposure_limit_percent / 100.",
+    # The same figure in the shape /evaluate, /batch and /compare take as bank_profile.
+    "bank_profile": {
+        "as_of": "2026-03-31",
+        "source": "Synthetic balance sheet as at 2026-03-31 (fictional bank)",
+        "facts": {"capital_funds_inr": 10_000_000},
+    },
 }
 GROUP_CAP_INR = BANK_PROFILE["capital_funds_inr"] * BANK_PROFILE["group_exposure_limit_percent"] // 100
 EVALUATION_DATE = date.fromisoformat(BANK_PROFILE["evaluation_date"])
@@ -147,6 +153,8 @@ def _amount(rng: random.Random, low: int, high: int) -> int:
 
 
 # --- Expected clauses (the circular each planted case is decided under) ----------------------
+GROUP_LIMIT_CLAUSE = ("RBI-12 para 10: group exposure at most 15% of capital funds "
+                      f"(Rs {GROUP_CAP_INR} at capital Rs {BANK_PROFILE['capital_funds_inr']})")
 PER_FARMER_CLAUSE = (f"subvention claim capped at Rs {PER_FARMER_CAP_INR} per farmer across accounts "
                      "(RBI-11 3(ii))")
 
@@ -227,8 +235,7 @@ def planted_cases(book: Book) -> list[tuple]:
     for n in range(6):
         add("P8", f"KCC-9100{n + 1:02d}", book.account(person=book.person_key(), parcel=book.parcel(), group=group,
                                                       product="KCC_CROP", limit=280_000),
-            "not_eligible", "Borrower group total Rs 16,80,000",
-            "pending: RBI-12 para 10 group limit 15% of capital funds — needs arithmetic")
+            "not_eligible", "Borrower group total Rs 16,80,000", GROUP_LIMIT_CLAUSE)
     return cases
 
 
