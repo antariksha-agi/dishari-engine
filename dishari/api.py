@@ -818,7 +818,9 @@ async def _prepare_and_store(database: Database, preparation) -> dict | JSONResp
         return error_response(exc.status_code, str(exc))
     except DuplicateSchemeVersionError:
         return error_response(409, "Scheme revision already exists. Retry compilation.")
-    except InvalidSchemeRecordError:
+    except InvalidSchemeRecordError as exc:
+        # The reason only: never the rule or the source text.
+        LOGGER.warning("Compiled scheme failed persistence validation: %s", getattr(exc, "reason", str(exc)))
         return error_response(502, "Compiled scheme failed persistence validation.")
     except RegistryLoadError:
         return error_response(503, "Fact registry is unavailable.")
