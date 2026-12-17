@@ -43,6 +43,8 @@ DATE = "2026-03-31"
 BANK = "capital_funds_inr"
 CAPITAL = 10_000_000  # Rs 1 crore
 PROFILE = {"as_of": "2026-03-31", "source": "Synthetic balance sheet (fictional bank)", "facts": {BANK: CAPITAL}}
+from dishari.verify_backup import unreadable_value  # noqa: E402
+
 RBI_12 = (ROOT / "sources" / "text" / "RBI-12.txt").read_text(encoding="utf-8")
 # Chapter IV §A.1 (heading through para 11): its own index row, RBI-12-A1, copied verbatim from RBI-12.txt.
 SECTION = (ROOT / "sources" / "text" / "RBI-12-A1.txt").read_text(encoding="utf-8")
@@ -318,10 +320,23 @@ def test_field_unit_checks_the_limited_field_and_its_unit():
     assert check_field_unit(envelope(PARA_10), FIXTURE) == {"check": "field_unit", "passed": True, "detail": []}
     unnamed = {"all": [leaf("parcel_borrower_count", "lte", mul(0.15), GROUP)]}
     kinds = {(entry["status"], entry["kind"]) for entry in check_field_unit(envelope(unnamed), FIXTURE)["detail"]}
-    assert ("failed", "wrong_field") in kinds
+    assert ("failed", "unsupported_value") in kinds  # a count is not in rupees: the guard refuses it
+    # Acres against a rupee bank fact: arithmetic.parse_mul_for refuses the unit family, so the
+    # fail-closed guard reports it before any field/unit reading.
     acres = {"all": [leaf("land_holding_acres", "lte", mul(0.15), GROUP)]}
-    kinds = {item["kind"] for item in check_field_unit(envelope(acres), FIXTURE)["detail"]}
-    assert "unit_mismatch" in kinds
+    (entry,) = check_field_unit(envelope(acres), FIXTURE)["detail"]
+    assert (entry["status"], entry["kind"]) == ("failed", "unsupported_value")
+    assert "must be in the same unit" in entry["message"]
+
+
+def test_a_valid_mul_still_gets_the_field_unit_check():
+    """The guard lets a valid threshold through to the normal check; it is not a bypass. A rupee
+    field with the real 15 per cent (drawing power), quoting a sentence that never names that field, is wrong_field."""
+    valid = leaf("drawing_power_inr", "lte", mul(0.15), GROUP)
+    assert unreadable_value(valid, registry.load()["fields"]["drawing_power_inr"]) is None
+    (entry,) = check_field_unit(envelope({"all": [valid]}), FIXTURE)["detail"]
+    assert (entry["status"], entry["kind"]) == ("failed", "wrong_field")
+    assert "drawing_power_inr" in entry["message"]
 
 
 def test_boundary_probes_the_threshold_around_a_synthetic_bank_value():

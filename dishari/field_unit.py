@@ -37,12 +37,8 @@ from decimal import Decimal
 from . import registry
 from .arithmetic import MulError, is_mul, parse_mul
 from .boundary import _describe, _leaves
-<<<<<<< HEAD
-from .verify_backup import _CURRENCY, _collapse, _declared_conversions, _is_number, _numbers_in, coordination_text
-=======
 from .verify_backup import (UNSUPPORTED_VALUE, _CURRENCY, _collapse, _declared_conversions, _is_number,
-                            _numbers_in, unreadable_value)
->>>>>>> main
+                            _numbers_in, coordination_text, unreadable_value)
 
 _NUMERIC_OPS = frozenset({"lt", "lte", "gt", "gte", "eq", "between"})
 _NUMERIC_TYPES = frozenset({"integer", "decimal"})
@@ -182,21 +178,15 @@ def check_field_unit(envelope: dict, source_text: str = "", *, data: dict | None
     _leaves(rule, "rule", 0, found)
     detail = []
     for path, leaf, _ in found:
-<<<<<<< HEAD
-        if is_mul(leaf.get("value")):
-            detail += _mul_entries(path, leaf, data, keywords)
-            continue
-        values = _numeric_values(leaf)
-        if not values:
-            continue
-=======
->>>>>>> main
         sentence = _collapse(leaf.get("source"))
         field = leaf.get("field")
         metadata = data["fields"].get(field) if isinstance(field, str) else None
-        reason = unreadable_value(leaf, metadata)
+        reason = unreadable_value(leaf, metadata, data["fields"])
         if reason:  # fail closed: a value this check cannot read is never skipped
             detail.append(_entry("failed", UNSUPPORTED_VALUE, path, leaf, reason, sentence))
+            continue
+        if is_mul(leaf.get("value")):  # a valid threshold: the guard above accepted nothing else
+            detail += _mul_entries(path, leaf, data, keywords)
             continue
         values = _numeric_values(leaf)
         if not values:

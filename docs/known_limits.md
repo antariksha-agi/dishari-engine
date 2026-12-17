@@ -37,3 +37,51 @@ compiler whole, and the para-10 rule verifies live against it. The P8 loan-book 
 counting "eligib" inside "eligible to be reckoned" or inside a definition ("... shall comprise");
 or letting an index row name the sections to read. Each of these changes the cut for every long
 document, so it needs a re-run of the readings and held-out evaluations before it goes in.
+
+## Obligor exposure counts loans only, not "credit and investment exposure" (RBI-12 para 10)
+
+**What happens.** The para-10 check compares `farmer_total_sanctioned_inr` (single obligor) and
+`group_total_sanctioned_inr` (group obligor) with 10 and 15 per cent of capital funds. Both are
+computed by the book pre-pass as the sum of `sanctioned_limit_inr` over the obligor's or group's
+rows in the uploaded loan book.
+
+**What the direction says.** Para 10 limits "credit and investment exposure", and para 3(4) (lines
+82-86 of `RBI-12.txt`) defines exposure as credit exposure (funded and non-funded credit limits)
+plus investment exposure (including underwriting and similar commitments). A loan book has no
+non-funded limits (guarantees, letters of credit), no investments in the obligor's bonds or
+debentures, and no underwriting commitments.
+
+**What it costs.** Every part left out is a non-negative addition to exposure, so the check can
+under-count an obligor's exposure but never over-count it:
+- a flag is real: the loans alone already exceed the limit;
+- "no flag" is not "within the limit": an obligor whose loans sit under the limit may still breach
+  it once guarantees and investments are added.
+The check also sees only the uploaded book: loans to the same obligor in another book or system
+are missing, which under-counts in the same direction. The batch report's partial-book warning
+names the computed fields this applies to.
+
+**What a fix would need** (not done). Registry fields for non-funded limits and investment exposure
+per obligor, summed into the totals, and a source for them (the loan book has none).
+
+## Exposure uses sanctioned limits, not "sanctioned limits or outstandings, whichever are higher"
+
+**What happens.** The totals sum `sanctioned_limit_inr` only. `outstanding_inr` is in the book, but
+the pre-pass does not use it for exposure.
+
+**What the direction says.** Para 3(4): "The sanctioned limits or outstandings, whichever are
+higher, shall be reckoned for arriving at the exposure limit. However, in the case of fully drawn
+term loans, where there is no scope for re-drawal of any portion of the sanctioned limit, banks may
+reckon the outstanding as the exposure."
+
+**What it costs.**
+- Under-count: an account drawn above its limit (overdrawn, or interest and charges debited above
+  the limit) counts at its sanctioned limit, not its higher outstanding. This is in the same
+  direction as the entry above.
+- Over-count is possible here: for a fully drawn term loan that has been partly repaid, the bank
+  may reckon the lower outstanding, but the check counts the full sanctioned limit. Such an
+  obligor can be flagged when the bank's own reckoning would not flag it. A flag on an obligor
+  with term loans therefore needs the officer to check which basis the bank uses.
+
+**What a fix would need** (not done). A computed per-account exposure, max(sanctioned_limit_inr,
+outstanding_inr), with outstanding allowed instead only for an account marked as a fully drawn
+term loan with no re-drawal (the book has no such field today), and the totals summed over that.

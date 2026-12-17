@@ -46,13 +46,8 @@ from . import registry
 from .arithmetic import MulError, is_mul, parse_mul, percent, threshold
 from .cut import find_eligibility
 from .evaluate import InvalidApplicantInput, UnsupportedRuleError, evaluate
-<<<<<<< HEAD
-from .verify_backup import (_BEFORE_CUES, _ENUM, _SUBSECTION, _collapse, _cue_for, _cues,
-                            _declared_conversions, _is_number, _normalise)
-=======
-from .verify_backup import (UNSUPPORTED_VALUE, _ENUM, _SUBSECTION, _collapse, _cue_for, _cues,
+from .verify_backup import (_BEFORE_CUES, UNSUPPORTED_VALUE, _ENUM, _SUBSECTION, _collapse, _cue_for, _cues,
                             _declared_conversions, _is_number, _normalise, unreadable_value)
->>>>>>> main
 
 # Used only when the envelope has no reference_date; a constant, so runs are repeatable.
 FALLBACK_DATE = "2025-01-01"

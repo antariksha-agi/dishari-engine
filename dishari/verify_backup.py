@@ -72,7 +72,7 @@ from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
 from . import registry
-from .arithmetic import MulError, is_mul, parse_mul, parse_mul_for, percent
+from .arithmetic import MUL_OPS, MulError, is_mul, parse_mul, parse_mul_for, percent
 from .cut import find_eligibility
 
 
@@ -139,9 +139,11 @@ def _is_number(value: object) -> bool:
 
 
 # --- value shapes: fail closed ------------------------------------------------
-# Every check that reads leaf values asks this first. A value it cannot read (an expression such as
-# {"mul": [...]}, a string where a number is due, a nested list) fails the check with a named
-# reason; it is never skipped, because a skipped leaf would pass every check unexamined.
+# Every check that reads leaf values asks this first. A value it cannot read (an expression, a string
+# where a number is due, a nested list) fails the check with a named reason; it is never skipped,
+# because a skipped leaf would pass every check unexamined. The one expression it reads is a bank
+# threshold {"mul": [coef, bank_field]} on lt/lte/gt/gte, and only one that arithmetic.parse_mul_for
+# accepts; a mul on any other op, with a bad coef or a non-bank field, is still unsupported_value.
 
 UNSUPPORTED_VALUE = "unsupported_value"
 _SCALAR_OPS = frozenset({"lt", "lte", "gt", "gte", "eq"})
@@ -161,13 +163,21 @@ def _readable_item(value: object, numeric: bool, ordered: bool) -> bool:
     return _finite(value) or isinstance(value, (str, bool))
 
 
-def unreadable_value(leaf: dict, metadata: dict | None = None) -> str | None:
+def unreadable_value(leaf: dict, metadata: dict | None = None, fields: dict | None = None) -> str | None:
     """None when the checks can read leaf's value, else the reason, starting "unsupported_value:".
 
     metadata: the field's registry entry when known; a numeric field then needs numbers. Without
     it a number or a string is accepted (an ordered enum such as education_level uses strings).
+    A mul threshold is read only with metadata: an unknown field is never given one. fields (the
+    registry's {name: entry}) is where its bank field is looked up; default the loaded registry.
     """
     op, has_value, value = leaf.get("op"), "value" in leaf, leaf.get("value")
+    if is_mul(value):
+        problem = _mul_problem(leaf, metadata, fields)
+        if problem is None:
+            return None
+        return (f"{UNSUPPORTED_VALUE}: {leaf.get('field')} {op}: value {repr(value)[:80]} is not one the "
+                f"verifier can read; {problem}")
     numeric = isinstance(metadata, dict) and metadata.get("type") in ("integer", "decimal")
     expected = None
     if op == "is_true":
@@ -193,6 +203,27 @@ def unreadable_value(leaf: dict, metadata: dict | None = None) -> str | None:
     shown = repr(value) if has_value else "(none)"
     return (f"{UNSUPPORTED_VALUE}: {leaf.get('field')} {op}: value {shown[:80]} is not one the verifier "
             f"can read; expected {expected}")
+
+
+def _mul_problem(leaf: dict, metadata: dict | None, fields: dict | None) -> str | None:
+    """Why a {"mul": ...} value is not a threshold the checks can read, or None if it is."""
+    if leaf.get("op") not in MUL_OPS:
+        return "a mul threshold is allowed only on lt, lte, gt and gte"
+    try:
+        _, name = parse_mul(leaf["value"])
+        field = leaf.get("field")
+        if not isinstance(field, str) or not isinstance(metadata, dict):
+            return "a mul threshold needs a registered numeric field"
+        if fields is not None:
+            bank = fields.get(name)
+        else:
+            resolved = registry._resolve(name)
+            bank = resolved[0] if resolved else None
+        # The leaf's own entry last, so a mul on the bank field itself is refused as such.
+        parse_mul_for(leaf["value"], field, {name: bank, field: metadata} if field != name else {name: bank})
+    except MulError as error:
+        return str(error)
+    return None
 
 
 def _leaf_metadata(leaf: dict) -> dict | None:
@@ -339,7 +370,7 @@ def _number_grounding(leaves: list, conversions: list) -> dict:
     if any(is_mul(leaf.get("value")) for leaf in leaves):
         keywords = registry.load_keywords()
         for leaf in leaves:
-            if is_mul(leaf.get("value")):
+            if is_mul(leaf.get("value")) and not _unreadable(leaf):
                 failures += _mul_grounding(leaf, keywords)
     for leaf in leaves:
         reason = _unreadable(leaf)
@@ -757,15 +788,11 @@ def _boundary_flags(leaves: list, conversions: list) -> list:
     flags = []
     back = {to: frm for frm, to in conversions}
     for leaf in leaves:
-<<<<<<< HEAD
-        op, value = leaf.get("op"), _mul_percent(leaf.get("value"))
-=======
         reason = _unreadable(leaf)
         if reason:
             flags.append(reason)
             continue
-        op, value = leaf.get("op"), leaf.get("value")
->>>>>>> main
+        op, value = leaf.get("op"), _mul_percent(leaf.get("value"))
         if op in _BOUND_OPS and _is_number(value):
             numbers = [value]
         elif op == "between" and isinstance(value, list) and len(value) == 2 and all(map(_is_number, value)):
