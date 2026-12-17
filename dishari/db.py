@@ -564,6 +564,13 @@ def _pass_checks(verification: dict) -> bool:
     return names == _CHECKS and verification.get("review_reasons") == []
 
 
+def _attested(envelope: dict, verification: dict) -> bool:
+    """A live officer revision whose verifier reasons were all attested (see dishari/attestation.py)."""
+    from .attestation import attested_live  # imported here: attestation imports the verifier
+
+    return attested_live(envelope, verification)
+
+
 def _scalar(value: object) -> bool:
     return type(value) in {str, bool, int} or (type(value) is float and isfinite(value))
 
@@ -832,7 +839,7 @@ class Database:
             raise InvalidSchemeRecordError("Scheme metadata does not match the envelope.")
         if status == "live":
             if (
-                source_use != "compile_now" or not _pass_checks(verification)
+                source_use != "compile_now" or not (_pass_checks(verification) or _attested(envelope, verification))
                 or not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", source_hash)
             ):
                 raise InvalidSchemeRecordError("Live schemes require an eligible source and five passing verifier checks.")

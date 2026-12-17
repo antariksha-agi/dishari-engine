@@ -430,18 +430,24 @@ def _evaluate_node(
 
 def valid_compiled_with(value: object) -> bool:
     """Who produced the rule: a model ({"model", "prompt_version"}) or a named officer
-    ({"author", "method": "officer"}, optionally "based_on_version": the revision it started from)."""
+    ({"author", "method": "officer"}, optionally "based_on_version": the revision it started from, and
+    "attestations": the review reasons the author attested, see dishari/attestation.py)."""
     if not isinstance(value, dict):
         return False
     if value.keys() == {"model", "prompt_version"}:
         return all(isinstance(item, str) and item.strip() for item in value.values())
-    if value.keys() not in ({"author", "method"}, {"author", "method", "based_on_version"}):
+    if not {"author", "method"} <= value.keys() <= {"author", "method", "based_on_version", "attestations"}:
         return False
     based_on = value.get("based_on_version")
-    return (
+    valid = (
         value["method"] == "officer" and isinstance(value["author"], str) and bool(value["author"].strip())
         and (based_on is None and "based_on_version" not in value or type(based_on) is int and based_on > 0)
     )
+    if valid and "attestations" in value:
+        from .attestation import valid_stamped  # imported here: attestation imports the verifier, which imports this
+
+        valid = valid_stamped(value["attestations"], value["author"])
+    return valid
 
 
 def _validate_envelope(envelope: dict, version: str) -> None:

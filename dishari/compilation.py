@@ -11,6 +11,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from .attestation import AttestationError, apply_attestations, check_attestations
 from .db import Database, RuleNotExecutableError, check_executable
 from .evaluate import parse_evaluation_date
 from .registry import using as using_registry
@@ -224,13 +225,15 @@ def _officer_envelope(envelope: object, identifier: str) -> dict:
 
 async def prepare_officer_revision(
     database: Database, adapters: CompilationAdapters, *, scheme_id: str, envelope: object, author: str,
-    based_on_version: int | None = None,
+    based_on_version: int | None = None, attestations: list | None = None,
 ) -> dict:
     """Stamp an officer-written rule as the next revision of a stored scheme and verify it.
 
     The source is the scheme's latest stored text, which must still be approved (compile_now) with
     the same digest. The verifier is the compile verifier (adapters.verifier), inside the same
-    effective registry, so status is decided exactly as for a compiled rule. Writes nothing.
+    effective registry, so its result is exactly as for a compiled rule. With attestations (see
+    dishari/attestation.py) the result is stored unchanged beside the attested reasons, and the
+    revision is live only if every review reason is attested. Writes nothing.
     """
     latest = await asyncio.to_thread(database.get_scheme, scheme_id)
     if latest is None:
@@ -251,6 +254,11 @@ async def prepare_officer_revision(
     compiled_with = {"author": author, "method": "officer"}
     if based_on_version is not None:
         compiled_with["based_on_version"] = based_on_version
+    if attestations:
+        try:
+            compiled_with["attestations"] = check_attestations(attestations, content["rule"], source_text, author)
+        except AttestationError as exc:
+            raise CompilationError(422, str(exc)) from None
     stamped = {
         "scheme_id": scheme_id, "version": latest["version"] + 1, "source_hash": source_hash,
         "fact_schema_version": effective["version"], "compiled_with": compiled_with, **content,
@@ -258,11 +266,16 @@ async def prepare_officer_revision(
     with using_registry(effective):
         verifier_input = deepcopy(stamped)
         output = await _call(adapters.verifier, verifier_input, source_text, failure="Scheme verifier failed.")
-    if _json_fingerprint(verifier_input, "Scheme verifier changed the rule envelope.") != _json_fingerprint(
-        stamped, "Officer revision envelope is invalid.",
-    ):
-        raise CompilationError(502, "Scheme verifier changed the rule envelope.")
-    verification = _verification_result(output)
+        if _json_fingerprint(verifier_input, "Scheme verifier changed the rule envelope.") != _json_fingerprint(
+            stamped, "Officer revision envelope is invalid.",
+        ):
+            raise CompilationError(502, "Scheme verifier changed the rule envelope.")
+        verification = _verification_result(output)
+        if "attestations" in compiled_with:
+            try:
+                verification = apply_attestations(stamped, verification, compiled_with["attestations"])
+            except AttestationError as exc:
+                raise CompilationError(422, str(exc)) from None
     compiled_at = datetime.now(UTC).isoformat()
     if verification["status"] == "live":
         # Verified but not runnable is the officer's input to fix (422), not an upstream failure (502).

@@ -47,9 +47,11 @@ Request bodies over 1 MiB (1,048,576 bytes) are refused with 413 before they are
 | `POST /compile` | Validates `name`, `source_text`, and optional `scheme_id`. `scheme_id` must be a lowercase `source_id` from `sources/index.csv` (for example `fin-04`) whose `use` is `compile_now`, and `source_text` must be exactly `sources/text/<ID>.txt`; otherwise 409. Compiles, verifies, and stores the revision before returning `envelope` and `verification`. `create_production_app` enables it; the plain `dishari.api:app` returns 503. |
 | `GET /schemes` | With SQLite configured, lists all revisions as `scheme_id`, `name`, `version`, and `status`. An empty catalog returns `[]`. |
 | `GET /schemes/{scheme_id}` | Returns `envelope`, `verification`, and `source_text` for the latest stored revision, with `method` (`model` or `officer`), `author` and `based_on_version`. An absent scheme returns 404. |
-| `POST /schemes/{scheme_id}/revisions` | Admin key. Body: `envelope` (the rule, optionally an envelope fetched from `GET /schemes/{id}` and edited), `author`, optional `based_on_version`. Stores the next revision of an existing scheme with `compiled_with = {"author", "method": "officer"}` (plus `based_on_version`), verified against the scheme's stored, still-approved source by the same verifier as `/compile`; any failed check, `quote_in_source` or `field_unit` finding quarantines it. The author cannot approve it (409); another officer must. 404 for an unknown scheme or base revision, 422 for an invalid envelope. |
+| `POST /schemes/{scheme_id}/revisions` | Admin key. Body: `envelope` (the rule, optionally an envelope fetched from `GET /schemes/{id}` and edited), `author`, optional `based_on_version`. Stores the next revision of an existing scheme with `compiled_with = {"author", "method": "officer"}` (plus `based_on_version`), verified against the scheme's stored, still-approved source by the same verifier as `/compile`; any failed check, `quote_in_source` or `field_unit` finding quarantines it. The author cannot approve it (409); another officer must. 404 for an unknown scheme or base revision, 422 for an invalid envelope. Optional `attestations`: see "Officer attestation" below. |
 | `POST /evaluate` | Uses the latest stored live revision, validates registered facts, calls the pure evaluator, and stores the privacy-safe result before returning `verdict`, `decided_by`, `missing`, and `info`. The latest quarantined revision returns 409. |
 | `GET /schemes/{scheme_id}/{version}/dmn` | Exports an officer-approved revision as a DMN 1.3 decision table (`application/xml`, downloaded as `<scheme_id>-v<version>.dmn`). Any other review state returns 409 with `review_state`. A rule DMN cannot express faithfully returns 422 with `reasons`. See "DMN export". |
+
+**Officer attestation.** Some review reasons are things the text alone cannot settle. For those, an officer revision can carry `"attestations": [{"leaf_path", "reason_code", "evidence", "justification"}, ...]`. `leaf_path` names one condition of the rule, as the verifier writes it (`rule.all[1].any[0]`). `reason_code` is `boundary_unconfirmed`, `field_unit` or `number_grounding`; any other code returns 422. `evidence` must appear verbatim in the scheme's source text, by the same check as `quote_in_source`, or the request returns 422. An attestation that matches no review reason also returns 422. The verifier runs unchanged. A reason counts as attested only when every condition it concerns is attested with its code. The revision is `live` only if every review reason is attested. Nothing is removed: the stored verification keeps the verifier's `checks` and `review_reasons`, and adds `verifier_status` and `attested_reasons`, which give each reason with its conditions and who attested it, on what evidence and why. The attestations are stamped into `compiled_with.attestations`, with `attested_by` set to the author from the key, so they are part of the stored rule and its `rule_hash`. Like any officer revision, an attested revision needs a different officer to approve it. For a revision with attestations, `GET /schemes/{id}` and `/review/queue` show `attestations`, `attested_reasons` and `verifier_status`. Other revisions are shown as before.
 
 **Bank profile.** A rule may set a limit as a share of a bank figure: `{"mul": [0.15, "capital_funds_inr"]}` as the value of `lt`, `lte`, `gt` or `gte` (15% of capital funds). The bank figure is sent with the request as `bank_profile` (`{"as_of", "source", "facts"}`), never as an applicant fact or a book column. `/batch` takes it in a JSON body `{"book": "<csv>", "bank_profile": {...}}`. Without a profile, or with one older than 456 days, such a limit is `insufficient_data` and the field is listed in `bank_profile_missing`. See [contracts/CONTRACT.md](contracts/CONTRACT.md#bank-profile-facts).
 
@@ -383,6 +385,56 @@ Run the isolated integration demonstration with the current virtual environment.
 python -m pytest tests/test_api_integration.py::test_full_workflow_lists_details_and_persists_the_three_verdicts -v
 python -m pytest -q
 ```
+
+## Run the demo locally
+
+`scripts/demo_flow.py` runs the loan-book demo end to end over HTTP against a local server:
+
+1. Officer A proposes the `ekyc_completed` registry field and officer B approves it.
+2. Officer A authors officer revisions of RBI-11 (MISS) and RBI-12-A1 (para 10). For RBI-11, officer A also attests the three things its sentences cannot settle, each with verbatim evidence from the circular (see "Officer attestation"):
+   - the ₹3 lakh cap is inclusive (Illustration III);
+   - the 7% is the lending rate charged to farmers, and inclusive (the lending-rate sentence and its table row);
+   - "involved only in" allied activities means a single KCC product (2(iii)).
+
+   The script prints the verifier status, each review reason with whether it was attested, and the revision status. It stops, listing the reasons, if either revision is still quarantined.
+3. Officer A's attempt to approve their own revision returns 409. Officer B approves.
+4. The script screens `data/loan_book/kcc_book.csv` with the bank profile through `POST /batch`.
+5. It compares the result with `data/loan_book/expected_flags.csv` and ends with `N of 19 planted rows correct, M false flags on clean rows`.
+
+The officer-revision route only takes a scheme that is already stored. On a fresh database the script therefore runs `POST /compile` once per scheme first. That is the real compiler, so it spends Groq tokens. Each `/batch` call screens the book against one revision, so there is one call per scheme, and an account's verdict is the worse of the two.
+
+**1. Put the keys in `.env`** (gitignored; never commit it). Use one line per variable, with no quotes around the values. Each officer gets their own long random key, for example from `python -c "import secrets; print(secrets.token_urlsafe(32))"`:
+
+```text
+GROQ_API_KEY=<compiler key>
+FACTS_SALT=<long random secret>
+DISHARI_OFFICER_KEYS={"Officer A (demo)": "<key A>", "Officer B (demo)": "<key B>"}
+DEMO_OFFICER_A_KEY=<key A>
+DEMO_OFFICER_B_KEY=<key B>
+```
+
+`DISHARI_ADMIN_KEY` is optional here: `/compile` uses it when it is set, and officer A's key otherwise.
+
+**2. Start the server** in its own PowerShell window. It uses the production factory and a temporary database. The loader copies `.env` into the process environment without printing it:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+Get-Content .env | Where-Object { $_ -match '^\s*[A-Za-z_][A-Za-z0-9_]*=' } | ForEach-Object {
+    $name, $value = $_ -split '=', 2
+    Set-Item -Path "Env:$($name.Trim())" -Value $value.Trim()
+}
+$db = Join-Path $env:TEMP "dishari-demo-$(Get-Random).sqlite3"
+$env:DATABASE_URL = "sqlite:///" + ($db -replace '\\', '/')
+python -m uvicorn dishari.api:create_production_app --factory --host 127.0.0.1 --port 8000
+```
+
+**3. Run the script** in a second window, after loading `.env` the same way (the `Get-Content .env` lines above):
+
+```powershell
+python scripts/demo_flow.py                    # or --base http://127.0.0.1:8001
+```
+
+It exits 0 only when all 19 planted rows are correct and no clean row is flagged. Run it again on the same database and it skips the registry field and the compile, then authors and approves new revisions. For a clean run, stop the server and start it again with a new temporary database.
 
 ## Environment configuration
 
