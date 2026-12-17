@@ -13,6 +13,8 @@ rewrites the rule so that equivalent ways of writing it come out identical:
                                             rewrite would make gt n and not(lte n) differ)
              lte n          = lt n+1       for integer registry fields and a whole-number n
              between [l, h] = all[gte l, lte h]
+             lt / gt on a threshold {"mul": [coef, bank_field]} the same way (coef compared as a decimal;
+                            the integer lte rewrite never applies, as a threshold need not be whole)
              eq a           = in [a], and an any of in/eq leaves on one field is one in over their union,
                               so any[eq a, eq b] = in [a, b]
 
@@ -36,6 +38,7 @@ import math
 from decimal import Decimal, InvalidOperation
 
 from . import registry
+from .arithmetic import is_mul
 from .compare import rule_diff
 from .verify_backup import unreadable_value
 
@@ -168,9 +171,9 @@ def _leaf(node: dict) -> object:
         low, high = value
         return _group("all", [_leaf({"field": field, "op": "gte", "value": low}),
                               _leaf({"field": field, "op": "lte", "value": high})])
-    if op == "lt" and _is_number(value):
+    if op == "lt" and (_is_number(value) or is_mul(value)):
         return _negate(_leaf({"field": field, "op": "gte", "value": value}))
-    if op == "gt" and _is_number(value):
+    if op == "gt" and (_is_number(value) or is_mul(value)):
         return _negate(_leaf({"field": field, "op": "lte", "value": value}))
     if op == "lte" and _is_number(value) and _is_integer_field(field):
         number = _decimal(value)

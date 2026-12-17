@@ -31,6 +31,9 @@ DOCUMENT_FIELDS = {
     for document in REGISTRY["documents"]
 }
 FIELDS = {**REGISTRY["fields"], **DOCUMENT_FIELDS}
+# Facts about the bank (scope bank): never a leaf's field, only inside a {"mul": [coef, field]} threshold.
+BANK_FIELDS = {name for name, metadata in FIELDS.items() if metadata.get("scope") == "bank"}
+LEAF_FIELDS = {name: metadata for name, metadata in FIELDS.items() if name not in BANK_FIELDS}
 # Field classes come from the live registry, so a new registry version needs no hand-copied lists.
 CLASSIFICATIONS = ("immutable", "not_suggestible", "actionable")
 IMMUTABLE, NOT_SUGGESTIBLE, ACTIONABLE = (
@@ -94,9 +97,11 @@ def test_registry_types_units_and_bounds():
         for group in definitions["field"]["anyOf"]
         for name in definitions[group["$ref"].split("/")[-1]]["enum"]
     }
-    for name, metadata in FIELDS.items():
+    for name, metadata in LEAF_FIELDS.items():
         # The schema validates each field's values as its registry type says.
         assert group_of[name] in SCHEMA_GROUPS_BY_TYPE[metadata["type"]], name
+    assert BANK_FIELDS == {"capital_funds_inr"} == set(definitions["bankField"]["enum"])
+    assert not BANK_FIELDS & set(group_of)
     assert {item["unit"] for item in FIELDS.values() if "unit" in item} <= UNITS
     for name, metadata in FIELDS.items():
         if metadata["type"] in ("integer", "decimal"):
@@ -151,8 +156,8 @@ def test_schema_recognizes_exactly_the_registered_fields():
         for group in definitions["field"]["anyOf"]
         for name in definitions[group["$ref"].split("/")[-1]]["enum"]
     ]
-    assert len(names) == len(FIELDS)
-    assert set(names) == set(FIELDS)
+    assert len(names) == len(LEAF_FIELDS)
+    assert set(names) == set(LEAF_FIELDS)
 
 
 def test_scholarship_envelope_matches_brief():
@@ -291,7 +296,7 @@ def test_invalid_rule_shapes(rule):
     assert not rule_is_valid(rule)
 
 
-@pytest.mark.parametrize("field", sorted(FIELDS))
+@pytest.mark.parametrize("field", sorted(LEAF_FIELDS))
 def test_registered_field_values_follow_registry(field):
     metadata = FIELDS[field]
     if metadata["type"] == "enum":

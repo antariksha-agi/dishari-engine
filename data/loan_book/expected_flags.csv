@@ -12,9 +12,9 @@ P6,KCC-718346,not_eligible,Aadhaar e-KYC not completed,"RBI-11 3(i) ""Aadhaar se
 P7,KCC-803001,eligible,"Farmer total exactly Rs 3,00,000",
 P7,KCC-803002,not_eligible,"Farmer total Rs 3,00,001",subvention claim capped at Rs 300000 per farmer across accounts (RBI-11 3(ii))
 P7,KCC-803003,not_eligible,"Farmer total Rs 3,00,001",subvention claim capped at Rs 300000 per farmer across accounts (RBI-11 3(ii))
-P8,KCC-910001,not_eligible,"Borrower group total Rs 16,80,000",pending: RBI-12 para 10 group limit 15% of capital funds — needs arithmetic
-P8,KCC-910002,not_eligible,"Borrower group total Rs 16,80,000",pending: RBI-12 para 10 group limit 15% of capital funds — needs arithmetic
-P8,KCC-910003,not_eligible,"Borrower group total Rs 16,80,000",pending: RBI-12 para 10 group limit 15% of capital funds — needs arithmetic
-P8,KCC-910004,not_eligible,"Borrower group total Rs 16,80,000",pending: RBI-12 para 10 group limit 15% of capital funds — needs arithmetic
-P8,KCC-910005,not_eligible,"Borrower group total Rs 16,80,000",pending: RBI-12 para 10 group limit 15% of capital funds — needs arithmetic
-P8,KCC-910006,not_eligible,"Borrower group total Rs 16,80,000",pending: RBI-12 para 10 group limit 15% of capital funds — needs arithmetic
+P8,KCC-910001,not_eligible,"Borrower group total Rs 16,80,000",RBI-12 para 10: group exposure at most 15% of capital funds (Rs 1500000 at capital Rs 10000000)
+P8,KCC-910002,not_eligible,"Borrower group total Rs 16,80,000",RBI-12 para 10: group exposure at most 15% of capital funds (Rs 1500000 at capital Rs 10000000)
+P8,KCC-910003,not_eligible,"Borrower group total Rs 16,80,000",RBI-12 para 10: group exposure at most 15% of capital funds (Rs 1500000 at capital Rs 10000000)
+P8,KCC-910004,not_eligible,"Borrower group total Rs 16,80,000",RBI-12 para 10: group exposure at most 15% of capital funds (Rs 1500000 at capital Rs 10000000)
+P8,KCC-910005,not_eligible,"Borrower group total Rs 16,80,000",RBI-12 para 10: group exposure at most 15% of capital funds (Rs 1500000 at capital Rs 10000000)
+P8,KCC-910006,not_eligible,"Borrower group total Rs 16,80,000",RBI-12 para 10: group exposure at most 15% of capital funds (Rs 1500000 at capital Rs 10000000)

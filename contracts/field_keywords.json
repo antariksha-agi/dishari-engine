@@ -18,8 +18,11 @@
   "drawing_power_inr": ["drawing power", "drawing limit", "drawal"],
   "outstanding_inr": ["outstanding", "outstanding balance", "balance outstanding", "dues", "principal outstanding"],
   "interest_rate_charged_pa": ["interest rate", "rate of interest", "roi", "interest charged"],
-  "farmer_total_sanctioned_inr": ["aggregate limit", "total limit", "combined limit", "per farmer"],
+  "farmer_total_sanctioned_inr": ["aggregate limit", "total limit", "combined limit", "per farmer",
+                                  "single obligor", "single borrower"],
   "farmer_product_count": ["number of accounts", "more than one account", "multiple accounts", "kcc accounts"],
   "parcel_borrower_count": ["same land", "land parcel", "same parcel", "co-borrowers", "joint borrowers"],
-  "group_total_sanctioned_inr": ["group limit", "joint liability group", "jlg", "self help group", "shg"]
+  "group_total_sanctioned_inr": ["group limit", "joint liability group", "jlg", "self help group", "shg",
+                                 "group of obligors", "group obligor", "group of borrowers", "borrower group"],
+  "capital_funds_inr": ["capital funds", "capital fund"]
 }

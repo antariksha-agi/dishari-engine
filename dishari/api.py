@@ -24,7 +24,8 @@ from starlette.exceptions import HTTPException
 from starlette.responses import Response
 
 from .advisories import stored_advisories
-from .batch import BookError, parse_book, report_rows, to_csv
+from .bank_profile import check_bank_profile, echo as echo_bank_profile
+from .batch import BookError, parse_book, partial_book_warnings, report_rows, to_csv
 from .clauses import CATALOGS, clause_diff, product_of
 from .compare import InvalidRowsError, compare, fields_used, flag_rows
 from .compilation import CompilationAdapters, CompilationError, prepare_compilation, prepare_officer_revision
@@ -72,11 +73,40 @@ def _registries(database: Database) -> tuple[dict, Any]:
 
 
 def _evaluate_trusted(evaluate, registry: dict, facts: dict, provenance: dict | None,
-                      envelope: dict, evaluation_date: str) -> dict:
-    """Evaluate only the facts whose provenance meets their field's rules; say why others were dropped."""
+                      envelope: dict, evaluation_date: str, bank_profile: dict | None = None) -> dict:
+    """Evaluate only the facts whose provenance meets their field's rules; say why others were dropped.
+
+    bank_profile: the inline {as_of, source, facts}; facts older than their field's max_age_days are
+    dropped with a note, so a mul threshold on them is unknown. The profile itself is not echoed here."""
     trusted, notes = apply_provenance(facts, provenance, registry, evaluation_date)
-    result = evaluate(trusted, envelope, evaluation_date)
-    return {**result, "info": notes + result["info"]}
+    bank, bank_notes = check_bank_profile(bank_profile, registry, evaluation_date)
+    result = evaluate(trusted, envelope, evaluation_date, bank)
+    return {**result, "info": notes + bank_notes + result["info"]}
+
+
+def _with_bank(evaluate, bank: dict | None):
+    """A three-argument evaluator (as compare() and flag_rows() call it) that uses the batch's bank facts."""
+    return lambda facts, envelope, evaluation_date: evaluate(facts, envelope, evaluation_date, bank)
+
+
+def _bank_report(profile: dict | None, notes: list[str], envelopes: list[dict], registry: dict,
+                 accounts: int) -> dict:
+    """bank_profile (echoed) and bank_profile_notes when a profile was sent; warnings when a rule compares a
+    book-level total with a share of a bank fact (the totals cover this upload only)."""
+    report = {}
+    if profile is not None:
+        report["bank_profile"] = echo_bank_profile(profile)
+        report["bank_profile_notes"] = notes
+    warnings = partial_book_warnings(envelopes, registry, accounts)
+    if warnings:
+        report["warnings"] = warnings
+    return report
+
+
+BANK_PROFILE_DESCRIPTION = (
+    "Optional facts about the bank itself, for rules whose limit is a share of a bank figure: "
+    '{"as_of": "YYYY-MM-DD", "source": "<where the figures come from>", "facts": {"capital_funds_inr": <rupees>}}. '
+    "Echoed in the result. Without it such a limit is insufficient_data, listed in bank_profile_missing.")
 
 
 def _trusted_rows(rows: list, registry: dict, evaluation_date: str) -> tuple[list, list[dict]]:
@@ -134,6 +164,7 @@ class EvaluateRequest(BaseModel):
     facts: dict[str, Any]
     evaluation_date: date
     provenance: dict[str, Any] | None = None
+    bank_profile: dict[str, Any] | None = Field(default=None, description=BANK_PROFILE_DESCRIPTION)
 
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
         "scheme_id": "wb-post-matric-sc",
@@ -163,6 +194,7 @@ class CompareRequest(BaseModel):
     scheme_b: SchemeVersionRef
     rows: list[Any]
     evaluation_date: date
+    bank_profile: dict[str, Any] | None = Field(default=None, description=BANK_PROFILE_DESCRIPTION)
 
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
         "scheme_a": {"scheme_id": "fin-04", "version": 1},
@@ -256,6 +288,7 @@ class ExtensionProposalRequest(BaseModel):
 class ReplayRequest(BaseModel):
     facts: dict[str, Any]
     provenance: dict[str, Any] | None = None
+    bank_profile: dict[str, Any] | None = None  # exactly as sent with the original decision
 
     model_config = ConfigDict(extra="forbid")
 
@@ -358,10 +391,12 @@ class ReviewDecision(BaseModel):
 class DecisionLeaf(BaseModel):
     field: str
     op: Literal["eq", "in", "not_in", "lt", "lte", "gt", "gte", "between", "is_true", "issued_within"]
-    value: str | int | float | bool | list[str | int | float | bool] | None = None
+    value: str | int | float | bool | list[str | int | float | bool] | dict[str, Any] | None = None
     fact: str | int | float | bool
     source: str
     negated: Literal[True] | None = None
+    # coef x the bank fact for a {"mul": [coef, bank_field]} value: exact decimal text, never rounded.
+    threshold: str | None = None
 
 
 class SchemeValidityEvidence(BaseModel):
@@ -376,6 +411,9 @@ class EvaluationResponse(BaseModel):
     decided_by: list[DecisionLeaf | SchemeValidityEvidence]
     missing: list[str]
     info: list[str]
+    # Bank fields a threshold needed that no (fresh enough) bank_profile supplied. Never applicant facts.
+    bank_profile_missing: list[str] | None = None
+    bank_profile: dict[str, Any] | None = None  # the request's bank_profile, echoed
 
 
 def error_response(
@@ -419,6 +457,7 @@ FIELD_ERRORS = {
     "scheme_b": "scheme_b must be an object with scheme_id and a positive integer version.",
     "rows": "rows must be a list of {id, facts} objects.",
     "provenance": "provenance must be a JSON object.",
+    "bank_profile": "bank_profile must be a JSON object with as_of, source and facts.",
     "template": "template must be a JSON object.",
     **{key: f"{key} must be text." for key in (
         "type", "classification", "label", "definition", "source_sentence", "doc_id", "proposed_by")},
@@ -867,9 +906,11 @@ def evaluate_scheme(
             return _not_approved(stored["review_state"], stored["reviewer"])
         evaluation_date = body.evaluation_date.isoformat()
         result = _evaluate_trusted(evaluate, registry, body.facts, body.provenance, stored["envelope"],
-                                   evaluation_date)
+                                   evaluation_date, body.bank_profile)
         database.save_evaluation(body.scheme_id, stored["version"], evaluation_date, body.facts, result,
-                                 provenance=body.provenance)
+                                 provenance=body.provenance, bank_profile=body.bank_profile)
+        if body.bank_profile is not None:
+            result = {**result, "bank_profile": echo_bank_profile(body.bank_profile)}
     except InvalidSchemeRecordError:
         return error_response(422, "Scheme identifier is invalid.")
     except InvalidApplicantInput as exc:
@@ -929,7 +970,8 @@ def path_to_eligible_scheme(body: EvaluateRequest, request: Request) -> dict | J
             if scheme["scheme_id"] != body.scheme_id and scheme["review_state"] == "approved"
         ]
         return path_to_eligible(body.facts, stored["envelope"], body.evaluation_date.isoformat(), registry,
-                                provenance=body.provenance, other_rules=other_rules, evaluator=evaluate)
+                                provenance=body.provenance, other_rules=other_rules, evaluator=evaluate,
+                                bank_profile=body.bank_profile)
     except InvalidSchemeRecordError:
         return error_response(422, "Scheme identifier is invalid.")
     except InvalidApplicantInput as exc:
@@ -977,8 +1019,9 @@ def compare_schemes(body: CompareRequest, request: Request) -> dict | JSONRespon
                 return refused
             stored.append(scheme)
         rows, provenance_notes = _trusted_rows(body.rows, registry, body.evaluation_date.isoformat())
+        bank, bank_notes = check_bank_profile(body.bank_profile, registry, body.evaluation_date.isoformat())
         result = compare(stored[0]["envelope"], stored[1]["envelope"], rows,
-                         body.evaluation_date.isoformat(), evaluator=evaluate,
+                         body.evaluation_date.isoformat(), evaluator=_with_bank(evaluate, bank),
                          prepare=lambda rows: book_prepass(rows, registry))
     except InvalidSchemeRecordError:
         return error_response(422, "Scheme identifier is invalid.")
@@ -998,6 +1041,7 @@ def compare_schemes(body: CompareRequest, request: Request) -> dict | JSONRespon
         "scheme_b": {"scheme_id": stored[1]["scheme_id"], "version": stored[1]["version"],
                      "review_state": stored[1]["review_state"]},
         "provenance_notes": provenance_notes,
+        **_bank_report(body.bank_profile, bank_notes, [scheme["envelope"] for scheme in stored], registry, len(rows)),
     }
 
 
@@ -1053,9 +1097,10 @@ def compare_issuers(body: CrossIssuerRequest, request: Request) -> dict | JSONRe
                 return refused
             stored.append({**scheme, "latest_version": database.get_latest_version(ref.scheme_id)})
         rows, provenance_notes = _trusted_rows(body.rows, registry, body.evaluation_date.isoformat())
+        bank, bank_notes = check_bank_profile(body.bank_profile, registry, body.evaluation_date.isoformat())
         envelopes = [scheme["envelope"] for scheme in stored]
-        result = compare(envelopes[0], envelopes[1], rows, body.evaluation_date.isoformat(), evaluator=evaluate,
-                         prepare=lambda rows: book_prepass(rows, registry))
+        result = compare(envelopes[0], envelopes[1], rows, body.evaluation_date.isoformat(),
+                         evaluator=_with_bank(evaluate, bank), prepare=lambda rows: book_prepass(rows, registry))
     except InvalidSchemeRecordError:
         return error_response(422, "Scheme identifier is invalid.")
     except (InvalidRowsError, InvalidApplicantInput) as exc:
@@ -1086,6 +1131,7 @@ def compare_issuers(body: CrossIssuerRequest, request: Request) -> dict | JSONRe
         "clauses": clauses,
         "clauses_note": None if catalog is not None else f"No clause catalog for product {product}.",
         "provenance_notes": provenance_notes,
+        **_bank_report(body.bank_profile, bank_notes, envelopes, registry, len(rows)),
     }
 
 
@@ -1140,8 +1186,10 @@ async def batch_book(
         return error_response(503, "Database is unavailable.")
     if (scheme_b is None) != (version_b is None):
         return error_response(422, "scheme_b and version_b must be given together.")
-    if mapping is not None and _content_type(request) == "application/json":
-        files = await _read_files_body(request)
+    bank_profile = None
+    if _content_type(request) == "application/json":
+        read = await _read_files_body(request, mapping)
+        files, bank_profile = (read, None) if isinstance(read, Response) else read
     else:
         files = await _read_csv_body(
             request, "Content-Type must be text/csv." if mapping is None
@@ -1152,28 +1200,42 @@ async def batch_book(
         return files
     refs = [(scheme_a, version_a)] + ([(scheme_b, version_b)] if scheme_b is not None else [])
     # 10,000 rows of evaluation is CPU work: keep it off the event loop.
-    return await asyncio.to_thread(_run_batch, database, files, refs, evaluation_date, output_format, mapping)
+    return await asyncio.to_thread(_run_batch, database, files, refs, evaluation_date, output_format, mapping,
+                                   bank_profile)
 
 
 def _content_type(request: Request) -> str:
     return request.headers.get("content-type", "").split(";")[0].strip().lower()
 
 
-async def _read_files_body(request: Request) -> dict[str, str] | JSONResponse:
-    """{"files": {role: csv text}} from a JSON body, or the error response that rejects it.
+async def _read_files_body(request: Request, mapping: str | None = None) -> tuple[dict[str, str], Any] | JSONResponse:
+    """({role: csv text}, bank_profile or None) from a JSON body, or the error response that rejects it.
+
+    With a mapping: {"files": {role: csv text}, "bank_profile"?: {...}}. Without one: {"book": "<canonical
+    csv>", "bank_profile"?: {...}}, the way to send a bank profile with a canonical book.
     Size is checked by BodySizeLimitMiddleware, as for a CSV book."""
-    message = 'Body must be a JSON object {"files": {"<role>": "<csv text>"}}.'
+    if mapping is None:
+        message = 'Body must be a JSON object {"book": "<csv text>", "bank_profile": {...}}.'
+        key = "book"
+    else:
+        message = 'Body must be a JSON object {"files": {"<role>": "<csv text>"}}.'
+        key = "files"
     try:
         body = json.loads(await request.body(), parse_constant=reject_non_json_constant)
     except (UnicodeDecodeError, ValueError):
         return error_response(422, message)
-    if not isinstance(body, dict) or set(body) != {"files"} or not isinstance(body["files"], dict) \
-            or not body["files"]:
+    if not isinstance(body, dict) or key not in body or not set(body) <= {key, "bank_profile"}:
         return error_response(422, message)
+    if mapping is None:
+        if not isinstance(body["book"], str):
+            return error_response(422, message)
+        return {PRIMARY: body["book"].lstrip("\ufeff")}, body.get("bank_profile")
     files = body["files"]
+    if not isinstance(files, dict) or not files:
+        return error_response(422, message)
     if not all(valid_role(role) and isinstance(text, str) for role, text in files.items()):
         return error_response(422, message + " Each role is 1-32 lowercase letters, digits or '_'.")
-    return {role: text.lstrip("\ufeff") for role, text in files.items()}
+    return {role: text.lstrip("\ufeff") for role, text in files.items()}, body.get("bank_profile")
 
 
 async def _read_csv_body(request: Request, unsupported: str = "Content-Type must be text/csv.") -> str | JSONResponse:
@@ -1192,7 +1254,7 @@ async def _read_csv_body(request: Request, unsupported: str = "Content-Type must
 
 def _run_batch(
     database: Database, files: dict[str, str], refs: list[tuple[str, int]], evaluation_date: str,
-    output_format: str, mapping: str | None = None,
+    output_format: str, mapping: str | None = None, bank_profile: Any = None,
 ) -> Response:
     """files: {role: csv text}; without a mapping, only {"primary": the canonical book}."""
     two_rules = len(refs) == 2
@@ -1224,7 +1286,8 @@ def _run_batch(
                 return refused
             stored.append(scheme)
         rows, provenance_notes = _trusted_rows(rows, registry, evaluation_date)
-        options = {"evaluator": evaluate, "prepare": lambda batch: book_prepass(batch, registry)}
+        bank, bank_notes = check_bank_profile(bank_profile, registry, evaluation_date)
+        options = {"evaluator": _with_bank(evaluate, bank), "prepare": lambda batch: book_prepass(batch, registry)}
         if two_rules:
             result = compare(stored[0]["envelope"], stored[1]["envelope"], rows, evaluation_date, **options)
         else:
@@ -1245,13 +1308,22 @@ def _run_batch(
 
     reported = report_rows(result, two_rules=two_rules)
     errors = [{"account_id": error["id"], "message": error["message"]} for error in result["errors"]]
+    bank_report = _bank_report(bank_profile, bank_notes, [scheme["envelope"] for scheme in stored], registry,
+                               len(rows))
     if output_format == "csv":
         notes = {item["id"]: item["info"] for item in provenance_notes}
-        return Response(to_csv(reported, errors, notes), media_type="text/csv",
-                        headers={"Content-Disposition": 'attachment; filename="dishari-batch.csv"'})
+        headers = {"Content-Disposition": 'attachment; filename="dishari-batch.csv"'}
+        # A CSV has no room for the report's extras: they travel as JSON-escaped (ASCII) headers.
+        if "bank_profile" in bank_report:
+            headers["X-Dishari-Bank-Profile"] = json.dumps(
+                {"bank_profile": bank_report["bank_profile"], "notes": bank_report["bank_profile_notes"]},
+                separators=(",", ":"))
+        if "warnings" in bank_report:
+            headers["X-Dishari-Warnings"] = json.dumps(bank_report["warnings"], separators=(",", ":"))
+        return Response(to_csv(reported, errors, notes), media_type="text/csv", headers=headers)
     body = {
         "summary": result["summary"], "rows": reported, "errors": errors,
-        "provenance_notes": provenance_notes,
+        "provenance_notes": provenance_notes, **bank_report,
         **{f"scheme_{side}": {"scheme_id": scheme["scheme_id"], "version": scheme["version"],
                               "review_state": scheme["review_state"]}
            for side, scheme in zip("ab", stored)},
@@ -1737,7 +1809,7 @@ def replay_evaluation(body: ReplayRequest, request: Request, evaluation_id: Eval
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
-        return database.replay_evaluation(evaluation_id, body.facts, body.provenance)
+        return database.replay_evaluation(evaluation_id, body.facts, body.provenance, body.bank_profile)
     except EvaluationNotFoundError:
         return error_response(404, "Evaluation not found.")
     except FactsMismatchError:
@@ -1780,8 +1852,11 @@ def evaluate_development_scheme(
         registry = load_registry()
         _reject_computed_facts(registry, [request.facts])
         evaluate = build_evaluator(registry)
-        return _evaluate_trusted(evaluate, registry, request.facts, request.provenance, envelope,
-                                 request.evaluation_date.isoformat())
+        result = _evaluate_trusted(evaluate, registry, request.facts, request.provenance, envelope,
+                                   request.evaluation_date.isoformat(), request.bank_profile)
+        if request.bank_profile is not None:
+            result["bank_profile"] = echo_bank_profile(request.bank_profile)
+        return result
     except RegistryLoadError as exc:
         LOGGER.error("%s", exc)
         return error_response(500, str(exc))

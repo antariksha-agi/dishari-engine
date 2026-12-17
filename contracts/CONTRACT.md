@@ -48,6 +48,7 @@ There is **no `"type"` key**. A node's kind is given by which key it has. `sourc
 | Combinators | `{"all": [..]}` `{"any": [..]}` `{"not": node}` | AND, OR, NOT; nest freely. `not` takes a single node, not a list |
 | Leaf | `{"field", "op", "value", "source"}` | One condition. `source` is the exact sentence it came from — always required |
 | Numeric ops | `lt, lte, gt, gte, between` | `between` takes `[low, high]`, both inclusive. "below" is `lt`; "not exceeding" is `lte` |
+| Threshold | `{"mul": [coef, bank_field]}` as the `value` of `lt, lte, gt, gte` only | The one arithmetic form: a limit written as a share of a bank figure ("not more than 15 per cent of its capital funds" is `{"mul": [0.15, "capital_funds_inr"]}`). `0 < coef <= 1`, at most 4 decimal places; `bank_field` has `"scope": "bank"` and the leaf field's unit. Computed with exact decimals, never rounded |
 | Set ops | `in, not_in, eq` | Values must be allowed values of the field in the registry |
 | Flag op | `is_true` | No `value` key. For booleans such as `bpl` |
 | Time op | `issued_within` | Field `issued_on.<document>`; value is months, counted back from `evaluation_date` |
@@ -57,6 +58,7 @@ There is **no `"type"` key**. A node's kind is given by which key it has. `sourc
 
 - An exclusion ("income-tax payers are not eligible") is a `not` node around the condition. Never a comment, never a made-up field.
 - A concept with no registry field compiles to `needs_human_review`.
+- A threshold needs the bank fact from an inline `bank_profile` (below). Without one, or with one older than the field's `max_age_days`, the leaf is **unknown** and the result lists the field in `bank_profile_missing`, never in `missing`. Evidence for a decided threshold carries `"threshold"`: coef x the bank fact as exact decimal text (`"1500000"`). DMN export refuses a rule with a threshold.
 
 ## 5. Fact registry — the only field names anyone may use
 
@@ -89,5 +91,21 @@ The compiler may only write these names; the form only asks for these names; `ev
 | `has_savings_bank_account` | boolean: a bank or Post Office savings account counts — **v2, proposed** | actionable |
 | `holds.<document>` | boolean | actionable |
 | `issued_on.<document>` | date, YYYY-MM-DD | actionable |
+
+### Bank profile facts
+
+A field with `"scope": "bank"` is a fact about the bank, not an applicant or an account. It is never a leaf's `field`, a fact in `facts`, provenance, or a book column; it appears only inside a threshold. Registry version stays `"3"`.
+
+| Field | Type and unit | Max age |
+|---|---|---|
+| `capital_funds_inr` | integer, rupees: Tier I plus Tier II capital at the latest balance sheet date | 456 days |
+
+Callers send it per request (`/evaluate`, `/path-to-eligible`, `/compare`, `/compare/cross-issuer`, and `/batch` as a JSON body `{"book": "<csv>", "bank_profile": ...}` or, with a mapping, `{"files": ..., "bank_profile": ...}`):
+
+```json
+{"as_of": "2026-03-31", "source": "Audited balance sheet 2025-26", "facts": {"capital_funds_inr": 10000000}}
+```
+
+`as_of` is not after the evaluation date; `source` is free text (at most 200 characters). The profile is echoed in every result and batch report (`X-Dishari-Bank-Profile` header for CSV). Stored evaluations hash it with the facts (prefix `dishari-facts-with-bank-profile-v1`) and keep `bank_as_of`; a replay needs the same profile. A batch whose rule compares a book-level total with a bank share also reports a partial-book warning: totals cover the upload only.
 
 Documents for v1: `income_certificate`, `caste_certificate`, `domicile_certificate`, `disability_certificate`, `ration_card`.

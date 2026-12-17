@@ -147,8 +147,22 @@
         "then": {
           "properties": {"value": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}}
         },
-        "else": {"properties": {"value": {"type": "number"}}}
+        "else": {"properties": {"value": {"anyOf": [{"type": "number"}, {"$ref": "#/$defs/threshold"}]}}}
       }
+    },
+    "threshold": {
+      "description": "coef x a bank profile fact, on lt/lte/gt/gte only. coef: above 0, at most 1, at most 4 decimal places (checked by the evaluator). The leaf field and the bank field share a unit.",
+      "type": "object",
+      "properties": {
+        "mul": {
+          "type": "array",
+          "prefixItems": [{"type": "number", "exclusiveMinimum": 0, "maximum": 1}, {"$ref": "#/$defs/bankField"}],
+          "items": false,
+          "minItems": 2
+        }
+      },
+      "required": ["mul"],
+      "additionalProperties": false
     },
     "setComparison": {
       "type": "object",
@@ -493,6 +507,10 @@
     "idField": {"enum": ["person_key", "branch_id", "land_parcel_id", "borrower_group_id"]},
     "productField": {"enum": ["product"]},
     "dateField": {"enum": ["sanction_date"]},
+    "bankField": {
+      "description": "Facts about the bank (scope bank), sent in bank_profile. Only inside a threshold, never a leaf's field.",
+      "enum": ["capital_funds_inr"]
+    },
     "educationLevel": {"enum": ["below_8", "class_8", "class_10", "class_12", "diploma", "ug", "pg", "phd"]}
   }
 }

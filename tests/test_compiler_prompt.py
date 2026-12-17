@@ -17,7 +17,7 @@ def _line_for(lines, name):
 def test_prompt_is_head_generated_section_tail():
     prompt = compiler.system_prompt(registry.load())
     assert prompt.startswith(compiler.PROMPT_HEAD) and prompt.endswith(compiler.PROMPT_TAIL)
-    assert compiler.PROMPT_VERSION == "p5"
+    assert compiler.PROMPT_VERSION == "p6"
 
 
 def test_every_registry_field_appears_with_type_unit_and_label():

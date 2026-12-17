@@ -53,7 +53,18 @@ check, for what the text alone cannot settle:
                         (2 hectare into acres, per month into annual) and no
                         conversion is declared;
   unread_exclusion      exclusion sentences sit outside the sections the
-                        compiler read, so coverage did not judge them.
+                        compiler read, so coverage did not judge them;
+  respectively_mismatch / respectively_unconfirmed
+                        in "... to a single and group obligor shall not be
+                        higher than 10 per cent and 15 per cent ...,
+                        respectively" the k-th number goes with the k-th item
+                        of the coordinated list (a shared head word is written
+                        out: "single obligor", "group obligor"). The leaf's
+                        field keywords must name that item; naming another
+                        item is a mismatch, naming none (or finding no list)
+                        is unconfirmed. In such a list one boundary wording
+                        governs every number, so 15 takes "not be higher than"
+                        from 10.
 """
 
 import re
@@ -61,6 +72,7 @@ from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
 from . import registry
+from .arithmetic import MUL_OPS, MulError, is_mul, parse_mul, parse_mul_for, percent
 from .cut import find_eligibility
 
 
@@ -127,9 +139,11 @@ def _is_number(value: object) -> bool:
 
 
 # --- value shapes: fail closed ------------------------------------------------
-# Every check that reads leaf values asks this first. A value it cannot read (an expression such as
-# {"mul": [...]}, a string where a number is due, a nested list) fails the check with a named
-# reason; it is never skipped, because a skipped leaf would pass every check unexamined.
+# Every check that reads leaf values asks this first. A value it cannot read (an expression, a string
+# where a number is due, a nested list) fails the check with a named reason; it is never skipped,
+# because a skipped leaf would pass every check unexamined. The one expression it reads is a bank
+# threshold {"mul": [coef, bank_field]} on lt/lte/gt/gte, and only one that arithmetic.parse_mul_for
+# accepts; a mul on any other op, with a bad coef or a non-bank field, is still unsupported_value.
 
 UNSUPPORTED_VALUE = "unsupported_value"
 _SCALAR_OPS = frozenset({"lt", "lte", "gt", "gte", "eq"})
@@ -149,13 +163,21 @@ def _readable_item(value: object, numeric: bool, ordered: bool) -> bool:
     return _finite(value) or isinstance(value, (str, bool))
 
 
-def unreadable_value(leaf: dict, metadata: dict | None = None) -> str | None:
+def unreadable_value(leaf: dict, metadata: dict | None = None, fields: dict | None = None) -> str | None:
     """None when the checks can read leaf's value, else the reason, starting "unsupported_value:".
 
     metadata: the field's registry entry when known; a numeric field then needs numbers. Without
     it a number or a string is accepted (an ordered enum such as education_level uses strings).
+    A mul threshold is read only with metadata: an unknown field is never given one. fields (the
+    registry's {name: entry}) is where its bank field is looked up; default the loaded registry.
     """
     op, has_value, value = leaf.get("op"), "value" in leaf, leaf.get("value")
+    if is_mul(value):
+        problem = _mul_problem(leaf, metadata, fields)
+        if problem is None:
+            return None
+        return (f"{UNSUPPORTED_VALUE}: {leaf.get('field')} {op}: value {repr(value)[:80]} is not one the "
+                f"verifier can read; {problem}")
     numeric = isinstance(metadata, dict) and metadata.get("type") in ("integer", "decimal")
     expected = None
     if op == "is_true":
@@ -181,6 +203,27 @@ def unreadable_value(leaf: dict, metadata: dict | None = None) -> str | None:
     shown = repr(value) if has_value else "(none)"
     return (f"{UNSUPPORTED_VALUE}: {leaf.get('field')} {op}: value {shown[:80]} is not one the verifier "
             f"can read; expected {expected}")
+
+
+def _mul_problem(leaf: dict, metadata: dict | None, fields: dict | None) -> str | None:
+    """Why a {"mul": ...} value is not a threshold the checks can read, or None if it is."""
+    if leaf.get("op") not in MUL_OPS:
+        return "a mul threshold is allowed only on lt, lte, gt and gte"
+    try:
+        _, name = parse_mul(leaf["value"])
+        field = leaf.get("field")
+        if not isinstance(field, str) or not isinstance(metadata, dict):
+            return "a mul threshold needs a registered numeric field"
+        if fields is not None:
+            bank = fields.get(name)
+        else:
+            resolved = registry._resolve(name)
+            bank = resolved[0] if resolved else None
+        # The leaf's own entry last, so a mul on the bank field itself is refused as such.
+        parse_mul_for(leaf["value"], field, {name: bank, field: metadata} if field != name else {name: bank})
+    except MulError as error:
+        return str(error)
+    return None
 
 
 def _leaf_metadata(leaf: dict) -> dict | None:
@@ -242,7 +285,27 @@ def _schema(leaves: list, malformed: list) -> dict:
     failures = [f"field {leaf['field']!r} is not in contracts/registry.json"
                 for leaf in leaves if not registry.is_registered(leaf["field"])]
     failures += [f"unrecognised rule node {node!r}" for node in malformed]
+    failures += _mul_schema(leaves)
     return _check("schema", failures, f"all {len(leaves)} leaf fields are registered")
+
+
+def _mul_schema(leaves: list) -> list[str]:
+    """A bank field only inside {"mul": [coef, bank_field]} on lt/lte/gt/gte of a field in its unit."""
+    fields = registry.load()["fields"]
+    failures = []
+    for leaf in leaves:
+        field, op, value = leaf.get("field"), leaf.get("op"), leaf.get("value")
+        if registry.is_bank_field(fields.get(field)):
+            failures.append(f"field {field!r} is a bank profile field; it may appear only inside a mul threshold")
+        if not isinstance(value, dict):
+            continue
+        try:
+            if op not in ("lt", "lte", "gt", "gte"):
+                raise MulError("a mul threshold is allowed only on lt, lte, gt and gte")
+            parse_mul_for(value, field, fields)
+        except MulError as exc:
+            failures.append(f"{field} {op}: invalid threshold {value!r}: {exc}")
+    return failures
 
 
 # --- number grounding -------------------------------------------------------
@@ -270,8 +333,45 @@ def _quote_in_source(nodes: list, full_source: str) -> dict:
     return _check("quote_in_source", failures, f"all {len(nodes)} quotes appear in the document")
 
 
+_PERCENT_AFTER = re.compile(r"^\s*(?:%|per\s?cent(?![a-z])|percent(?:age)?(?![a-z]))")
+
+
+def _percents_in(sentence: str) -> set:
+    """Numbers in a normalised sentence written as a percentage ("15 per cent", "15%")."""
+    return {value for _, end, value in _numbers_in(sentence) if _PERCENT_AFTER.match(sentence[end:end + 12])}
+
+
+def _has_phrase(text: str, phrase: str) -> bool:
+    words = r"\s+".join(re.escape(part) for part in phrase.lower().split())
+    return re.search(rf"(?<![a-z0-9]){words}(?![a-z0-9])", text) is not None
+
+
+def _mul_grounding(leaf: dict, keywords: dict) -> list[str]:
+    """coef x 100 is written as a percentage in the leaf's own sentence, and the sentence names the bank field."""
+    try:
+        coef, bank_field = parse_mul(leaf.get("value"))
+    except MulError:
+        return []  # schema reports it
+    sentence = _normalise(leaf.get("source"))
+    failures = []
+    share = percent(coef)
+    if share not in _percents_in(sentence):
+        failures.append(f"{leaf['field']} {leaf['op']}: {share} per cent (mul coef {coef}) is not written as a "
+                        f"percentage in the leaf's own source sentence")
+    words = keywords.get(bank_field, [])
+    if not any(_has_phrase(sentence, word) for word in words):
+        shown = ", ".join(repr(word) for word in words[:4]) or "no keywords registered"
+        failures.append(f"{leaf['field']} {leaf['op']}: the sentence never names {bank_field} ({shown})")
+    return failures
+
+
 def _number_grounding(leaves: list, conversions: list) -> dict:
     failures = []
+    if any(is_mul(leaf.get("value")) for leaf in leaves):
+        keywords = registry.load_keywords()
+        for leaf in leaves:
+            if is_mul(leaf.get("value")) and not _unreadable(leaf):
+                failures += _mul_grounding(leaf, keywords)
     for leaf in leaves:
         reason = _unreadable(leaf)
         if reason:
@@ -296,6 +396,8 @@ _BEFORE_CUES = [
     ("shall not exceed", "lte"), ("does not exceed", "lte"), ("not exceed", "lte"),
     ("in excess of", "gt"),
     ("not below", "gte"), ("not above", "lte"),
+    ("not be higher than", "lte"), ("not higher than", "lte"),
+    ("not be more than", "lte"), ("not be less than", "gte"),  # "shall not be more than 15 per cent"
     ("at least", "gte"), ("minimum", "gte"), ("min.", "gte"),
     ("more than", "gt"), ("greater than", "gt"), ("exceeding", "gt"),
     ("maximum", "lte"), ("max.", "lte"), ("up to", "lte"), ("upto", "lte"),
@@ -362,8 +464,129 @@ def _cues(sentence: str) -> list[tuple[Decimal, object]]:
                 cue = _AMBIGUOUS
             else:
                 cue = first or second
+            if (cue is None and i and isinstance(result[i - 1][1], str) and _LIST_JOIN.fullmatch(before)
+                    and _RESPECTIVELY.search(sentence)):
+                # "not be higher than 10 per cent and 15 per cent ..., respectively": one wording
+                # governs every number of the list. Which number goes with which item is checked
+                # separately (_respectively_flags).
+                cue = result[i - 1][1]
         result.append((value, cue))
     return result
+
+
+# --- "respectively" lists -----------------------------------------------------
+# "exposure to a single and group obligor shall not be higher than 10 per cent and 15 per cent of
+# its capital funds, respectively": the k-th number goes with the k-th item of the coordinated list.
+
+_RESPECTIVELY = re.compile(r"\brespectively\b")
+# Unit words, then a list connector, between two numbers of one list ("10 per cent and 15").
+_LIST_JOIN = re.compile(r"\s*(?:[^\s\d]+\s+){0,2}?(?:and|or|,)\s*")
+_ITEM = r"[a-z][a-z\u2019'-]*"
+_NOT_ITEMS = frozenset({"respectively", "the", "a", "an", "of", "to", "for", "shall", "will", "be", "is", "are"})
+
+
+def _number_lists(sentence: str) -> list[list[tuple[int, int, Decimal]]]:
+    """Runs of two or more numbers joined only by unit words and and / or / a comma."""
+    numbers = _numbers_in(sentence)
+    runs, current = [], numbers[:1]
+    for previous, number in zip(numbers, numbers[1:]):
+        if _LIST_JOIN.fullmatch(sentence[previous[1]:number[0]]):
+            current.append(number)
+        else:
+            runs.append(current)
+            current = [number]
+    runs.append(current)
+    return [run for run in runs if len(run) >= 2]
+
+
+def _coordinations(text: str, count: int) -> list[tuple[int, list[str]]]:
+    """(position, items) of every "A and B" / "A, B and C" list of exactly count items in text.
+
+    A shared head word is written once at the end ("single and group obligor"); it is added back to
+    the earlier one-word items, giving ["single obligor", "group obligor"]."""
+    word = rf"{_ITEM}(?:\s+{_ITEM})?"  # an item is one or two words
+    middle = rf"(?:,\s+{word})" * (count - 2)
+    pattern = re.compile(rf"\b({word}{middle}),?\s+(?:and|or)\s+({word})\b")
+    found = []
+    for match in pattern.finditer(text):
+        items = [part.split() for part in match.group(1).split(",")] + [match.group(2).split()]
+        # "a single" is the item "single"; "obligor respectively" is "obligor".
+        items = [[w for i, w in enumerate(words) if not (w in _NOT_ITEMS and (i == 0 or i == len(words) - 1))]
+                 for words in items]
+        if not all(items):
+            continue
+        last = items[-1]
+        head = f" {last[-1]}" if len(last) == 2 else ""
+        found.append((match.start(), [" ".join(words) + (head if len(words) == 1 else "") for words in items[:-1]]
+                      + [" ".join(last)]))
+    return found
+
+
+def _respectively_items(sentence: str, run: list) -> list[str] | None:
+    """The items a list of numbers pairs with: the list between the numbers and "respectively", if
+    there is one, else the nearest list before the numbers; None when there is no such list."""
+    count, start, end = len(run), run[0][0], run[-1][1]
+    tail = _RESPECTIVELY.search(sentence, end)
+    after = _coordinations(sentence[end:tail.start()], count) if tail else []
+    if after:
+        return after[-1][1]
+    before = _coordinations(sentence[:start], count)
+    return before[-1][1] if before else None
+
+
+def coordination_text(sentence: str) -> str:
+    """The sentence plus each elided list item written out ("single and group obligor" adds
+    "single obligor"), so a field keyword can be found in it."""
+    extra = [item for count in (2, 3) for _, items in _coordinations(sentence, count) for item in items]
+    return " | ".join([sentence, *extra])
+
+
+def _respectively_flags(leaves: list) -> list[str]:
+    """Review reasons for numbers in a "respectively" list whose pairing with the leaf's field is
+    wrong (respectively_mismatch) or cannot be read from the text (respectively_unconfirmed)."""
+    flags, keywords = [], None
+    for leaf in leaves:
+        sentence = _normalise(leaf.get("source"))
+        if not _RESPECTIVELY.search(sentence):
+            continue
+        value, op = _mul_percent(leaf.get("value")), leaf.get("op")
+        numbers = _value_numbers(value)
+        for number in numbers:
+            wanted = Decimal(str(number))
+            runs = [run for run in _number_lists(sentence) if any(n == wanted for _, _, n in run)]
+            if not runs:
+                continue
+            run = runs[0]
+            k = [n for _, _, n in run].index(wanted)
+            keywords = registry.load_keywords() if keywords is None else keywords
+            words = keywords.get(leaf.get("field"), [])
+            items = _respectively_items(sentence, run)
+            where = f"{leaf.get('field')} {op} {number}"
+            if items is None or not words:
+                flags.append(f"respectively_unconfirmed: {where}: cannot tell which item of the "
+                             f"'respectively' list {number} belongs to")
+                continue
+            hits = [j for j, item in enumerate(items) if any(_has_phrase(item, word) for word in words)]
+            if hits == [k]:
+                continue
+            if hits and k not in hits:
+                flags.append(f"respectively_mismatch: {where}: in the 'respectively' list {number} goes with "
+                             f"{items[k]!r}, but the field is named by {items[hits[0]]!r}")
+            else:
+                flags.append(f"respectively_unconfirmed: {where}: {number} goes with {items[k]!r}, which "
+                             f"does not name {leaf.get('field')}")
+    return flags
+
+
+def _mul_percent(value: object) -> object:
+    """For a mul threshold, the percentage its sentence states (its boundary wording sits next to it)."""
+    if is_mul(value):
+        try:
+            share = percent(parse_mul(value)[0])
+        except MulError:
+            return None
+        return int(share) if share == share.to_integral_value() else float(share)
+    return value
 
 
 def _cue_for(value: Decimal, cues: list) -> object:
@@ -382,6 +605,7 @@ def _direction(leaves: list) -> dict:
             failures.append(reason)
             continue
         op, value = leaf.get("op"), leaf.get("value")
+        value = _mul_percent(value)
         if op in _BOUND_OPS and _is_number(value):
             expected = [(value, op, {op, _NEGATION[op]})]
         elif op == "between" and isinstance(value, list) and len(value) == 2 and all(map(_is_number, value)):
@@ -568,7 +792,7 @@ def _boundary_flags(leaves: list, conversions: list) -> list:
         if reason:
             flags.append(reason)
             continue
-        op, value = leaf.get("op"), leaf.get("value")
+        op, value = leaf.get("op"), _mul_percent(leaf.get("value"))
         if op in _BOUND_OPS and _is_number(value):
             numbers = [value]
         elif op == "between" and isinstance(value, list) and len(value) == 2 and all(map(_is_number, value)):
@@ -669,6 +893,7 @@ def verify(envelope: dict, source_text: str) -> dict:
     conversions = _declared_conversions(envelope)
     review_reasons += _boundary_flags(leaves, conversions)
     review_reasons += _unit_flags(leaves, conversions)
+    review_reasons += _respectively_flags(leaves)
     review_reasons += _unread_exclusion_flags(leaves + found["reviews"], full_source, source)
     review_reasons += [f"needs_human_review: {_collapse(node['needs_human_review'])}" for node in found["reviews"]]
     # The boundary and unit flags name the same unreadable value: keep each such reason once.

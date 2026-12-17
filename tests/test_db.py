@@ -96,7 +96,7 @@ def test_explicit_initialization_and_schema_constraints(tmp_path, monkeypatch):
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert {row["name"] for row in connection.execute("PRAGMA table_info(evaluations)")} == {
             "id", "scheme_id", "version", "evaluation_date", "facts_hash",
-            "verdict", "decided_by", "missing", "created_at",
+            "verdict", "decided_by", "missing", "created_at", "bank_as_of",
         }
         assert {(row["from"], row["to"]) for row in connection.execute("PRAGMA foreign_key_list(evaluations)")} == {
             ("scheme_id", "scheme_id"), ("version", "version"),
@@ -333,6 +333,7 @@ def test_evaluation_round_trip_for_each_verdict(database, live, facts, verdict, 
         "id": number, "scheme_id": SCHEME, "version": 1, "evaluation_date": DATE,
         "facts_hash": db.hash_facts(facts, TEST_SALT), "verdict": verdict,
         "decided_by": [] if missing else [INCOME_RULE], "missing": missing, "created_at": CREATED,
+        "bank_as_of": None,
     }
     assert database.list_evaluations(SCHEME, 1) == [record]
     assert database.get_evaluation(number + 1) is None

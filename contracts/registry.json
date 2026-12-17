@@ -225,6 +225,16 @@
       "group_by": "borrower_group_id",
       "reduce": "sum",
       "of": "sanctioned_limit_inr"
+    },
+    "capital_funds_inr": {
+      "type": "integer",
+      "classification": "not_suggestible",
+      "label": "Bank's capital funds",
+      "unit": "rupees",
+      "minimum": 0,
+      "scope": "bank",
+      "max_age_days": 456,
+      "definition": "The bank's capital funds (Tier I plus Tier II capital) as at its latest balance sheet date. A fact about the bank, not an account: sent once per request or batch in bank_profile, and used only inside a mul threshold."
     }
   },
   "documents": [

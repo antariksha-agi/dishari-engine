@@ -43,13 +43,17 @@ from datetime import date
 from decimal import Decimal
 
 from . import registry
+from .arithmetic import MulError, is_mul, parse_mul, percent, threshold
 from .cut import find_eligibility
 from .evaluate import InvalidApplicantInput, UnsupportedRuleError, evaluate
-from .verify_backup import (UNSUPPORTED_VALUE, _ENUM, _SUBSECTION, _collapse, _cue_for, _cues,
+from .verify_backup import (_BEFORE_CUES, UNSUPPORTED_VALUE, _ENUM, _SUBSECTION, _collapse, _cue_for, _cues,
                             _declared_conversions, _is_number, _normalise, unreadable_value)
 
 # Used only when the envelope has no reference_date; a constant, so runs are repeatable.
 FALLBACK_DATE = "2025-01-01"
+# Bank fact used to probe a {"mul": [coef, bank_field]} threshold. Any value works; 10 crore makes
+# every threshold (coef has at most 4 decimal places) a whole number, so +-1 probes are exact.
+PROBE_BANK_VALUE = 100_000_000
 
 _BOUND_OPS = {"lt": lambda v, b: v < b, "lte": lambda v, b: v <= b,
               "gt": lambda v, b: v > b, "gte": lambda v, b: v >= b}
@@ -60,6 +64,10 @@ _EXCLUSION_WORDS = re.compile(
 # "will not be reduced" does not open an exclusion list.
 _LEAD_WORDS = re.compile(r"\bexclu\w*|\bineligib\w*|\bnot (?:be )?eligible\b|\bdisqualif\w*", re.IGNORECASE)
 _AFFIRMS = re.compile(r"\beligible\b", re.IGNORECASE)
+# "shall not" that opens a negated bound the cue table reads ("shall not be higher than 15 per cent")
+# is bound wording, not an exclusion: the cue already carries the "not".
+_NEGATED_CUES = "|".join(re.escape(phrase) for phrase, _ in _BEFORE_CUES if phrase.startswith("not "))
+_BOUND_NOT = re.compile(rf"\bshall (?=(?:{_NEGATED_CUES})(?![a-z]))", re.IGNORECASE)
 _MAX_ITEM_LINES = 60
 
 
@@ -131,14 +139,14 @@ def _describe(path, leaf):
 
 # --- evaluation ---------------------------------------------------------------
 
-def _isolated(leaf, depth, facts, on):
+def _isolated(leaf, depth, facts, on, bank=None):
     """Verdict of the leaf alone under its `not` wrappers, or None if the facts are invalid."""
     rule = copy.deepcopy(leaf)
     for _ in range(depth):
         rule = {"not": rule}
     day = on.isoformat()
     try:
-        return evaluate(facts, {"rule": rule, "reference_date": day}, day)["verdict"]
+        return evaluate(facts, {"rule": rule, "reference_date": day}, day, bank)["verdict"]
     except InvalidApplicantInput:
         return None
 
@@ -208,6 +216,42 @@ def _bound_probes(leaf, depth, path, excluded_side, conversions, on):
                                  "facts": facts, "expected": expected, "actual": actual,
                                  "wording": cue, "source": sentence})
     return failures, undetermined, run
+
+
+def _mul_probes(leaf, depth, path, excluded_side, on):
+    """(failures, undetermined, probes run) for a threshold {"mul": [coef, bank_field]}.
+
+    The direction comes from the wording beside the percentage ("not more than 15 per cent of its
+    capital funds"); the field is probed around coef x PROBE_BANK_VALUE."""
+    try:
+        coef, bank_name = parse_mul(leaf["value"])
+    except MulError:
+        return [], [{"leaf": _describe(path, leaf), "reason": "malformed mul threshold", "source": leaf["source"]}], 0
+    share = percent(coef)
+    cue = _cue_for(share, _cues(_normalise(leaf["source"])))
+    if cue is None:
+        return [], [{"leaf": _describe(path, leaf), "bound": f"{share} per cent of {bank_name}",
+                     "reason": "no direction word next to this percentage in the leaf's sentence",
+                     "source": leaf["source"]}], 0
+    limit = threshold(coef, PROBE_BANK_VALUE)
+    metadata, _ = registry._resolve(leaf["field"])
+    integer = metadata.get("type") == "integer"
+    bank = {bank_name: PROBE_BANK_VALUE}
+    failures, run = [], 0
+    for step in (-1, 0, 1):
+        probe = limit + step
+        probe = int(probe) if integer else float(probe)
+        facts = {leaf["field"]: probe}
+        actual = _isolated(leaf, depth, facts, on, bank)
+        if actual is None:
+            continue
+        run += 1
+        expected = _verdict(_BOUND_OPS[cue](probe, limit) != excluded_side)
+        if actual != expected:
+            failures.append({"kind": "bound", "leaf": _describe(path, leaf), "probe": probe, "facts": facts,
+                             "bank": bank, "expected": expected, "actual": actual, "wording": cue,
+                             "source": leaf["source"]})
+    return failures, [], run
 
 
 def _other_value(metadata, taken):
@@ -294,7 +338,7 @@ def check_boundary(envelope: dict, source_text: str) -> dict:
                            "reason": reason, "source": sentence})
             continue
         negated = (depth % 2 == 1) != (leaf["op"] == "not_in")
-        worded = bool(_EXCLUSION_WORDS.search(sentence))
+        worded = bool(_EXCLUSION_WORDS.search(_BOUND_NOT.sub("", sentence)))
         listed = not worded and _is_listed(sentence, list_items)
         exclusion = worded or listed
 
@@ -304,7 +348,12 @@ def check_boundary(envelope: dict, source_text: str) -> dict:
                 detail.append({"kind": "polarity", "leaf": _describe(path, leaf), "probe": "structure",
                                "expected": "negated (under a not)", "actual": "not negated",
                                "reason": f"the leaf's sentence is {why}", "source": sentence})
-            if _numeric_bound(leaf):
+            if leaf["op"] in _BOUND_OPS and is_mul(leaf.get("value")):
+                failed, unsure, run = _mul_probes(leaf, depth, path, exclusion, on)
+                detail += failed
+                undetermined += unsure
+                probes += run
+            elif _numeric_bound(leaf):
                 failed, unsure, run = _bound_probes(leaf, depth, path, exclusion, conversions, on)
                 detail += failed
                 undetermined += unsure

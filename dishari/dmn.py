@@ -30,6 +30,7 @@ import xml.etree.ElementTree as ET
 from decimal import Decimal
 from itertools import product
 
+from .arithmetic import is_mul
 from .evaluate import UnsupportedRuleError, build_evaluator
 from .registry import COMPUTED_KEYS, PROVENANCE_KEYS, RegistryLoadError
 
@@ -114,6 +115,9 @@ def _collect_refusals(node: object, path: str, registry: dict, reasons: list[str
     if metadata is None:
         reasons.append(f"{path}: field {name!r} is not registered")
         return
+    if is_mul(node.get("value")):
+        reasons.append(f"{path}: threshold {node['value']!r} on {name} is a share of a bank profile fact, "
+                       "which a decision table has no input for")
     if any(key in metadata for key in COMPUTED_KEYS):
         reasons.append(f"{path}: field {name} is computed by the book pre-pass across a batch of rows")
     if any(key in metadata for key in PROVENANCE_KEYS):

@@ -272,10 +272,12 @@ def test_a_malformed_files_body_is_a_422(client, body):
     assert response.status_code == 422 and response.json()["error"].startswith("Body must be a JSON object")
 
 
-def test_a_json_body_needs_a_mapping(client):
+def test_a_files_body_needs_a_mapping(client):
+    # Without a mapping a JSON body is {"book": csv, "bank_profile"?}; "files" needs a mapping to join them.
     response = client.post("/batch", params={"scheme_a": SCHEME, "version_a": 1, "evaluation_date": DATE},
                            json={"files": FILES})
-    assert (response.status_code, response.json()) == (415, {"error": "Content-Type must be text/csv."})
+    assert (response.status_code, response.json()) == (
+        422, {"error": 'Body must be a JSON object {"book": "<csv text>", "bank_profile": {...}}.'})
 
 
 def test_a_multi_file_body_over_five_megabytes_is_a_413(client):

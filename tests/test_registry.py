@@ -24,12 +24,12 @@ def test_load_returns_the_entire_source_independently_of_cwd(monkeypatch, tmp_pa
     data = registry.load()
     assert data == SOURCE
     assert data["version"] == "3"
-    assert len(data["fields"]) == 41
+    assert len(data["fields"]) == 42
     assert registry.documents() == list(DOCUMENT_LABELS)
     dynamic_fields = {
         f"{prefix}.{document}" for prefix in data["document_fields"] for document in registry.documents()
     }
-    assert len(set(data["fields"]) | dynamic_fields) == 51
+    assert len(set(data["fields"]) | dynamic_fields) == 52
 
 
 def test_each_call_returns_independent_data():

@@ -12,7 +12,7 @@ import re
 from datetime import date
 
 from .evaluate import InvalidApplicantInput, _calendar_date, _Field, _FIELD_NAME, _valid_value
-from .registry import PROVENANCE_KEYS, SOURCES, RegistryLoadError, _validate_provenance_rules
+from .registry import PROVENANCE_KEYS, SOURCES, RegistryLoadError, _validate_provenance_rules, is_bank_field
 
 ENTRY_KEYS = frozenset({"source", "as_of"})
 
@@ -43,6 +43,8 @@ def validate_provenance(provenance: object, fields: dict[str, dict], evaluation:
     for name, entry in provenance.items():
         if name not in fields:
             raise InvalidProvenance(f"Provenance for an unregistered field{_name(name)}.")
+        if is_bank_field(fields[name]):
+            raise InvalidProvenance(f"{name} is a bank field: its date goes in bank_profile.as_of.")
         if not isinstance(entry, dict) or not entry or not entry.keys() <= ENTRY_KEYS:
             raise InvalidProvenance(f"Provenance for {name} must be an object with source and/or as_of.")
         item = {}
@@ -101,6 +103,9 @@ def apply_provenance(
     trusted, notes = {}, []
     for name, value in facts.items():
         metadata = fields.get(name)
+        if is_bank_field(metadata):
+            raise InvalidApplicantInput(
+                f"Bank field cannot be supplied as an applicant fact: {name}. Send it in bank_profile.facts.")
         if not isinstance(metadata, dict) or not any(key in metadata for key in PROVENANCE_KEYS):
             trusted[name] = value
             continue

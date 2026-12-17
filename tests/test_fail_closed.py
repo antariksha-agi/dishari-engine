@@ -1,11 +1,17 @@
 """Fail closed: no check passes a leaf by skipping a value it cannot read.
 
-The guard leaf compares a field to an arithmetic expression ({"mul": [0.15, "x"]}), which no check
-understands yet. Every check and advisory that reads leaf values must reject it with a reason
-starting "unsupported_value:", and evaluate() must refuse it, wherever the leaf sits in the rule.
+The guard leaf compares a field to an arithmetic expression the checks cannot read: an invalid bank
+threshold ({"mul": [2, "capital_funds_inr"]}, coef above 1). Every check and advisory that reads leaf
+values must reject it with a reason starting "unsupported_value:", and evaluate() must refuse it,
+wherever the leaf sits in the rule. The one expression the guard reads is a valid
+{"mul": [coef, bank_field]} on lt/lte/gt/gte (arithmetic.parse_mul_for); every other mul is rejected.
 """
 
 import copy
+import re
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -17,7 +23,7 @@ from dishari.evaluate import UnsupportedRuleError, evaluate
 from dishari.field_unit import check_field_unit
 
 SENTENCE = "The total sanctioned to a borrower group shall not exceed 15 per cent of the capital funds."
-MUL = {"mul": [0.15, "x"]}
+MUL = {"mul": [2, "capital_funds_inr"]}  # coef above 1: an invalid threshold, still unsupported
 GUARD = {"field": "group_total_sanctioned_inr", "op": "lte", "value": MUL, "source": SENTENCE}
 AGE = {"field": "age", "op": "gte", "value": 18, "source": "Applicants must be at least 18 years old."}
 TEXT = SENTENCE + " " + AGE["source"]
@@ -214,3 +220,83 @@ def test_in_excess_of_decides_direction():
     leaf = {"field": "loan_amount_requested", "op": "gt", "value": 500000, "source": sentence}
     assert vb._direction([leaf])["passed"]
     assert not vb._direction([dict(leaf, op="lt")])["passed"]
+
+
+# ---- the one readable expression: a valid bank threshold, and only that -------------------------
+
+GROUP = "group_total_sanctioned_inr"
+INVALID_MULS = {
+    "coef above 1": ("lte", GROUP, {"mul": [2, "capital_funds_inr"]}),
+    "coef 0": ("lte", GROUP, {"mul": [0, "capital_funds_inr"]}),
+    "five decimal places": ("lte", GROUP, {"mul": [0.15001, "capital_funds_inr"]}),
+    "on eq": ("eq", GROUP, {"mul": [0.15, "capital_funds_inr"]}),
+    "on between": ("between", GROUP, {"mul": [0.15, "capital_funds_inr"]}),
+    "on in": ("in", GROUP, {"mul": [0.15, "capital_funds_inr"]}),
+    "not a bank field": ("lte", GROUP, {"mul": [0.15, "outstanding_inr"]}),
+    "unknown bank field": ("lte", GROUP, {"mul": [0.15, "x"]}),
+    "on the bank field itself": ("lte", "capital_funds_inr", {"mul": [0.15, "capital_funds_inr"]}),
+    "unit mismatch": ("lte", "land_holding_acres", {"mul": [0.15, "capital_funds_inr"]}),
+    "unknown leaf field": ("lte", "no_such_field", {"mul": [0.15, "capital_funds_inr"]}),
+    "three items": ("lte", GROUP, {"mul": [0.15, "capital_funds_inr", 1]}),
+    "boolean coef": ("lte", GROUP, {"mul": [True, "capital_funds_inr"]}),
+    "extra key": ("lte", GROUP, {"mul": [0.15, "capital_funds_inr"], "source": "x"}),
+    "another operator": ("lte", GROUP, {"add": [0.15, "capital_funds_inr"]}),
+}
+
+
+@pytest.mark.parametrize("op,field,value", INVALID_MULS.values(), ids=INVALID_MULS.keys())
+def test_an_invalid_mul_is_unsupported_value(op, field, value):
+    leaf = {"field": field, "op": op, "value": value, "source": SENTENCE}
+    assert unsupported(vb._unreadable(leaf))
+    result = verify_with_advisories(env({"all": [AGE, leaf]}), TEXT)
+    assert result["status"] == "quarantined"
+    assert any(unsupported(reason) for reason in result["review_reasons"]) or not next(
+        check for check in result["checks"] if check["check"] == "schema")["passed"]
+
+
+@pytest.mark.parametrize("op", ["lt", "lte", "gt", "gte"])
+def test_a_valid_mul_is_read_on_every_ordered_operator(op):
+    leaf = {"field": GROUP, "op": op, "value": {"mul": [0.15, "capital_funds_inr"]}, "source": SENTENCE}
+    assert vb._unreadable(leaf) is None
+    result = verify_with_advisories(env({"all": [AGE, leaf]}), TEXT)
+    assert not any(unsupported(reason) for reason in result["review_reasons"])
+    assert not any(item.get("kind") == "unsupported_value"
+                   for advisory in result["advisories"] for item in advisory["detail"])
+
+
+# ---- mutation: with the guard switched off, these tests must fail -----------------------------
+
+_GUARD_OFF = """
+import sys, pytest
+import dishari.verify_backup as v, dishari.boundary as b, dishari.field_unit as f, dishari.canonical as c
+for module in (v, b, f, c):
+    module.unreadable_value = lambda *args, **kwargs: None
+sys.exit(pytest.main([sys.argv[1], "-q", "-p", "no:cacheprovider", "-rfE", "--tb=no", "--no-header",
+                      "-k", "not guard_off"]))
+"""
+# Expected to pass even with the guard off: they assert what is readable, or what evaluate()
+# refuses through its own guard.
+_SURVIVE_GUARD_OFF = ("test_evaluate_rejects", "test_readable_shapes_are_not_rejected", "test_direction_cues",
+                      "test_not_exceed_decides_direction", "test_in_excess_of_decides_direction",
+                      "test_the_same_rule_without_the_expression_is_not_rejected",
+                      "test_a_valid_mul_is_read_on_every_ordered_operator")
+
+
+def test_guard_off_mutation_fails_the_rejection_tests():
+    root = Path(__file__).resolve().parents[1]
+    run = subprocess.run([sys.executable, "-c", _GUARD_OFF, str(Path(__file__).resolve())], cwd=root,
+                         capture_output=True, text=True, encoding="utf-8", timeout=300)
+    # "FAILED tests/test_fail_closed.py::name[id, may have spaces] - message"
+    failed = {match.group(1) for match in re.finditer(r"^FAILED \S+?::(test_\w+(?:\[[^\]]*\])?)", run.stdout, re.M)}
+    assert run.returncode == 1, run.stdout[-2000:]
+    names = {name.split("[", 1)[0] for name in failed}
+    assert not names & set(_SURVIVE_GUARD_OFF), sorted(names & set(_SURVIVE_GUARD_OFF))
+    for must_fail in ("test_number_grounding_rejects", "test_direction_rejects", "test_boundary_flag_rejects",
+                      "test_unit_flag_rejects", "test_field_unit_rejects", "test_boundary_probes_reject",
+                      "test_canonical_rejects", "test_verify_quarantines_wherever_the_leaf_sits",
+                      "test_unreadable_shapes_fail_grounding_and_evaluation",
+                      "test_an_invalid_mul_is_unsupported_value"):
+        assert must_fail in names, must_fail
+    # Every invalid mul is caught by the guard alone: none of them passes with it off.
+    assert {name for name in failed if name.startswith("test_an_invalid_mul")} == {
+        f"test_an_invalid_mul_is_unsupported_value[{case}]" for case in INVALID_MULS}
