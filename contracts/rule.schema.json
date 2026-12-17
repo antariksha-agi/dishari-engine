@@ -25,7 +25,24 @@
           "properties": {
             "author": {"type": "string", "pattern": "\\S"},
             "method": {"const": "officer"},
-            "based_on_version": {"type": "integer", "minimum": 1}
+            "based_on_version": {"type": "integer", "minimum": 1},
+            "attestations": {
+              "description": "Verifier review reasons the author attested, one per leaf and reason_code. Server-stamped; part of the rule.",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "leaf_path": {"type": "string", "pattern": "^rule"},
+                  "reason_code": {"enum": ["boundary_unconfirmed", "field_unit", "number_grounding"]},
+                  "evidence": {"type": "string", "pattern": "\\S"},
+                  "justification": {"type": "string", "pattern": "\\S"},
+                  "attested_by": {"type": "string", "pattern": "\\S"}
+                },
+                "required": ["leaf_path", "reason_code", "evidence", "justification", "attested_by"],
+                "additionalProperties": false
+              }
+            }
           },
           "required": ["author", "method"],
           "additionalProperties": false

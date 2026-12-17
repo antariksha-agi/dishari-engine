@@ -232,6 +232,9 @@ class OfficerRevisionRequest(BaseModel):
     envelope: dict[str, Any]
     author: StrictStr | None = None  # optional: the author is the officer whose key was sent
     based_on_version: StrictInt | None = Field(default=None, gt=0)
+    # Optional: [{"leaf_path", "reason_code", "evidence", "justification"}, ...]. Checked by
+    # dishari/attestation.py (422 for a bad reason_code, leaf_path or evidence not in the source).
+    attestations: list[Any] | None = None
 
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
         "based_on_version": 1,
@@ -360,10 +363,18 @@ class SchemeSummary(BaseModel):
 
 
 class Authorship(BaseModel):
-    """Who produced the revision: a model, or a named officer (optionally starting from an earlier revision)."""
+    """Who produced the revision: a model, or a named officer (optionally starting from an earlier revision).
+
+    Only on a revision with attestations (absent otherwise):
+    attestations: the review reasons the author attested (compiled_with.attestations, part of the rule).
+    attested_reasons: every verifier review reason, its leaves, and whether and by whom it was attested.
+    verifier_status: the verifier's own status; status is live only if every reason was attested."""
     method: Literal["model", "officer"] = "model"
     author: str | None = None
     based_on_version: int | None = None
+    attestations: list[dict[str, Any]] | None = None
+    attested_reasons: list[dict[str, Any]] | None = None
+    verifier_status: Literal["live", "quarantined"] | None = None
 
 
 class SchemeDetails(CompilationResponse, Authorship):
@@ -414,6 +425,19 @@ class EvaluationResponse(BaseModel):
     # Bank fields a threshold needed that no (fresh enough) bank_profile supplied. Never applicant facts.
     bank_profile_missing: list[str] | None = None
     bank_profile: dict[str, Any] | None = None  # the request's bank_profile, echoed
+
+
+def _authorship(stored: dict) -> dict:
+    """authorship() of a stored revision; for an attested one, also its attestations, the verifier's
+    reasons as attested and the verifier's own status. A revision without attestations is shown as before."""
+    compiled_with = stored["envelope"].get("compiled_with") if isinstance(stored.get("envelope"), dict) else None
+    verification = stored.get("verification") if isinstance(stored.get("verification"), dict) else {}
+    attestations = compiled_with.get("attestations") if isinstance(compiled_with, dict) else None
+    shown = authorship(stored["envelope"])
+    if isinstance(attestations, list) and attestations:
+        shown.update(attestations=attestations, attested_reasons=verification.get("attested_reasons", []),
+                     verifier_status=verification.get("verifier_status"))
+    return shown
 
 
 def error_response(
@@ -838,7 +862,7 @@ async def add_officer_revision(
         return error_response(404, "Scheme not found.")
     return await _prepare_and_store(database, prepare_officer_revision(
         database, adapters, scheme_id=scheme_id, envelope=body.envelope, author=author,
-        based_on_version=body.based_on_version))
+        based_on_version=body.based_on_version, attestations=body.attestations))
 
 
 @production_router.get("/schemes", response_model=list[SchemeSummary], responses=SERVICE_RESPONSES)
@@ -854,7 +878,7 @@ def list_schemes(request: Request) -> list[dict] | JSONResponse:
 
 
 @production_router.get(
-    "/schemes/{scheme_id}", response_model=SchemeDetails,
+    "/schemes/{scheme_id}", response_model=SchemeDetails, response_model_exclude_unset=True,
     responses={**NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES},
 )
 def get_scheme(
@@ -872,7 +896,7 @@ def get_scheme(
         return _database_error(exc)
     if stored is None:
         return error_response(404, "Scheme not found.")
-    return {**stored, **authorship(stored["envelope"]), "advisories": stored_advisories(stored["verification"])}
+    return {**stored, **_authorship(stored), "advisories": stored_advisories(stored["verification"])}
 
 
 @production_router.post(
@@ -1540,7 +1564,8 @@ def _unsupported_registry(database: Database, scheme: dict, registry: dict) -> J
 
 
 @production_router.get(
-    "/review/queue", response_model=list[ReviewQueueItem], responses=SERVICE_RESPONSES,
+    "/review/queue", response_model=list[ReviewQueueItem], response_model_exclude_unset=True,
+    responses=SERVICE_RESPONSES,
     summary="List revisions awaiting officer approval",
 )
 def review_queue(request: Request) -> list[dict] | JSONResponse:
@@ -1549,7 +1574,7 @@ def review_queue(request: Request) -> list[dict] | JSONResponse:
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
-        return [{**row, **authorship(row["envelope"]), "advisories": stored_advisories(row["verification"])}
+        return [{**row, **_authorship(row), "advisories": stored_advisories(row["verification"])}
                 for row in database.review_queue()]
     except DatabaseError as exc:
         return _database_error(exc)
