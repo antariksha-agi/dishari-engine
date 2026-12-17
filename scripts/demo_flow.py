@@ -4,7 +4,7 @@ Start the server separately (production app factory, temporary database), then r
 repository root:
 
     python scripts/demo_flow.py                    # server at http://127.0.0.1:8000
-    python scripts/demo_flow.py --base http://127.0.0.1:8001
+    python scripts/demo_flow.py --base-url http://127.0.0.1:8001   # --base is the same option
 
 Keys come from environment variables only and are never printed:
 
@@ -390,10 +390,12 @@ def compare(flagged: dict[str, dict]) -> tuple[int, int, int]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--base", default=DEFAULT_BASE, help=f"server URL (default {DEFAULT_BASE})")
+    parser.add_argument("--base-url", "--base", dest="base", default=DEFAULT_BASE,
+                        help=f"server URL used for every request (default {DEFAULT_BASE})")
     args = parser.parse_args(argv)
     if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
         sys.stdout.reconfigure(errors="replace")
+    print(f"Base URL: {args.base.rstrip('/')}")
 
     key_a, key_b = os.environ.get("DEMO_OFFICER_A_KEY"), os.environ.get("DEMO_OFFICER_B_KEY")
     missing = [name for name, value in (("DEMO_OFFICER_A_KEY", key_a), ("DEMO_OFFICER_B_KEY", key_b)) if not value]
@@ -408,7 +410,6 @@ def main(argv: list[str] | None = None) -> int:
     client = Client(args.base)
     try:
         expect(*client.call("GET", "/health"), 200, "health check")
-        print(f"Server: {client.base}")
         register_ekyc(client, key_a, key_b)
         authored = author_revisions(client, key_a, compile_key)
         approve(client, key_a, key_b, authored)

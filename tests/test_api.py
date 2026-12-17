@@ -241,6 +241,7 @@ def test_swagger_and_openapi_match_the_endpoint_contract(client):
     assert definition["info"]["title"] == "Dishari API"
     paths = definition["paths"]
     methods = {
+        "/": "get",
         "/health": "get",
         "/registry": "get",
         "/compile": "post",
@@ -278,7 +279,7 @@ def test_swagger_and_openapi_match_the_endpoint_contract(client):
         statuses = operation["responses"]
         assert statuses["500"]["content"]["application/json"]["schema"] == model_ref
         assert "200" in statuses
-        if path not in {"/health", "/registry"}:
+        if path not in {"/", "/health", "/registry"}:
             assert statuses["503"]["content"]["application/json"]["schema"] == model_ref
         if method == "post" or path == "/schemes/{scheme_id}":
             assert statuses["422"]["content"]["application/json"]["schema"] == model_ref

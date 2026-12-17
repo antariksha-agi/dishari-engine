@@ -684,6 +684,12 @@ def health() -> dict[str, bool]:
     return {"ok": True}
 
 
+@production_router.get("/", summary="Service identity")
+def root() -> dict[str, str]:
+    """Public, unauthenticated: a fixed body naming the service and its health route, nothing else."""
+    return {"service": "dishari", "status": "ok", "health": "/health"}
+
+
 @router.get("/registry", response_model=dict[str, Any], summary="Get the fact registry")
 def registry(request: Request) -> JSONResponse:
     """Return the effective registry: registry.json plus officer-approved extension fields.

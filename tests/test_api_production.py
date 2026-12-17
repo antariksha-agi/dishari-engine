@@ -76,3 +76,23 @@ def test_unknown_scheme_is_rejected(client, llm_calls):
     assert response.status_code == 409
     assert response.json() == {"error": "Source is not approved for compilation."}
     assert llm_calls == []
+
+
+@pytest.fixture
+def bare_client(tmp_path, monkeypatch, llm_calls):
+    """The production app with no default headers: no admin or officer key on any request."""
+    path = tmp_path / "bare.sqlite3"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{quote(path.as_posix(), safe='/:')}")
+    with TestClient(api.create_production_app()) as test_client:
+        yield test_client
+
+
+def test_root_is_public_and_fixed(bare_client):
+    response = bare_client.get("/")
+    assert response.status_code == 200
+    assert response.json() == {"service": "dishari", "status": "ok", "health": "/health"}
+
+
+def test_unknown_route_is_still_404(bare_client):
+    response = bare_client.get("/nonexistent")
+    assert (response.status_code, response.json()) == (404, {"error": "Route not found."})
