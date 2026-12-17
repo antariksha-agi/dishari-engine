@@ -11,6 +11,10 @@ Writes three files:
     expected_flags.csv  every planted account with the verdict Dishari should give and why
     bank_profile.json   the bank's capital funds and the evaluation date the book is built for
 
+The book has one column that is not in contracts/registry.json: ekyc_completed. It is added to the
+registry live, as an officer-approved extension (EKYC_PROPOSAL below is that proposal), so the
+book only parses against the effective registry once the proposal is approved.
+
 Everything is synthetic. person_key is a random hex token from the seeded generator, never anything
 that looks like an Aadhaar number or a name. The same seed gives byte-identical files every time.
 
@@ -41,11 +45,11 @@ MISS_RATE_PA = 7.0                   # rate the bank may charge the farmer on el
 
 # --- The bank (fictional). The exposure rule reads these from bank_profile.json. ---------------
 BANK_PROFILE = {
-    "bank": "Synthetic Gramin Co-operative Bank (fictional)",
+    "bank": "Synthetic Small Finance Bank (fictional)",
     "capital_funds_inr": 10_000_000,
     "capital_funds_as_of": "2026-03-31",
     "group_exposure_limit_percent": 15,
-    "evaluation_date": "2026-12-21",
+    "evaluation_date": "2026-03-31",
     "note": "Synthetic. Exposure limit for a borrower group = capital_funds_inr x "
             "group_exposure_limit_percent / 100.",
 }
@@ -57,14 +61,26 @@ CLEAN_FARMER_MAX_INR = 290_000
 CLEAN_ALLIED_MAX_INR = 190_000
 CLEAN_ACCOUNTS = 975
 BRANCHES = [f"BR-{n:02d}" for n in range(1, 13)]
-SANCTION_FROM, SANCTION_TO = date(2026, 4, 1), date(2026, 11, 30)
+SANCTION_FROM, SANCTION_TO = date(2025, 4, 1), date(2026, 3, 31)  # one financial year
 
 COLUMNS = (
     "account_id", "person_key", "land_parcel_id", "branch_id", "product", "sanction_date",
     "sanctioned_limit_inr", "drawing_power_inr", "outstanding_inr", "interest_rate_charged_pa",
     "prompt_repayment", "borrower_group_id", "related_party", "land_holding_acres",
     "income_tax_payer_ever", "income_tax_payer_ever__source", "income_tax_payer_ever__as_of",
+    "ekyc_completed",
 )
+
+# The registry-extension proposal that makes ekyc_completed a field. Not in registry.json on purpose.
+# No proposed_by: the API takes the proposer from the officer key sent, and a different officer approves.
+EKYC_FIELD = "ekyc_completed"
+EKYC_PROPOSAL = {
+    "name": EKYC_FIELD, "type": "boolean", "unit": None, "classification": "not_suggestible",
+    "label": "Aadhaar e-KYC completed",
+    "definition": "The borrower's Aadhaar is seeded to the account and e-KYC authentication is complete.",
+    "source_sentence": "Aadhaar seeding and authentication are mandatory for availing benefits under the scheme.",
+    "doc_id": "RBI-11",
+}
 FLAG_COLUMNS = ("case_id", "account_id", "expected_verdict", "problem", "expected_clause")
 
 
@@ -119,6 +135,7 @@ class Book:
             "income_tax_payer_ever": False,
             "income_tax_payer_ever__source": "bank_record",
             "income_tax_payer_ever__as_of": (EVALUATION_DATE - timedelta(days=rng.randint(10, 300))).isoformat(),
+            "ekyc_completed": True,
         }
         row.update(overrides)
         return row
@@ -129,8 +146,13 @@ def _amount(rng: random.Random, low: int, high: int) -> int:
     return rng.randint(low // 5_000, high // 5_000) * 5_000
 
 
+# --- Expected clauses (the circular each planted case is decided under) ----------------------
+PER_FARMER_CLAUSE = (f"subvention claim capped at Rs {PER_FARMER_CAP_INR} per farmer across accounts "
+                     "(RBI-11 3(ii))")
+
 # --- Planted cases --------------------------------------------------------------------------
-# Each returns [(account_id, row, expected_verdict, problem, expected_clause)].
+# Each returns [(account_id, row, expected_verdict, problem, expected_clause)]. An account expected
+# to pass has a blank expected_clause: no clause fails it.
 
 def planted_cases(book: Book) -> list[tuple]:
     cases = []
@@ -144,8 +166,7 @@ def planted_cases(book: Book) -> list[tuple]:
                                       ("KCC-209331", 120_000, "BR-07")):
         add("P1", account_id, book.account(person=farmer, parcel=book.parcel(), group=book.group(),
                                            product="KCC_CROP", limit=limit, branch=branch),
-            "not_eligible", "One farmer, 3 accounts in 2 branches, total Rs 4,20,000",
-            f"per-farmer cap of Rs {PER_FARMER_CAP_INR}")
+            "not_eligible", "One farmer, 3 accounts in 2 branches, total Rs 4,20,000", PER_FARMER_CLAUSE)
     # The three accounts are one farmer, so they share one borrower group too.
     group = cases[-1][2]["borrower_group_id"]
     for case in cases:
@@ -155,7 +176,7 @@ def planted_cases(book: Book) -> list[tuple]:
     add("P2", "KCC-311502", book.account(person=book.person_key(), parcel=book.parcel(), group=book.group(),
                                          product="KCC_ALLIED", limit=240_000),
         "not_eligible", "Allied-only farmer, total Rs 2,40,000",
-        f"allied-only sub-limit of Rs {ALLIED_ONLY_CAP_INR}")
+        "RBI-11 2(iii)")
 
     # P3: one farmer, two accounts on the same land parcel. Only the higher sanction gets the benefit.
     farmer, parcel, group = book.person_key(), book.parcel(), book.group()
@@ -165,7 +186,7 @@ def planted_cases(book: Book) -> list[tuple]:
     add("P3", "KCC-402289", book.account(person=farmer, parcel=parcel, group=group,
                                          product="KCC_CROP", limit=100_000),
         "not_eligible", "Two accounts on one land parcel; this is the lower sanction",
-        "one benefit per land parcel")
+        "RBI-11 3(ii)")
 
     # P4: one land parcel under two different person_keys: a possible duplicate identity.
     # Equal sanctions on purpose: is_max then has no winner, so nothing decides it but an officer.
@@ -174,21 +195,21 @@ def planted_cases(book: Book) -> list[tuple]:
         add("P4", account_id, book.account(person=book.person_key(), parcel=parcel, group=book.group(),
                                            product="KCC_CROP", limit=120_000),
             "insufficient_data", "One land parcel under two different person_keys",
-            "possible duplicate identity: send to review")
+            "RBI-11 3(ii) covers one farmer with several accounts; circular is silent on different "
+            "farmers on one parcel — officer decides")
 
     # P5: interest charged above the MISS rate.
     add("P5", "KCC-625004", book.account(person=book.person_key(), parcel=book.parcel(), group=book.group(),
                                          product="KCC_CROP", limit=180_000, rate=9.5),
         "not_eligible", f"Interest charged 9.5% against {MISS_RATE_PA}%",
-        f"interest rate of {MISS_RATE_PA}% per year")
+        "RBI-11 2(i) table")
 
-    # P6: tax status that is only self-declared and 400 days old: not trusted, so unknown.
+    # P6: Aadhaar e-KYC not completed; the only account in the book with ekyc_completed false.
     add("P6", "KCC-718346", book.account(
         person=book.person_key(), parcel=book.parcel(), group=book.group(), product="KCC_CROP", limit=160_000,
-        income_tax_payer_ever__source="self_declared",
-        income_tax_payer_ever__as_of=(EVALUATION_DATE - timedelta(days=400)).isoformat()),
-        "insufficient_data", "income_tax_payer_ever is self_declared and 400 days old",
-        "needs source bank_record or stronger, as_of within 365 days")
+        ekyc_completed=False),
+        "not_eligible", "Aadhaar e-KYC not completed",
+        'RBI-11 3(i) "Aadhaar seeding and authentication are mandatory for availing benefits under the scheme."')
 
     # P7: farmer totals of exactly 3,00,000 (passes) and 3,00,001 (flagged).
     add("P7", "KCC-803001", book.account(person=book.person_key(), parcel=book.parcel(), group=book.group(),
@@ -198,7 +219,7 @@ def planted_cases(book: Book) -> list[tuple]:
     for account_id, limit in (("KCC-803002", 200_000), ("KCC-803003", 100_001)):
         add("P7", account_id, book.account(person=farmer, parcel=book.parcel(), group=group,
                                            product="KCC_CROP", limit=limit),
-            "not_eligible", "Farmer total Rs 3,00,001", f"per-farmer cap of Rs {PER_FARMER_CAP_INR}")
+            "not_eligible", "Farmer total Rs 3,00,001", PER_FARMER_CLAUSE)
 
     # P8: a borrower group (JLG) whose total exposure is over the bank's group limit.
     # Six farmers at 2.8 lakh each: every farmer is under their own cap, the group is at 16.8 lakh.
@@ -207,7 +228,7 @@ def planted_cases(book: Book) -> list[tuple]:
         add("P8", f"KCC-9100{n + 1:02d}", book.account(person=book.person_key(), parcel=book.parcel(), group=group,
                                                       product="KCC_CROP", limit=280_000),
             "not_eligible", "Borrower group total Rs 16,80,000",
-            f"group exposure limit of Rs {GROUP_CAP_INR}")
+            "pending: RBI-12 para 10 group limit 15% of capital funds — needs arithmetic")
     return cases
 
 
