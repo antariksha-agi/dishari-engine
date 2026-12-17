@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import TEST_ADMIN_KEY
+from conftest import OFFICER_KEYS, TEST_ADMIN_KEY
 from dishari import api, db, registry as registry_module
 from dishari.mapping import (
     MappingError, TemplateError, apply_template, load_keywords, read_sample, require_confirmed,
@@ -284,8 +284,7 @@ def test_init_db_adds_the_table_to_an_older_database(database):  # noqa: F811
 # ---- API ---------------------------------------------------------------------------------
 
 def save(client, body=None, key=TEST_ADMIN_KEY):
-    body = body or {"template": template(), "created_by": "Officer A",
-                    "confirmed_columns": list(template()["files"][0]["columns"])}
+    body = body or {"template": template(), "confirmed_columns": list(template()["files"][0]["columns"])}
     headers = {"X-Admin-Key": key} if key is not None else {}
     return client.post("/mappings", json=body, headers=headers)
 
@@ -312,10 +311,10 @@ def test_saving_needs_the_admin_key_and_a_confirmed_unambiguous_template(mapped_
     assert save(mapped_client, key="wrong").status_code == 401
     ambiguous = template()
     ambiguous["files"][0]["columns"]["SANC_LMT"] = ["sanctioned_limit_inr", "person_key"]
-    response = save(mapped_client, {"template": ambiguous, "created_by": "Officer A",
+    response = save(mapped_client, {"template": ambiguous,
                                     "confirmed_columns": list(ambiguous["files"][0]["columns"])})
     assert response.status_code == 422 and "ambiguous" in response.json()["error"]
-    response = save(mapped_client, {"template": template(), "created_by": "Officer A", "confirmed_columns": ["ACCT_NO"]})
+    response = save(mapped_client, {"template": template(), "confirmed_columns": ["ACCT_NO"]})
     assert response.status_code == 422 and "not confirmed" in response.json()["error"]
     assert mapped_client.get("/mappings").json() == []
 
@@ -323,15 +322,47 @@ def test_saving_needs_the_admin_key_and_a_confirmed_unambiguous_template(mapped_
     assert response.status_code == 201 and response.json()["name"] == "cbs-kcc"
     assert save(mapped_client).status_code == 409
     listed = mapped_client.get("/mappings").json()
-    assert [(item["name"], item["version"], item["created_by"]) for item in listed] == [("cbs-kcc", 1, "Officer A")]
+    assert [(item["name"], item["version"], item["created_by"]) for item in listed] == [("cbs-kcc", 1, "admin")]  # the admin key's name
     assert mapped_client.get("/mappings/cbs-kcc").json()["template"] == template()
     assert mapped_client.get("/mappings/none").status_code == 404
     monkeypatch.delenv("DISHARI_ADMIN_KEY")
+    monkeypatch.delenv("DISHARI_OFFICER_KEYS")  # an officer key also unlocks non-review admin routes
     assert save(mapped_client).status_code == 503
+
+
+def _save_body(**extra):
+    return {"template": template(), "confirmed_columns": list(template()["files"][0]["columns"]), **extra}
+
+
+def test_created_by_is_taken_from_the_key(mapped_client):
+    by_officer = save(mapped_client, _save_body(), key=OFFICER_KEYS["Officer A. Sen"])
+    assert by_officer.status_code == 201 and by_officer.json()["created_by"] == "Officer A. Sen"
+    second = {**template(), "name": "cbs-kcc-2"}
+    by_admin = save(mapped_client, {**_save_body(), "template": second})
+    assert by_admin.status_code == 201 and by_admin.json()["created_by"] == "admin"
+    third = {**template(), "name": "cbs-kcc-3"}
+    same = save(mapped_client, {**_save_body(created_by=" officer A.  SEN"), "template": third},
+                key=OFFICER_KEYS["Officer A. Sen"])
+    assert same.status_code == 201 and same.json()["created_by"] == "Officer A. Sen"  # stored as the key's name
+    assert [(item["name"], item["created_by"]) for item in mapped_client.get("/mappings").json()] == [
+        ("cbs-kcc", "Officer A. Sen"), ("cbs-kcc-2", "admin"), ("cbs-kcc-3", "Officer A. Sen")]
+
+
+@pytest.mark.parametrize(("key", "claimed"), [
+    (OFFICER_KEYS["Officer A. Sen"], "Officer R. Das"),
+    (OFFICER_KEYS["Officer A. Sen"], "admin"),
+    (TEST_ADMIN_KEY, "Officer A. Sen"),
+])
+def test_body_created_by_must_match_the_key(mapped_client, key, claimed):
+    response = save(mapped_client, _save_body(created_by=claimed), key=key)
+    assert (response.status_code, response.json()) == (
+        422, {"error": "The name in the request does not match the officer key."})
+    assert mapped_client.get("/mappings").json() == []
 
 
 def test_save_mapping_is_503_without_a_configured_key_and_401_on_a_wrong_one(mapped_client, monkeypatch):
     monkeypatch.delenv("DISHARI_ADMIN_KEY")
+    monkeypatch.delenv("DISHARI_OFFICER_KEYS")
     assert save(mapped_client).status_code == 503  # fail closed: no key configured, nobody saves
     monkeypatch.setenv("DISHARI_ADMIN_KEY", TEST_ADMIN_KEY)
     assert save(mapped_client, key="wrong-key").status_code == 401

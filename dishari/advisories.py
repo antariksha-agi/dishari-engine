@@ -5,10 +5,16 @@ one added key:
 
     "advisories": [{"check": "boundary" | "field_unit", "passed": bool, "detail": [...]}, ...]
 
-Advisories never change status, checks or review_reasons. db.decide() lets an
-officer decide only a live revision, so a finding that quarantined the rule would
+Boundary advisories never change status, checks or review_reasons: db.decide() lets
+an officer decide only a live revision, so a finding that quarantined the rule would
 leave the officer unable to approve it even after checking it; instead the finding
 is shown beside the rule (GET /review/queue, GET /schemes/{id}).
+
+A failed field_unit item is the exception: a number on the wrong field (or in the
+wrong unit) is promoted to a review reason "field_unit: <leaf>: <message>" and the
+rule is quarantined. The checks list is unchanged. A false positive therefore blocks
+approval until the rule is recompiled, like any other review reason. A field_unit
+layer that could not run ("error") stays advisory only.
 
 Every detail item has "status" ("failed", "undetermined" or "error") and a plain
 "message", e.g. "an applicant aged exactly 40 is refused; the sentence says up to 40".
@@ -99,10 +105,24 @@ def advisories(envelope: dict, source_text: str) -> list[dict]:
     return out
 
 
+def field_unit_reasons(advisory_list: list) -> list[str]:
+    """One review reason per failed field_unit item: "field_unit: <leaf>: <message>"."""
+    return [f"field_unit: {item.get('leaf', '?')}: {item['message']}"
+            for advisory in advisory_list if advisory.get("check") == "field_unit"
+            for item in advisory.get("detail", []) if item.get("status") == "failed"]
+
+
 def verify(envelope: dict, source_text: str) -> dict:
-    """The five core checks decide status; advisories are added beside them."""
+    """The five core checks and review reasons decide status; a failed field_unit item quarantines too.
+
+    Advisories are added beside them.
+    """
     result = verify_core(envelope, source_text)
     result["advisories"] = advisories(envelope, source_text)
+    promoted = field_unit_reasons(result["advisories"])
+    if promoted:
+        result["review_reasons"] = result["review_reasons"] + promoted
+        result["status"] = "quarantined"
     return result
 
 

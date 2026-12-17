@@ -25,5 +25,9 @@ services:
         sync: false
       - key: DISHARI_ADMIN_KEY
         sync: false
+      # JSON object {"<officer name>": "<key>", ...}: each officer's own key for authoring,
+      # approving and rejecting scheme revisions and registry fields. Unset, review routes return 503.
+      - key: DISHARI_OFFICER_KEYS
+        sync: false
       - key: ALLOWED_ORIGINS
         sync: false

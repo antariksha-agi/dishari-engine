@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from dishari import api, db
 from dishari.compilation import ApprovedSource, CompilationAdapters
-from conftest import ADMIN_HEADERS
+from conftest import ADMIN_HEADERS, officer_headers
 from dishari.evaluate import evaluate
 
 
@@ -77,7 +77,7 @@ def compile_approved(client, **changes):
     assert response.status_code == 200
     envelope = response.json()["envelope"]
     decision = client.post(f"/schemes/{envelope['scheme_id']}/{envelope['version']}/approve",
-                           json={"reviewer": REVIEWER}, headers=ADMIN_HEADERS)
+                           json={"reviewer": REVIEWER}, headers=officer_headers(REVIEWER))
     assert decision.status_code == 200, decision.text
     return response
 
@@ -110,7 +110,7 @@ def test_full_workflow_lists_details_and_persists_the_three_verdicts(configured_
         {"scheme_id": SCHEME, "name": NAME, "version": 1, "status": "live", "review_state": "approved"},
     ]
     assert client.get(f"/schemes/{SCHEME}").json() == {
-        **expected, "source_text": SOURCE, "version": 1, "review_state": "approved", "advisories": [],
+        **expected, "method": "model", "author": None, "based_on_version": None, "source_text": SOURCE, "version": 1, "review_state": "approved", "advisories": [],
     }
 
     for facts, verdict in (
@@ -175,7 +175,7 @@ def test_quarantine_preserves_verification_and_latest_never_falls_back(database,
         assert second.json()["verification"] == synthetic_verifier(second.json()["envelope"], SOURCE, failed=True)
         assert [row["version"] for row in client.get("/schemes").json()] == [2, 1]
         assert client.get(f"/schemes/{SCHEME}").json() == {
-            **second.json(), "source_text": SOURCE, "version": 2, "review_state": "quarantined", "advisories": [],
+            **second.json(), "method": "model", "author": None, "based_on_version": None, "source_text": SOURCE, "version": 2, "review_state": "quarantined", "advisories": [],
         }
         monkeypatch.setattr(api, "build_evaluator", lambda _: pytest.fail("Invoked evaluator for quarantined revision."))
         response = evaluate_scheme(client, {**BASE_FACTS, "annual_family_income": 200000})
