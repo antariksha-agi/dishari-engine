@@ -202,21 +202,27 @@ def clause(decided_by: list[dict]) -> str:
 
 
 def report_rows(result: dict, *, two_rules: bool) -> list[dict]:
-    """One row shape for both modes, from flag_rows() or compare() output, sorted by account_id."""
+    """One row shape for both modes, from flag_rows() or compare() output, sorted by account_id.
+
+    From a traced evaluator, an insufficient_data side also has unknown_paths_a / info_a (or _b)."""
     if two_rules:
         rows = [{
             "account_id": change["id"], "verdict_a": change["verdict_a"], "verdict_b": change["verdict_b"],
             "changed": True, "decided_by_a": change["decided_by_a"], "decided_by_b": change["decided_by_b"],
             "missing": sorted(set(change["missing_a"]) | set(change["missing_b"])),
-            **_bank_missing(change),
+            **_bank_missing(change), **_trace(change, "_a", "_a"), **_trace(change, "_b", "_b"),
         } for change in result["changes"]]
     else:
         rows = [{
             "account_id": row["id"], "verdict_a": row["verdict"], "verdict_b": None, "changed": None,
             "decided_by_a": row["decided_by"], "decided_by_b": None, "missing": row["missing"],
-            **_bank_missing(row),
+            **_bank_missing(row), **_trace(row, "", "_a"),
         } for row in result["flagged"]]
     return sorted(rows, key=lambda row: row["account_id"])
+
+
+def _trace(row: dict, suffix: str, side: str) -> dict:
+    return {f"{key}{side}": row[f"{key}{suffix}"] for key in ("unknown_paths", "info") if f"{key}{suffix}" in row}
 
 
 def _bank_missing(row: dict) -> dict:

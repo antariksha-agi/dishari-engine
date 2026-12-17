@@ -39,7 +39,9 @@ from .db import (
 from .dmn import DmnExportRefused, to_dmn
 from .evaluate import (
     FactSchemaVersionUnavailable, InvalidApplicantInput, UnsupportedRuleError, build_evaluator, build_pinned_evaluator, parse_evaluation_date, recompile_message,
+    node_paths,
 )
+from .verify_backup import leaf_quotes
 from .mapping import (
     PRIMARY, MappingError, TemplateError, apply_template, load_keywords, read_sample, require_confirmed,
     suggest_mapping, valid_role, validate_template,
@@ -87,6 +89,13 @@ def _evaluate_trusted(evaluate, registry: dict, facts: dict, provenance: dict | 
 def _with_bank(evaluate, bank: dict | None):
     """A three-argument evaluator (as compare() and flag_rows() call it) that uses the batch's bank facts."""
     return lambda facts, envelope, evaluation_date: evaluate(facts, envelope, evaluation_date, bank)
+
+
+def _traced_with_bank(evaluate, bank: dict | None, envelopes: list[dict]):
+    """_with_bank, tracing: leaf paths are computed once per rule, then every row of that rule reuses them."""
+    paths = {id(envelope): node_paths(envelope.get("rule")) for envelope in envelopes}
+    return lambda facts, envelope, evaluation_date: evaluate(
+        facts, envelope, evaluation_date, bank, paths=paths.get(id(envelope)))
 
 
 def _bank_report(profile: dict | None, notes: list[str], envelopes: list[dict], registry: dict,
@@ -382,6 +391,12 @@ class SchemeDetails(CompilationResponse, Authorship):
     version: int
     review_state: ReviewState
     advisories: list[dict[str, Any]] = []
+
+
+class SchemeRevisionDetails(SchemeDetails):
+    """One exact revision. leaf_quotes: {leaf_path: [[start, end], ...]}, every place in source_text where
+    that leaf's (or note's) quote occurs, by the verifier's whitespace-collapsing match; [] if none."""
+    leaf_quotes: dict[str, list[list[int]]]
 
 
 class ReviewQueueItem(SchemeSummary, Authorship):
@@ -907,6 +922,31 @@ def get_scheme(
     return {**stored, **_authorship(stored), "advisories": stored_advisories(stored["verification"])}
 
 
+@production_router.get(
+    "/schemes/{scheme_id}/{version}", response_model=SchemeRevisionDetails, response_model_exclude_unset=True,
+    responses={**NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES},
+)
+def get_scheme_revision(
+    request: Request, scheme_id: str = PathParameter(description="Identifier of the government scheme."),
+    version: int = PathParameter(gt=0, description="Exact scheme revision number."),
+) -> dict | JSONResponse:
+    """Return this exact revision, any review state, as GET /schemes/{scheme_id} does the latest, plus
+    leaf_quotes: where each leaf's quote sits in its source_text. Nothing falls back to another revision."""
+    database = request.app.state.database
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        stored = database.get_scheme(scheme_id, version, with_review=True)
+    except InvalidSchemeRecordError:
+        return error_response(422, "Scheme identifier is invalid.")
+    except DatabaseError as exc:
+        return _database_error(exc)
+    if stored is None:
+        return error_response(404, "Scheme not found.")
+    return {**stored, **_authorship(stored), "advisories": stored_advisories(stored["verification"]),
+            "leaf_quotes": leaf_quotes(stored["envelope"], stored["source_text"])}
+
+
 @production_router.post(
     "/evaluate", response_model=EvaluationResponse, response_model_exclude_unset=True,
     responses={
@@ -1319,7 +1359,8 @@ def _run_batch(
             stored.append(scheme)
         rows, provenance_notes = _trusted_rows(rows, registry, evaluation_date)
         bank, bank_notes = check_bank_profile(bank_profile, registry, evaluation_date)
-        options = {"evaluator": _with_bank(evaluate, bank), "prepare": lambda batch: book_prepass(batch, registry)}
+        options = {"evaluator": _traced_with_bank(evaluate, bank, [scheme["envelope"] for scheme in stored]),
+                   "prepare": lambda batch: book_prepass(batch, registry)}
         if two_rules:
             result = compare(stored[0]["envelope"], stored[1]["envelope"], rows, evaluation_date, **options)
         else:
