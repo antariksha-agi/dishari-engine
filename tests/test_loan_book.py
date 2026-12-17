@@ -37,18 +37,22 @@ def files():
 
 
 EKYC = make_loan_book.EKYC_FIELD
+PROPOSER, CHECKER = "Officer P. Rao (synthetic)", "Officer K. Iyer (synthetic)"
 P6_CLAUSE = ('RBI-11 3(i) "Aadhaar seeding and authentication are mandatory for availing benefits '
              'under the scheme."')
 
 
 @pytest.fixture(scope="module")
 def reg(tmp_path_factory):
-    """registry.json plus ekyc_completed, proposed and approved through the extension path."""
+    """registry.json plus ekyc_completed, proposed by one officer and approved by another (maker-checker)."""
     path = (tmp_path_factory.mktemp("loan_book") / "registry.sqlite3").as_posix()
     database = db.Database(f"sqlite:///{quote(path, safe='/:')}", facts_salt="fictional-loan-book-salt")
     database.init_db()
-    proposed = database.propose_extension(make_loan_book.EKYC_PROPOSAL)
-    database.decide_extension(proposed["seq"], reviewer="Officer (synthetic)", decision="approved")
+    proposed = database.propose_extension({**make_loan_book.EKYC_PROPOSAL, "proposed_by": PROPOSER})
+    with pytest.raises(db.SelfApprovalError):
+        database.decide_extension(proposed["seq"], reviewer=PROPOSER, decision="approved")
+    decided = database.decide_extension(proposed["seq"], reviewer=CHECKER, decision="approved")
+    assert (decided["proposed_by"], decided["decided_by"]) == (PROPOSER, CHECKER)
     return database.effective_registry()
 
 
@@ -220,7 +224,10 @@ def test_expected_clauses(flags):
         "P5": "RBI-11 2(i) table", "P6": P6_CLAUSE, "P7": per_farmer,
         "P8": "pending: RBI-12 para 10 group limit 15% of capital funds — needs arithmetic",
     }
-    assert {(f["case_id"], f["expected_clause"]) for f in flags} == set(expected.items())
+    assert {(f["case_id"], f["expected_clause"]) for f in flags
+            if f["expected_verdict"] != "eligible"} == set(expected.items())
+    passing = {f["account_id"]: f["expected_clause"] for f in flags if f["expected_verdict"] == "eligible"}
+    assert passing == {"KCC-402288": "", "KCC-803001": ""}
 
 
 def _clean_shape(facts):

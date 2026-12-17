@@ -72,13 +72,14 @@ COLUMNS = (
 )
 
 # The registry-extension proposal that makes ekyc_completed a field. Not in registry.json on purpose.
+# No proposed_by: the API takes the proposer from the officer key sent, and a different officer approves.
 EKYC_FIELD = "ekyc_completed"
 EKYC_PROPOSAL = {
     "name": EKYC_FIELD, "type": "boolean", "unit": None, "classification": "not_suggestible",
     "label": "Aadhaar e-KYC completed",
     "definition": "The borrower's Aadhaar is seeded to the account and e-KYC authentication is complete.",
     "source_sentence": "Aadhaar seeding and authentication are mandatory for availing benefits under the scheme.",
-    "doc_id": "RBI-11", "proposed_by": "Synthetic loan book generator",
+    "doc_id": "RBI-11",
 }
 FLAG_COLUMNS = ("case_id", "account_id", "expected_verdict", "problem", "expected_clause")
 
@@ -150,7 +151,8 @@ PER_FARMER_CLAUSE = (f"subvention claim capped at Rs {PER_FARMER_CAP_INR} per fa
                      "(RBI-11 3(ii))")
 
 # --- Planted cases --------------------------------------------------------------------------
-# Each returns [(account_id, row, expected_verdict, problem, expected_clause)].
+# Each returns [(account_id, row, expected_verdict, problem, expected_clause)]. An account expected
+# to pass has a blank expected_clause: no clause fails it.
 
 def planted_cases(book: Book) -> list[tuple]:
     cases = []
@@ -180,7 +182,7 @@ def planted_cases(book: Book) -> list[tuple]:
     farmer, parcel, group = book.person_key(), book.parcel(), book.group()
     add("P3", "KCC-402288", book.account(person=farmer, parcel=parcel, group=group,
                                          product="KCC_CROP", limit=150_000),
-        "eligible", "Two accounts on one land parcel; this is the higher sanction", "RBI-11 3(ii)")
+        "eligible", "Two accounts on one land parcel; this is the higher sanction", "")
     add("P3", "KCC-402289", book.account(person=farmer, parcel=parcel, group=group,
                                          product="KCC_CROP", limit=100_000),
         "not_eligible", "Two accounts on one land parcel; this is the lower sanction",
@@ -212,7 +214,7 @@ def planted_cases(book: Book) -> list[tuple]:
     # P7: farmer totals of exactly 3,00,000 (passes) and 3,00,001 (flagged).
     add("P7", "KCC-803001", book.account(person=book.person_key(), parcel=book.parcel(), group=book.group(),
                                          product="KCC_CROP", limit=300_000),
-        "eligible", "Farmer total exactly Rs 3,00,000", PER_FARMER_CLAUSE)
+        "eligible", "Farmer total exactly Rs 3,00,000", "")
     farmer, group = book.person_key(), book.group()
     for account_id, limit in (("KCC-803002", 200_000), ("KCC-803003", 100_001)):
         add("P7", account_id, book.account(person=farmer, parcel=book.parcel(), group=group,
