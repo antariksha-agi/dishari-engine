@@ -1,16 +1,21 @@
 """The synthetic KCC loan book: deterministic, in the /batch format, and planted exactly where
-expected_flags.csv says, with nothing else in the book breaking a limit."""
+expected_flags.csv says, with nothing else in the book breaking a limit.
+
+ekyc_completed is not in contracts/registry.json: it is registered the way it will be live, as a
+registry-extension proposal an officer approves, and the book is read with that effective registry.
+"""
 
 import csv
 import importlib.util
 import io
 import json
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
-from dishari import registry
-from dishari.batch import parse_book
+from dishari import db, registry
+from dishari.batch import BookError, parse_book
 from dishari.prepass import book_prepass
 from dishari.provenance import apply_provenance
 
@@ -31,9 +36,29 @@ def files():
     return make_loan_book.build()
 
 
+EKYC = make_loan_book.EKYC_FIELD
+P6_CLAUSE = ('RBI-11 3(i) "Aadhaar seeding and authentication are mandatory for availing benefits '
+             'under the scheme."')
+
+
 @pytest.fixture(scope="module")
-def reg():
-    return registry.load_base()
+def reg(tmp_path_factory):
+    """registry.json plus ekyc_completed, proposed and approved through the extension path."""
+    path = (tmp_path_factory.mktemp("loan_book") / "registry.sqlite3").as_posix()
+    database = db.Database(f"sqlite:///{quote(path, safe='/:')}", facts_salt="fictional-loan-book-salt")
+    database.init_db()
+    proposed = database.propose_extension(make_loan_book.EKYC_PROPOSAL)
+    database.decide_extension(proposed["seq"], reviewer="Officer (synthetic)", decision="approved")
+    return database.effective_registry()
+
+
+def test_ekyc_is_not_a_base_field_and_the_book_needs_the_extension(files, reg):
+    base = registry.load_base()
+    assert EKYC not in base["fields"]
+    assert reg["fields"][EKYC]["extension_seq"] == 1
+    assert reg["version"] == f"{base['version']}.1"
+    with pytest.raises(BookError, match=EKYC):
+        parse_book(files["kcc_book.csv"], base)
 
 
 @pytest.fixture(scope="module")
@@ -121,7 +146,10 @@ def test_p3_only_the_higher_sanction_on_a_parcel_is_top(flags, rows):
 
 
 def test_p4_parcel_under_two_people_has_no_top_and_two_borrowers(flags, rows):
-    for account in (f["account_id"] for f in flags if f["case_id"] == "P4"):
+    p4 = [f for f in flags if f["case_id"] == "P4"]
+    assert {f["expected_verdict"] for f in p4} == {"insufficient_data"}
+    assert len({_facts(rows, f["account_id"])["person_key"] for f in p4}) == 2
+    for account in (f["account_id"] for f in p4):
         facts = _facts(rows, account)
         assert facts["parcel_borrower_count"] == 2
         assert "parcel_top_sanction" not in facts  # a tie: unknown, an officer decides
@@ -132,12 +160,12 @@ def test_p5_rate_above_miss_rate(flags, rows):
     assert _facts(rows, account)["interest_rate_charged_pa"] > RATE
 
 
-def test_p6_stale_self_declared_tax_status_is_removed(flags, rows):
-    (account,) = [f["account_id"] for f in flags if f["case_id"] == "P6"]
-    assert "income_tax_payer_ever" not in _facts(rows, account)
-    assert rows[account]["notes"] == [
-        "income_tax_payer_ever: self_declared fact is 400 days old; "
-        "needs source bank_record or stronger and as_of within 365 days of the evaluation date."]
+def test_p6_ekyc_not_completed_is_the_only_false_in_the_book(flags, rows):
+    (flag,) = [f for f in flags if f["case_id"] == "P6"]
+    assert flag["expected_verdict"] == "not_eligible" and flag["expected_clause"] == P6_CLAUSE
+    not_done = [account for account, row in rows.items() if row["facts"][EKYC] is not True]
+    assert not_done == [flag["account_id"]]
+    assert _facts(rows, flag["account_id"])[EKYC] is False
 
 
 def test_p7_boundary_totals(flags, rows):
@@ -166,6 +194,7 @@ def test_no_account_outside_the_planted_cases_breaks_a_limit(flags, rows):
         assert facts["interest_rate_charged_pa"] <= RATE, account
         assert facts["group_total_sanctioned_inr"] <= GROUP_CAP, account
         assert facts["income_tax_payer_ever"] is False and row["notes"] == [], account
+        assert facts[EKYC] is True, account
         assert facts["drawing_power_inr"] <= facts["sanctioned_limit_inr"], account
         assert facts["outstanding_inr"] <= facts["drawing_power_inr"], account
 
@@ -173,4 +202,45 @@ def test_no_account_outside_the_planted_cases_breaks_a_limit(flags, rows):
 def test_bank_profile(files):
     profile = json.loads(files["bank_profile.json"])
     assert profile["capital_funds_inr"] * profile["group_exposure_limit_percent"] // 100 == GROUP_CAP
-    assert profile["evaluation_date"] == EVALUATION_DATE
+    assert profile["evaluation_date"] == EVALUATION_DATE == "2026-03-31"
+    assert profile["bank"] == "Synthetic Small Finance Bank (fictional)"
+
+
+def test_sanction_dates_fall_in_fy_2025_26(files):
+    dates = {row["sanction_date"] for row in csv.DictReader(io.StringIO(files["kcc_book.csv"]))}
+    assert "2025-04-01" <= min(dates) and max(dates) <= "2026-03-31" == EVALUATION_DATE
+
+
+def test_expected_clauses(flags):
+    per_farmer = "subvention claim capped at Rs 300000 per farmer across accounts (RBI-11 3(ii))"
+    expected = {
+        "P1": per_farmer, "P2": "RBI-11 2(iii)", "P3": "RBI-11 3(ii)",
+        "P4": "RBI-11 3(ii) covers one farmer with several accounts; circular is silent on different "
+              "farmers on one parcel — officer decides",
+        "P5": "RBI-11 2(i) table", "P6": P6_CLAUSE, "P7": per_farmer,
+        "P8": "pending: RBI-12 para 10 group limit 15% of capital funds — needs arithmetic",
+    }
+    assert {(f["case_id"], f["expected_clause"]) for f in flags} == set(expected.items())
+
+
+def _clean_shape(facts):
+    """The facts a clean account must have, whatever its amounts."""
+    return (facts["farmer_total_sanctioned_inr"] < CAP
+            and not (facts["farmer_product_count"] == 1 and facts["product"] == "KCC_ALLIED"
+                     and facts["farmer_total_sanctioned_inr"] > ALLIED_CAP)
+            and facts.get("parcel_top_sanction") is True and facts["parcel_borrower_count"] == 1
+            and facts["interest_rate_charged_pa"] <= RATE
+            and facts["group_total_sanctioned_inr"] <= GROUP_CAP
+            and facts.get("income_tax_payer_ever") is False and facts[EKYC] is True)
+
+
+def test_only_planted_rows_differ_from_clean(flags, rows):
+    """No unplanted account leaves the clean shape; every planted case does."""
+    planted = {f["account_id"] for f in flags}
+    breaking = {account for account, row in rows.items() if not _clean_shape(row["facts"])}
+    assert breaking <= planted
+    assert {f["case_id"] for f in flags if f["account_id"] in breaking} == {f"P{n}" for n in range(1, 9)}
+    # The one planted account that looks clean on its own is P3's higher sanction: what makes it
+    # planted is the second account on its parcel, which is in breaking.
+    (p3_top,) = [f["account_id"] for f in flags if f["case_id"] == "P3" and f["expected_verdict"] == "eligible"]
+    assert planted - breaking == {p3_top}

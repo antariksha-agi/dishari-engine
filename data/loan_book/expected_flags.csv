@@ -1,20 +1,20 @@
 case_id,account_id,expected_verdict,problem,expected_clause
-P1,KCC-104217,not_eligible,"One farmer, 3 accounts in 2 branches, total Rs 4,20,000",per-farmer cap of Rs 300000
-P1,KCC-104218,not_eligible,"One farmer, 3 accounts in 2 branches, total Rs 4,20,000",per-farmer cap of Rs 300000
-P1,KCC-209331,not_eligible,"One farmer, 3 accounts in 2 branches, total Rs 4,20,000",per-farmer cap of Rs 300000
-P2,KCC-311502,not_eligible,"Allied-only farmer, total Rs 2,40,000",allied-only sub-limit of Rs 200000
-P3,KCC-402288,eligible,Two accounts on one land parcel; this is the higher sanction,
-P3,KCC-402289,not_eligible,Two accounts on one land parcel; this is the lower sanction,one benefit per land parcel
-P4,KCC-517740,insufficient_data,One land parcel under two different person_keys,possible duplicate identity: send to review
-P4,KCC-603915,insufficient_data,One land parcel under two different person_keys,possible duplicate identity: send to review
-P5,KCC-625004,not_eligible,Interest charged 9.5% against 7.0%,interest rate of 7.0% per year
-P6,KCC-718346,insufficient_data,income_tax_payer_ever is self_declared and 400 days old,"needs source bank_record or stronger, as_of within 365 days"
-P7,KCC-803001,eligible,"Farmer total exactly Rs 3,00,000",
-P7,KCC-803002,not_eligible,"Farmer total Rs 3,00,001",per-farmer cap of Rs 300000
-P7,KCC-803003,not_eligible,"Farmer total Rs 3,00,001",per-farmer cap of Rs 300000
-P8,KCC-910001,not_eligible,"Borrower group total Rs 16,80,000",group exposure limit of Rs 1500000
-P8,KCC-910002,not_eligible,"Borrower group total Rs 16,80,000",group exposure limit of Rs 1500000
-P8,KCC-910003,not_eligible,"Borrower group total Rs 16,80,000",group exposure limit of Rs 1500000
-P8,KCC-910004,not_eligible,"Borrower group total Rs 16,80,000",group exposure limit of Rs 1500000
-P8,KCC-910005,not_eligible,"Borrower group total Rs 16,80,000",group exposure limit of Rs 1500000
-P8,KCC-910006,not_eligible,"Borrower group total Rs 16,80,000",group exposure limit of Rs 1500000
+P1,KCC-104217,not_eligible,"One farmer, 3 accounts in 2 branches, total Rs 4,20,000",subvention claim capped at Rs 300000 per farmer across accounts (RBI-11 3(ii))
+P1,KCC-104218,not_eligible,"One farmer, 3 accounts in 2 branches, total Rs 4,20,000",subvention claim capped at Rs 300000 per farmer across accounts (RBI-11 3(ii))
+P1,KCC-209331,not_eligible,"One farmer, 3 accounts in 2 branches, total Rs 4,20,000",subvention claim capped at Rs 300000 per farmer across accounts (RBI-11 3(ii))
+P2,KCC-311502,not_eligible,"Allied-only farmer, total Rs 2,40,000",RBI-11 2(iii)
+P3,KCC-402288,eligible,Two accounts on one land parcel; this is the higher sanction,RBI-11 3(ii)
+P3,KCC-402289,not_eligible,Two accounts on one land parcel; this is the lower sanction,RBI-11 3(ii)
+P4,KCC-517740,insufficient_data,One land parcel under two different person_keys,RBI-11 3(ii) covers one farmer with several accounts; circular is silent on different farmers on one parcel — officer decides
+P4,KCC-603915,insufficient_data,One land parcel under two different person_keys,RBI-11 3(ii) covers one farmer with several accounts; circular is silent on different farmers on one parcel — officer decides
+P5,KCC-625004,not_eligible,Interest charged 9.5% against 7.0%,RBI-11 2(i) table
+P6,KCC-718346,not_eligible,Aadhaar e-KYC not completed,"RBI-11 3(i) ""Aadhaar seeding and authentication are mandatory for availing benefits under the scheme."""
+P7,KCC-803001,eligible,"Farmer total exactly Rs 3,00,000",subvention claim capped at Rs 300000 per farmer across accounts (RBI-11 3(ii))
+P7,KCC-803002,not_eligible,"Farmer total Rs 3,00,001",subvention claim capped at Rs 300000 per farmer across accounts (RBI-11 3(ii))
+P7,KCC-803003,not_eligible,"Farmer total Rs 3,00,001",subvention claim capped at Rs 300000 per farmer across accounts (RBI-11 3(ii))
+P8,KCC-910001,not_eligible,"Borrower group total Rs 16,80,000",pending: RBI-12 para 10 group limit 15% of capital funds — needs arithmetic
+P8,KCC-910002,not_eligible,"Borrower group total Rs 16,80,000",pending: RBI-12 para 10 group limit 15% of capital funds — needs arithmetic
+P8,KCC-910003,not_eligible,"Borrower group total Rs 16,80,000",pending: RBI-12 para 10 group limit 15% of capital funds — needs arithmetic
+P8,KCC-910004,not_eligible,"Borrower group total Rs 16,80,000",pending: RBI-12 para 10 group limit 15% of capital funds — needs arithmetic
+P8,KCC-910005,not_eligible,"Borrower group total Rs 16,80,000",pending: RBI-12 para 10 group limit 15% of capital funds — needs arithmetic
+P8,KCC-910006,not_eligible,"Borrower group total Rs 16,80,000",pending: RBI-12 para 10 group limit 15% of capital funds — needs arithmetic
