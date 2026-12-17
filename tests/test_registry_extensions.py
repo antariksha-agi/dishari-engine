@@ -9,7 +9,7 @@ from urllib.parse import quote
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import ADMIN_HEADERS
+from conftest import ADMIN_HEADERS, OFFICER_KEYS, officer_headers
 from dishari import api, db, registry
 from dishari.compilation import CompilationAdapters
 from test_db import scheme_record, store
@@ -23,7 +23,7 @@ PROPOSAL = {
     "name": FIELD, "type": "integer", "unit": "count", "classification": "not_suggestible",
     "label": "Fishing boats owned", "definition": "Registered fishing boats the applicant owns.",
     "source_sentence": "The applicant must own at least one registered fishing boat.",
-    "doc_id": "fis-01", "proposed_by": "Analyst R. Das",
+    "doc_id": "fis-01", "proposed_by": "Officer R. Das",  # a configured officer: proposals use his key
 }
 ELIGIBLE = {**BASE_FACTS, "annual_family_income": 200000}
 BASE = json.loads((Path(__file__).resolve().parents[1] / "contracts/registry.json").read_text(encoding="utf-8"))
@@ -54,11 +54,19 @@ def client(database):
 
 
 def propose(client, **changes):
-    return client.post("/registry/proposals", json={**PROPOSAL, **changes}, headers=ADMIN_HEADERS)
+    return client.post("/registry/proposals", json={**PROPOSAL, **changes},
+                       headers=officer_headers(PROPOSAL["proposed_by"]))
 
 
 def approve(client, seq, reviewer="Officer A. Sen"):
-    return client.post(f"/registry/proposals/{seq}/approve", json={"reviewer": reviewer}, headers=ADMIN_HEADERS)
+    """The reviewer's own officer key; the body names the same officer."""
+    return client.post(f"/registry/proposals/{seq}/approve", json={"reviewer": reviewer},
+                       headers=officer_headers(reviewer))
+
+
+def reject(client, seq, reason, reviewer="Another Officer"):
+    return client.post(f"/registry/proposals/{seq}/reject", json={"reason": reason},
+                       headers=officer_headers(reviewer))
 
 
 def add_field(client, **changes):
@@ -152,7 +160,8 @@ def test_unacceptable_proposals_are_422(client, changes, message):
 @pytest.mark.parametrize("extra", [{"computed_by": "book_prepass"}, {"derived_from": "dob"},
                                    {"allowed_values": ["a"]}, {"min_source": "bank_record"}])
 def test_computed_derived_or_other_metadata_is_refused(client, extra):
-    response = client.post("/registry/proposals", json={**PROPOSAL, **extra}, headers=ADMIN_HEADERS)
+    response = client.post("/registry/proposals", json={**PROPOSAL, **extra},
+                           headers=officer_headers(PROPOSAL["proposed_by"]))
     assert response.status_code == 422
     assert client.get("/registry/proposals").json() == []
 
@@ -185,24 +194,127 @@ def test_an_approved_field_cannot_be_changed_or_proposed_again(client, database)
 def test_pending_duplicates_decisions_and_admin_key(client):
     assert propose(client).status_code == 201
     assert propose(client).json() == {"error": f"Field {FIELD} is already awaiting a decision."}
-    rejected = client.post("/registry/proposals/1/reject", headers=ADMIN_HEADERS,
-                           json={"reviewer": "Officer B", "reason": "Use a boolean instead."})
+    rejected = reject(client, 1, "Use a boolean instead.")
     assert (rejected.status_code, rejected.json()["status"], rejected.json()["reason"]) == (
         200, "rejected", "Use a boolean instead.")
-    for decide in (lambda: approve(client, 1), lambda: client.post(
-            "/registry/proposals/1/reject", headers=ADMIN_HEADERS, json={"reviewer": "B", "reason": "again"})):
+    assert rejected.json()["decided_by"] == "Another Officer"  # from the key
+    for decide in (lambda: approve(client, 1), lambda: reject(client, 1, "again", reviewer="Officer R. Das")):
         assert decide().json() == {"error": "Registry extension proposal already has a decision."}
     assert client.get("/registry").json()["version"] == "3"
     assert propose(client).status_code == 201  # a rejected name may be proposed again
     assert approve(client, 2).status_code == 200
     assert approve(client, 2).status_code == 409
     assert approve(client, 99).status_code == 404
-    assert client.post("/registry/proposals/2/reject", headers=ADMIN_HEADERS,
-                       json={"reviewer": "B"}).status_code == 422
+    assert client.post("/registry/proposals/2/reject", headers=officer_headers("Officer R. Das"),
+                       json={}).status_code == 422  # a reason is required
     for path, body in (("/registry/proposals", PROPOSAL), ("/registry/proposals/1/approve", {"reviewer": "x"}),
                        ("/registry/proposals/1/reject", {"reviewer": "x", "reason": "y"})):
         assert client.post(path, json=body).status_code == 401
     assert client.get("/registry/proposals").status_code == 200  # reading needs no key
+
+
+# --- registry decisions: the officer comes from the key ---------------------------------------------
+
+FORBIDDEN = {"error": "The admin key cannot author, approve or reject. Use an officer key."}
+MISMATCH = {"error": "The name in the request does not match the officer key."}
+
+
+def test_reviewer_is_taken_from_the_officer_key(client, database):
+    assert propose(client).status_code == 201
+    approved = client.post("/registry/proposals/1/approve", json={}, headers=officer_headers("Another Officer"))
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["decided_by"] == "Another Officer"
+    assert [(row["status"], row["decided_by"]) for row in database.list_extensions()] == [("approved", "Another Officer")]
+
+
+def test_admin_key_cannot_decide_a_registry_field(client, database):
+    assert propose(client).status_code == 201  # proposing still takes the admin key
+    for path, body in (("approve", {}), ("approve", {"reviewer": "Officer A. Sen"}), ("reject", {"reason": "No."})):
+        response = client.post(f"/registry/proposals/1/{path}", json=body, headers=ADMIN_HEADERS)
+        assert (response.status_code, response.json()) == (403, FORBIDDEN)
+    assert [row["status"] for row in database.list_extensions()] == ["proposed"]
+    assert client.get("/registry").json()["version"] == "3"
+
+
+def test_body_reviewer_must_match_the_key(client, database):
+    assert propose(client).status_code == 201
+    sen = officer_headers("Officer A. Sen")
+    for path, body in (("approve", {"reviewer": "Officer R. Das"}),
+                       ("reject", {"reviewer": "Somebody Else", "reason": "No."})):
+        response = client.post(f"/registry/proposals/1/{path}", json=body, headers=sen)
+        assert (response.status_code, response.json()) == (422, MISMATCH)
+    assert [row["status"] for row in database.list_extensions()] == ["proposed"]  # nothing recorded
+    same = client.post("/registry/proposals/1/approve", json={"reviewer": " officer a.  SEN"}, headers=sen)
+    assert same.status_code == 200 and same.json()["decided_by"] == "Officer A. Sen"  # stored as the key's name
+
+
+def test_registry_decisions_fail_closed_without_officer_keys(client, database, monkeypatch):
+    assert propose(client).status_code == 201
+    monkeypatch.delenv("DISHARI_OFFICER_KEYS")
+    for headers in (ADMIN_HEADERS, {"X-Admin-Key": OFFICER_KEYS["Officer A. Sen"]}):
+        for path, body in (("approve", {}), ("reject", {"reason": "No."})):
+            response = client.post(f"/registry/proposals/1/{path}", json=body, headers=headers)
+            assert (response.status_code, response.json()) == (503, {"error": "Officer review is disabled."})
+    assert [row["status"] for row in database.list_extensions()] == ["proposed"]
+
+
+# --- proposals: proposer from the key, no self-approval ---------------------------------------------
+
+SELF_APPROVAL = {"error": "The proposer of a registry field cannot approve it."}
+BODY = {key: value for key, value in PROPOSAL.items() if key != "proposed_by"}
+
+
+def test_proposer_is_taken_from_the_key(client, database):
+    by_officer = client.post("/registry/proposals", json=BODY, headers=officer_headers("Officer A. Sen"))
+    assert by_officer.status_code == 201, by_officer.text
+    assert by_officer.json()["proposed_by"] == "Officer A. Sen"
+    assert reject(client, 1, "Duplicate.").status_code == 200
+    by_admin = client.post("/registry/proposals", json=BODY, headers=ADMIN_HEADERS)
+    assert by_admin.status_code == 201 and by_admin.json()["proposed_by"] == "admin"
+    assert client.post("/registry/proposals", json={**BODY, "name": "other_field", "proposed_by": " ADMIN "},
+                       headers=ADMIN_HEADERS).json()["proposed_by"] == "admin"
+    assert approve(client, by_admin.json()["seq"]).status_code == 200  # any officer may approve an admin proposal
+    assert [row["proposed_by"] for row in database.list_extensions()] == ["Officer A. Sen", "admin", "admin"]
+
+
+@pytest.mark.parametrize(("headers", "claimed"), [
+    (officer_headers("Officer R. Das"), "Officer A. Sen"),
+    (officer_headers("Officer R. Das"), "admin"),
+    (ADMIN_HEADERS, "Officer R. Das"),
+])
+def test_body_proposer_must_match_the_key(client, database, headers, claimed):
+    response = client.post("/registry/proposals", json={**BODY, "proposed_by": claimed}, headers=headers)
+    assert (response.status_code, response.json()) == (
+        422, {"error": "The name in the request does not match the officer key."})
+    assert database.list_extensions() == []
+
+
+def test_proposer_cannot_approve_own_field(client, database, monkeypatch):
+    keys = {**OFFICER_KEYS, "officer  r. DAS": "test-officer-key-das-second-not-a-secret"}
+    monkeypatch.setenv("DISHARI_OFFICER_KEYS", json.dumps(keys))
+    assert propose(client).json()["proposed_by"] == "Officer R. Das"
+    for headers in (officer_headers("Officer R. Das"), {"X-Admin-Key": keys["officer  r. DAS"]}):  # either key
+        refused = client.post("/registry/proposals/1/approve", json={}, headers=headers)
+        assert (refused.status_code, refused.json()) == (409, SELF_APPROVAL)
+    assert [row["status"] for row in database.list_extensions()] == ["proposed"]  # nothing recorded
+    assert client.get("/registry").json()["version"] == "3"
+    approved = approve(client, 1)  # Officer A. Sen
+    assert approved.status_code == 200 and approved.json()["decided_by"] == "Officer A. Sen"
+
+
+def test_proposer_may_withdraw_own_field_by_rejecting_it(client):
+    assert propose(client).status_code == 201
+    rejected = reject(client, 1, "Withdrawn.", reviewer="Officer R. Das")
+    assert rejected.status_code == 200 and rejected.json()["decided_by"] == "Officer R. Das"
+
+
+def test_an_officer_named_admin_makes_the_officer_keys_invalid(client, monkeypatch):
+    """"admin" records the admin key, so an officer may not share it: review fails closed."""
+    monkeypatch.setenv("DISHARI_OFFICER_KEYS", json.dumps({**OFFICER_KEYS, " Admin": "test-officer-key-admin-x"}))
+    assert propose(client).status_code == 401  # officer keys are ignored on non-review routes
+    assert client.post("/registry/proposals", json=BODY, headers=ADMIN_HEADERS).status_code == 201
+    response = client.post("/registry/proposals/1/approve", json={}, headers=officer_headers("Officer A. Sen"))
+    assert (response.status_code, response.json()) == (503, {"error": "Officer review is disabled."})
 
 
 # --- pinning: old rules and old decisions never move ---------------------------------------------
@@ -295,7 +407,7 @@ def test_mapping_suggests_and_templates_accept_an_approved_field(client):
     template = {"name": "boats", "source_system": "core", "version": 1, "required_fields": [FIELD], "files": [{
         "role": "primary", "columns": {"ACCT_NO": "account_id", "FISHING_BOAT_COUNT": FIELD},
         "transforms": {FIELD: {"number_format": "plain"}}}]}
-    body = {"template": template, "created_by": "Officer A", "confirmed_columns": ["ACCT_NO", "FISHING_BOAT_COUNT"]}
+    body = {"template": template, "confirmed_columns": ["ACCT_NO", "FISHING_BOAT_COUNT"]}
 
     def suggested():
         response = client.post("/mappings/suggest", content=export, headers={"Content-Type": "text/csv"})
@@ -356,7 +468,7 @@ def save_template(client, name, columns, transforms=None):
         "role": "primary", "columns": columns,
         "transforms": {"annual_family_income": {"number_format": "plain"}, **(transforms or {})}}]}
     response = client.post("/mappings", headers=ADMIN_HEADERS, json={
-        "template": template, "created_by": "Officer A", "confirmed_columns": list(columns)})
+        "template": template, "confirmed_columns": list(columns)})
     assert response.status_code == 201, response.text
 
 
@@ -393,7 +505,7 @@ def test_without_approval_the_field_is_unknown_to_readiness_and_templates(client
     template = {"name": "t", "source_system": "core", "version": 1, "required_fields": [], "files": [{
         "role": "primary", "columns": {"AC": "account_id", "SRC": f"{FIELD}__source"}}]}
     saved = client.post("/mappings", headers=ADMIN_HEADERS,
-                        json={"template": template, "created_by": "A", "confirmed_columns": ["AC", "SRC"]})
+                        json={"template": template, "confirmed_columns": ["AC", "SRC"]})
     assert saved.status_code == 422
 
 
@@ -449,14 +561,18 @@ def test_compiler_prompt_lists_approved_extensions_only(database, monkeypatch):
     prompt = sent[0][0]["content"]
     line = (f"- {FIELD}: integer, count; Fishing boats owned: Registered fishing boats the applicant owns.")
     assert line in prompt.splitlines()
-    assert prompt.startswith(compiler.SYSTEM_PROMPT.split(compiler._EXTENSION_ANCHOR)[0])
+    assert prompt.startswith(compiler.PROMPT_HEAD) and prompt.endswith(compiler.PROMPT_TAIL)
+    assert prompt == compiler.system_prompt(effective)
     assert "rejected_boat_field" not in prompt and "pending_boat_field" not in prompt
     assert envelope["fact_schema_version"] == "3.1" and envelope["rule"]["field"] == FIELD
 
     sent.clear()
     adapters.compile_text("Some approved text.", "fis-01")  # outside /compile: registry.json only
-    assert sent[0][0]["content"] == compiler.SYSTEM_PROMPT and FIELD not in sent[0][0]["content"]
-    assert compiler.system_prompt(registry.load()) == compiler.SYSTEM_PROMPT
+    # No approved extension: the prompt is the one generated from registry.json, byte for byte.
+    base_prompt = compiler.system_prompt(registry.load())
+    assert sent[0][0]["content"] == base_prompt and FIELD not in base_prompt
+    assert compiler.system_prompt() == base_prompt
+    assert base_prompt == compiler.PROMPT_HEAD + compiler.registry_section(registry.load()) + compiler.PROMPT_TAIL
 
 
 def test_dmn_export_uses_the_rule_registry_snapshot(client):

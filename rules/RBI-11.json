@@ -1,0 +1,32 @@
+{
+  "scheme_id": "rbi-11",
+  "version": 1,
+  "source_hash": "sha256:99435d538486b47a799de6b562d7a803d7ca68ddf6a14792712cc18a179d20de",
+  "fact_schema_version": "3",
+  "compiled_with": {
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "p5"
+  },
+  "reference_date": null,
+  "valid_from": null,
+  "valid_to": null,
+  "conversions": [],
+  "rule": {
+    "all": [
+      {
+        "field": "occupation",
+        "op": "eq",
+        "value": "agriculture",
+        "source": "(i) Mandatory Aadhaar Authentication: Aadhaar seeding and authentication are mandatory for availing benefits under the scheme. All lending institutions must ensure that e-KYC is completed for every farmer to enable seamless access to scheme benefits."
+      },
+      {
+        "needs_human_review": "Aadhaar authentication is required for eligibility but there is no corresponding registry field",
+        "source": "(i) Mandatory Aadhaar Authentication: Aadhaar seeding and authentication are mandatory for availing benefits under the scheme. All lending institutions must ensure that e-KYC is completed for every farmer to enable seamless access to scheme benefits."
+      },
+      {
+        "needs_human_review": "Benefit is limited to loans given by rural and semi‑urban branches only, but the registry only has area_type with values rural/urban",
+        "source": "(i) In order to provide short term crop loans ... to farmers through KCC at concessional interest rate during the year 2025-26, it has been decided to provide interest subvention to lending institutions viz. Public Sector Banks (PSBs) and Private Sector Banks (in respect of loans given by their rural and semi-urban branches only), Small Finance Banks (SFBs) and computerized Primary Agriculture Cooperative Societies (PACS) ..."
+      }
+    ]
+  }
+}

@@ -6,7 +6,7 @@ from urllib.parse import quote
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import ADMIN_HEADERS, TEST_ADMIN_KEY
+from conftest import ADMIN_HEADERS, OFFICER_KEYS, TEST_ADMIN_KEY, officer_headers
 from dishari import api, db
 from test_api_integration import (  # Synthetic fake compiler, verifier and source index; no network.
     BASE_FACTS, DATE, NAME, SCHEME, SOURCE, TEST_SALT, compile_approved, synthetic_adapters,
@@ -15,6 +15,8 @@ from test_api_integration import (  # Synthetic fake compiler, verifier and sour
 WRONG_KEY = "wrong-admin-key-private-marker"
 UNAUTHORIZED = {"error": "Admin key is missing or invalid."}
 DISABLED = {"error": "Admin actions are disabled."}
+REVIEW_DISABLED = {"error": "Officer review is disabled."}
+OFFICER = "Officer A. Sen"
 COMPILE = {"name": NAME, "source_text": SOURCE, "scheme_id": SCHEME}
 ADMIN_CALLS = [
     ("/compile", COMPILE),
@@ -41,6 +43,7 @@ def assert_no_key_in(response):
     exposed = response.text + "".join(f"{name}:{value}" for name, value in response.headers.items())
     assert TEST_ADMIN_KEY not in exposed
     assert WRONG_KEY not in exposed
+    assert not any(key in exposed for key in OFFICER_KEYS.values())
 
 
 # --- admin key ---------------------------------------------------------------------------------
@@ -62,22 +65,48 @@ def test_key_is_checked_before_the_body(client, path, body):
     assert (response.status_code, response.json()) == (401, UNAUTHORIZED)
 
 
-@pytest.mark.parametrize("configured", [None, "", "   "])
-@pytest.mark.parametrize(("path", "body"), ADMIN_CALLS)
-def test_no_configured_key_disables_admin_actions(client, database, monkeypatch, configured, path, body):
+def _unset(monkeypatch, name, configured):
     if configured is None:
-        monkeypatch.delenv("DISHARI_ADMIN_KEY")
+        monkeypatch.delenv(name)
     else:
-        monkeypatch.setenv("DISHARI_ADMIN_KEY", configured)
-    for headers in ({}, ADMIN_HEADERS, {"X-Admin-Key": configured or ""}):
-        response = client.post(path, json=body, headers=headers)
+        monkeypatch.setenv(name, configured)
+
+
+@pytest.mark.parametrize("configured", [None, "", "   "])
+def test_no_configured_key_disables_admin_actions(client, database, monkeypatch, configured):
+    """Neither the admin key nor any officer key configured: non-review admin routes are 503."""
+    _unset(monkeypatch, "DISHARI_ADMIN_KEY", configured)
+    _unset(monkeypatch, "DISHARI_OFFICER_KEYS", configured)
+    for headers in ({}, ADMIN_HEADERS, officer_headers(OFFICER), {"X-Admin-Key": configured or ""}):
+        response = client.post("/compile", json=COMPILE, headers=headers)
         assert (response.status_code, response.json()) == (503, DISABLED)
         assert_no_key_in(response)
     assert database.list_schemes() == []
 
 
+@pytest.mark.parametrize("configured", [None, "", "   ", "not json", "[]", "{}", '{"Officer A. Sen": ""}',
+                                        '{"Officer A. Sen": "k", "Officer R. Das": "k"}',
+                                        '{"Officer A. Sen": 7}'])
+@pytest.mark.parametrize(("path", "body"), ADMIN_CALLS[1:])
+def test_unset_or_invalid_officer_keys_disable_review_routes(client, database, monkeypatch, configured, path, body):
+    """Fail closed: review routes need a valid DISHARI_OFFICER_KEYS, whatever key is sent."""
+    _unset(monkeypatch, "DISHARI_OFFICER_KEYS", configured)
+    for headers in ({}, ADMIN_HEADERS, officer_headers(OFFICER), {"X-Admin-Key": "k"}):
+        response = client.post(path, json=body, headers=headers)
+        assert (response.status_code, response.json()) == (503, REVIEW_DISABLED)
+        assert_no_key_in(response)
+    assert client.post("/compile", json=COMPILE, headers=ADMIN_HEADERS).status_code == 200  # admin key still works
+
+
+def test_an_officer_key_equal_to_the_admin_key_is_ambiguous_and_disables_review(client, monkeypatch):
+    monkeypatch.setenv("DISHARI_OFFICER_KEYS", f'{{"Officer A. Sen": "{TEST_ADMIN_KEY}"}}')
+    response = client.post(f"/schemes/{SCHEME}/1/approve", json={}, headers=ADMIN_HEADERS)
+    assert (response.status_code, response.json()) == (503, REVIEW_DISABLED)
+
+
 def test_production_factory_without_key_fails_closed(tmp_path, monkeypatch):
     monkeypatch.delenv("DISHARI_ADMIN_KEY")
+    monkeypatch.delenv("DISHARI_OFFICER_KEYS")
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{quote((tmp_path / 'p.sqlite3').as_posix(), safe='/:')}")
     with TestClient(api.create_production_app()) as client:
         response = client.post("/compile", json=COMPILE, headers=ADMIN_HEADERS)
@@ -92,8 +121,9 @@ def test_right_key_compiles_approves_and_rejects(client):
     assert client.post("/evaluate", json=EVALUATE).json()["verdict"] == "eligible"
 
     assert client.post("/compile", json=COMPILE, headers=ADMIN_HEADERS).status_code == 200
-    rejected = client.post(f"/schemes/{SCHEME}/2/reject", headers=ADMIN_HEADERS,
-                           json={"reviewer": "Officer A. Sen", "reason": "Wrong limit."})
+    rejected = client.post(f"/schemes/{SCHEME}/2/reject", headers=officer_headers(OFFICER),
+                           json={"reason": "Wrong limit."})
+    assert rejected.json()["reviewer"] == OFFICER
     assert (rejected.status_code, rejected.json()["decision"]) == (200, "rejected")
     for response in (compiled, rejected):
         assert_no_key_in(response)
@@ -123,6 +153,7 @@ def test_read_only_and_analysis_routes_need_no_key(client):
 def test_read_only_routes_work_with_no_key_configured(client, monkeypatch):
     compile_approved(client)
     monkeypatch.delenv("DISHARI_ADMIN_KEY")
+    monkeypatch.delenv("DISHARI_OFFICER_KEYS")
     assert client.get("/schemes").status_code == 200
     assert client.post("/evaluate", json=EVALUATE).json()["verdict"] == "eligible"
 
@@ -131,12 +162,16 @@ def test_key_is_never_logged_or_published(client, caplog):
     caplog.set_level(logging.DEBUG)
     client.post("/compile", json=COMPILE, headers={"X-Admin-Key": WRONG_KEY})
     client.post("/compile", json=COMPILE, headers=ADMIN_HEADERS)
+    client.post(f"/schemes/{SCHEME}/1/approve", json={}, headers=officer_headers(OFFICER))
+    client.post(f"/schemes/{SCHEME}/1/approve", json={}, headers=ADMIN_HEADERS)
     assert TEST_ADMIN_KEY not in caplog.text and WRONG_KEY not in caplog.text
+    assert not any(key in caplog.text for key in OFFICER_KEYS.values())
     openapi = client.get("/openapi.json")
     assert_no_key_in(openapi)
     assert openapi.json()["components"]["securitySchemes"]["AdminKey"] == {
         "type": "apiKey", "in": "header", "name": "X-Admin-Key",
-        "description": "Officer and compile actions only. Read-only and analysis routes need no key.",
+        "description": "The admin key or an officer's own key (DISHARI_OFFICER_KEYS). Authoring, approving and "
+                       "rejecting scheme revisions need an officer key. Read-only and analysis routes need no key.",
     }
 
 

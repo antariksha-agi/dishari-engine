@@ -12,10 +12,25 @@
     },
     "fact_schema_version": {"const": "3"},
     "compiled_with": {
-      "type": "object",
-      "properties": {"model": {"$ref": "#/$defs/text"}, "prompt_version": {"$ref": "#/$defs/text"}},
-      "required": ["model", "prompt_version"],
-      "additionalProperties": false
+      "description": "Who produced the rule: a model, or a named officer (method officer), optionally starting from an earlier revision.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {"model": {"$ref": "#/$defs/text"}, "prompt_version": {"$ref": "#/$defs/text"}},
+          "required": ["model", "prompt_version"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "author": {"type": "string", "pattern": "\\S"},
+            "method": {"const": "officer"},
+            "based_on_version": {"type": "integer", "minimum": 1}
+          },
+          "required": ["author", "method"],
+          "additionalProperties": false
+        }
+      ]
     },
     "reference_date": {"$ref": "#/$defs/nullableDate"},
     "valid_from": {"$ref": "#/$defs/nullableDate"},

@@ -11,7 +11,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from .db import Database
+from .db import Database, RuleNotExecutableError, check_executable
 from .evaluate import parse_evaluation_date
 from .registry import using as using_registry
 
@@ -143,11 +143,8 @@ def _verification_result(output: object) -> dict:
     return deepcopy(output)
 
 
-async def prepare_compilation(
-    database: Database, adapters: CompilationAdapters, *, name: str, source_text: str, scheme_id: str | None,
-) -> dict:
-    """Check trusted provenance, compile and verify. Do not write any database records."""
-    identifier = _scheme_id(name) if scheme_id is None else scheme_id
+async def _approved_source(adapters: CompilationAdapters, identifier: str) -> ApprovedSource:
+    """The trusted source-index entry for identifier; 409 unless it is approved for compilation."""
     source = await _call(adapters.lookup_source, identifier, failure="Source approval could not be checked.")
     if source is None:
         raise CompilationError(409, "Source is not approved for compilation.")
@@ -160,6 +157,15 @@ async def prepare_compilation(
         raise CompilationError(502, "Approved source metadata is invalid.")
     if source.use != "compile_now":
         raise CompilationError(409, "Source is not approved for compilation.")
+    return source
+
+
+async def prepare_compilation(
+    database: Database, adapters: CompilationAdapters, *, name: str, source_text: str, scheme_id: str | None,
+) -> dict:
+    """Check trusted provenance, compile and verify. Do not write any database records."""
+    identifier = _scheme_id(name) if scheme_id is None else scheme_id
+    source = await _approved_source(adapters, identifier)
     if hashlib.sha256(source_text.encode("utf-8")).hexdigest() != source.text_sha256:
         raise CompilationError(409, "Submitted source does not match the approved source.")
 
@@ -185,4 +191,89 @@ async def prepare_compilation(
         "source_hash": source_hash, "envelope": envelope, "verification": verification,
         "status": verification["status"], "channel": source.channel,
         "compiled_at": datetime.now(UTC).isoformat(), "source_use": source.use,
+    }
+
+
+# ---- officer-authored revisions (maker-checker) ----------------------------------------------
+# Keys an officer may send. Identity and provenance keys (version, source_hash,
+# fact_schema_version, compiled_with) are stamped by the server, so an envelope fetched from
+# GET /schemes/{id} can be edited and posted back as it is; scheme_id, if sent, must match.
+_OFFICER_CONTENT_KEYS = frozenset({"rule", "reference_date", "valid_from", "valid_to", "conversions"})
+
+
+def _officer_envelope(envelope: object, identifier: str) -> dict:
+    invalid = "Officer revision envelope is invalid."
+    if type(envelope) is not dict or not envelope.keys() <= _ENVELOPE_KEYS or not isinstance(envelope.get("rule"), dict):
+        raise CompilationError(422, invalid)
+    if "scheme_id" in envelope and envelope["scheme_id"] != identifier:
+        raise CompilationError(422, "Officer revision envelope names a different scheme.")
+    content = {key: envelope.get(key) for key in _OFFICER_CONTENT_KEYS}
+    if content["conversions"] is None:
+        content["conversions"] = []
+    if not isinstance(content["conversions"], list):
+        raise CompilationError(422, invalid)
+    for field in ("reference_date", "valid_from", "valid_to"):
+        if content[field] is not None:
+            try:
+                parse_evaluation_date(content[field])
+            except (TypeError, ValueError):
+                raise CompilationError(422, invalid) from None
+    _json_fingerprint(content, invalid)
+    return deepcopy(content)
+
+
+async def prepare_officer_revision(
+    database: Database, adapters: CompilationAdapters, *, scheme_id: str, envelope: object, author: str,
+    based_on_version: int | None = None,
+) -> dict:
+    """Stamp an officer-written rule as the next revision of a stored scheme and verify it.
+
+    The source is the scheme's latest stored text, which must still be approved (compile_now) with
+    the same digest. The verifier is the compile verifier (adapters.verifier), inside the same
+    effective registry, so status is decided exactly as for a compiled rule. Writes nothing.
+    """
+    latest = await asyncio.to_thread(database.get_scheme, scheme_id)
+    if latest is None:
+        raise CompilationError(404, "Scheme not found.")
+    if based_on_version is not None and (
+        await asyncio.to_thread(database.get_scheme, scheme_id, based_on_version)) is None:
+        raise CompilationError(404, "Base revision not found.")
+    content = _officer_envelope(envelope, scheme_id)
+
+    source_text = latest["source_text"]
+    source = await _approved_source(adapters, scheme_id)
+    source_hash = f"sha256:{source.normalized_sha256}"
+    if (hashlib.sha256(source_text.encode("utf-8")).hexdigest() != source.text_sha256
+            or latest["source_hash"] != source_hash):
+        raise CompilationError(409, "Stored source no longer matches the approved source.")
+
+    effective = await asyncio.to_thread(database.effective_registry)
+    compiled_with = {"author": author, "method": "officer"}
+    if based_on_version is not None:
+        compiled_with["based_on_version"] = based_on_version
+    stamped = {
+        "scheme_id": scheme_id, "version": latest["version"] + 1, "source_hash": source_hash,
+        "fact_schema_version": effective["version"], "compiled_with": compiled_with, **content,
+    }
+    with using_registry(effective):
+        verifier_input = deepcopy(stamped)
+        output = await _call(adapters.verifier, verifier_input, source_text, failure="Scheme verifier failed.")
+    if _json_fingerprint(verifier_input, "Scheme verifier changed the rule envelope.") != _json_fingerprint(
+        stamped, "Officer revision envelope is invalid.",
+    ):
+        raise CompilationError(502, "Scheme verifier changed the rule envelope.")
+    verification = _verification_result(output)
+    compiled_at = datetime.now(UTC).isoformat()
+    if verification["status"] == "live":
+        # Verified but not runnable is the officer's input to fix (422), not an upstream failure (502).
+        try:
+            check_executable(stamped, effective, datetime.fromisoformat(compiled_at).date().isoformat())
+        except RuleNotExecutableError as exc:
+            raise CompilationError(422, f"Officer revision passed verification but cannot be evaluated: "
+                                        f"{exc.reason}") from None
+    return {
+        "scheme_id": scheme_id, "name": latest["name"], "version": stamped["version"], "source_text": source_text,
+        "source_hash": source_hash, "envelope": stamped, "verification": verification,
+        "status": verification["status"], "channel": source.channel,
+        "compiled_at": compiled_at, "source_use": source.use,
     }

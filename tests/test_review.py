@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dishari import api, db
-from conftest import ADMIN_HEADERS
+from conftest import ADMIN_HEADERS, OFFICER_KEYS, officer_headers
 from test_api_integration import (  # Synthetic fake compiler, verifier and source index; no network.
     BASE_FACTS, NAME, SCHEME, TEST_SALT, compile_scheme, evaluate_scheme, synthetic_adapters, synthetic_verifier,
 )
@@ -42,12 +42,17 @@ def quarantining_client(database):
 
 def approve(client, version=1, reviewer=OFFICER, scheme_id=SCHEME):
     return client.post(f"/schemes/{scheme_id}/{version}/approve", json={"reviewer": reviewer},
-                       headers=ADMIN_HEADERS)
+                       headers=_headers(reviewer))
 
 
 def reject(client, version=1, reviewer=OFFICER, reason="Income limit does not match the notification."):
     return client.post(f"/schemes/{SCHEME}/{version}/reject", json={"reviewer": reviewer, "reason": reason},
-                       headers=ADMIN_HEADERS)
+                       headers=_headers(reviewer))
+
+
+def _headers(reviewer):
+    """The named officer's own key; a name that is not a configured officer (validation tests) uses OFFICER's."""
+    return officer_headers(reviewer if reviewer in OFFICER_KEYS else OFFICER)
 
 
 def review_state(client):
@@ -61,7 +66,8 @@ def test_verified_rule_waits_for_officer_then_evaluates(client, database):
     assert client.get("/schemes").json() == [{**summary, "review_state": "awaiting_approval"}]
     assert review_state(client) == "awaiting_approval"
     # The synthetic verifier returns no advisories (the pre-v4 shape), so the queue shows none.
-    assert client.get("/review/queue").json() == [{**summary, "review_state": "awaiting_approval", "advisories": []}]
+    assert client.get("/review/queue").json() == [{**summary, "review_state": "awaiting_approval", "advisories": [],
+                                                         "method": "model", "author": None, "based_on_version": None}]
 
     refused = evaluate_scheme(client, ELIGIBLE)
     assert (refused.status_code, refused.json()) == (409, {"error": "Scheme is not live: awaiting officer approval."})
@@ -132,7 +138,7 @@ def test_second_decision_is_a_conflict_and_first_stands(client, first, second):
         ("approve", {"reviewer": ""}, "reviewer must be nonempty text."),
         ("approve", {"reviewer": "   "}, "reviewer must be nonempty text."),
         ("approve", {"reviewer": 7}, "reviewer must be nonempty text."),
-        ("approve", {}, "reviewer is required."),
+        ("reject", {}, "reason is required."),  # approve needs no body: the reviewer comes from the key
         ("reject", {"reviewer": "", "reason": "Wrong limit."}, "reviewer must be nonempty text."),
         ("reject", {"reviewer": OFFICER}, "reason is required."),
         ("reject", {"reviewer": OFFICER, "reason": "  "}, "reason must be nonempty text."),
@@ -141,7 +147,7 @@ def test_second_decision_is_a_conflict_and_first_stands(client, first, second):
 )
 def test_invalid_decisions_are_422_and_record_nothing(client, path, body, message):
     compile_scheme(client)
-    response = client.post(f"/schemes/{SCHEME}/1/{path}", json=body, headers=ADMIN_HEADERS)
+    response = client.post(f"/schemes/{SCHEME}/1/{path}", json=body, headers=officer_headers(OFFICER))
     assert (response.status_code, response.json()) == (422, {"error": message})
     assert review_state(client) == "awaiting_approval"
 

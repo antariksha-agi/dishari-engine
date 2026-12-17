@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager, suppress
 from datetime import date
 from pathlib import Path
 from time import monotonic
+from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, FastAPI, Path as PathParameter, Query, Request, Security
@@ -26,13 +27,13 @@ from .advisories import stored_advisories
 from .batch import BookError, parse_book, report_rows, to_csv
 from .clauses import CATALOGS, clause_diff, product_of
 from .compare import InvalidRowsError, compare, fields_used, flag_rows
-from .compilation import CompilationAdapters, CompilationError, prepare_compilation
+from .compilation import CompilationAdapters, CompilationError, prepare_compilation, prepare_officer_revision
 from .db import (
     Database, DatabaseConfigurationError, DatabaseDeadlineError, DatabaseError,
     DuplicateMappingTemplateError, DuplicateReviewError, DuplicateSchemeVersionError, EvaluationNotFoundError,
     FactsMismatchError, InvalidMappingTemplateError, InvalidRegistryExtensionError, InvalidReviewError,
     InvalidSchemeRecordError, RegistryChangedError, RegistryExtensionConflictError, RegistryExtensionNotFoundError,
-    SchemeNotApprovedError, SchemeNotFoundError, SchemeNotReviewableError,
+    SchemeNotApprovedError, SchemeNotFoundError, SchemeNotReviewableError, SelfApprovalError, authorship, same_person,
 )
 from .dmn import DmnExportRefused, to_dmn
 from .evaluate import (
@@ -192,19 +193,38 @@ def _nonempty_text(value: str) -> str:
     return value
 
 
-class ApproveRequest(BaseModel):
-    reviewer: StrictStr
+class OfficerRevisionRequest(BaseModel):
+    """A rule written or edited by a named officer. The envelope may be one fetched from
+    GET /schemes/{id} and edited: version, source_hash, fact_schema_version and compiled_with
+    are stamped by the server."""
+    envelope: dict[str, Any]
+    author: StrictStr | None = None  # optional: the author is the officer whose key was sent
+    based_on_version: StrictInt | None = Field(default=None, gt=0)
 
-    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"reviewer": "Officer A. Sen"}]})
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
+        "based_on_version": 1,
+        "envelope": {"rule": {"field": "age", "op": "between", "value": [18, 40],
+                              "source": "The minimum age of joining APY is 18 years and maximum age is 40 years."},
+                     "reference_date": None, "valid_from": None, "valid_to": None, "conversions": []},
+    }]})
 
-    _reviewer = field_validator("reviewer")(_nonempty_text)
+    _author = field_validator("author")(lambda value: value if value is None else _nonempty_text(value))
 
 
-class RejectRequest(ApproveRequest):
+class OfficerApproveRequest(BaseModel):
+    """The reviewer is the officer whose key was sent. reviewer, if given, must name the same officer."""
+    reviewer: StrictStr | None = None
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{}]})
+
+    _reviewer = field_validator("reviewer")(lambda value: value if value is None else _nonempty_text(value))
+
+
+class OfficerRejectRequest(OfficerApproveRequest):
     reason: StrictStr
 
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
-        "reviewer": "Officer A. Sen", "reason": "Income limit does not match the gazette notification.",
+        "reason": "Income limit does not match the gazette notification.",
     }]})
 
     _reason = field_validator("reason")(_nonempty_text)
@@ -220,15 +240,17 @@ class ExtensionProposalRequest(BaseModel):
     definition: StrictStr
     source_sentence: StrictStr
     doc_id: StrictStr
-    proposed_by: StrictStr
+    proposed_by: StrictStr | None = None  # optional: the proposer is whoever's key was sent
 
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
         "name": "fishing_boat_owner", "type": "boolean", "classification": "not_suggestible",
         "label": "Owns a registered fishing boat",
         "definition": "The applicant is the registered owner of a fishing boat.",
         "source_sentence": "The applicant must own a registered fishing boat.",
-        "doc_id": "fis-01", "proposed_by": "Analyst R. Das",
+        "doc_id": "fis-01",
     }]})
+
+    _proposed_by = field_validator("proposed_by")(lambda value: value if value is None else _nonempty_text(value))
 
 
 class ReplayRequest(BaseModel):
@@ -240,7 +262,7 @@ class ReplayRequest(BaseModel):
 
 class SaveMappingRequest(BaseModel):
     template: dict[str, Any]
-    created_by: StrictStr
+    created_by: StrictStr | None = None  # optional: the creator is whoever's key was sent
     # {role: [column, ...]}: confirmed per file. A flat list is accepted for a single-file template only.
     confirmed_columns: dict[StrictStr, list[StrictStr]] | list[StrictStr]
 
@@ -249,10 +271,10 @@ class SaveMappingRequest(BaseModel):
             "role": "primary", "columns": {"ACCT_NO": "account_id", "DOB": "dob", "CUST_NAME": None},
             "transforms": {"dob": {"date_format": "DD-MM-YYYY"}}, "value_maps": {}}],
             "required_fields": ["account_id"]},
-        "created_by": "Officer A. Sen", "confirmed_columns": {"primary": ["ACCT_NO", "DOB", "CUST_NAME"]},
+        "confirmed_columns": {"primary": ["ACCT_NO", "DOB", "CUST_NAME"]},
     }]})
 
-    _created_by = field_validator("created_by")(_nonempty_text)
+    _created_by = field_validator("created_by")(lambda value: value if value is None else _nonempty_text(value))
 
 
 class ProofBreak(BaseModel):
@@ -304,14 +326,21 @@ class SchemeSummary(BaseModel):
     review_state: ReviewState
 
 
-class SchemeDetails(CompilationResponse):
+class Authorship(BaseModel):
+    """Who produced the revision: a model, or a named officer (optionally starting from an earlier revision)."""
+    method: Literal["model", "officer"] = "model"
+    author: str | None = None
+    based_on_version: int | None = None
+
+
+class SchemeDetails(CompilationResponse, Authorship):
     source_text: str
     version: int
     review_state: ReviewState
     advisories: list[dict[str, Any]] = []
 
 
-class ReviewQueueItem(SchemeSummary):
+class ReviewQueueItem(SchemeSummary, Authorship):
     """A revision awaiting approval, with the verifier's advisories for the officer to read first."""
     advisories: list[dict[str, Any]]
 
@@ -320,6 +349,7 @@ class ReviewDecision(BaseModel):
     scheme_id: str
     version: int
     reviewer: str
+    author: str | None = None  # the officer who wrote the revision; None for a model revision
     decision: Literal["approved", "rejected"]
     reason: str | None
     decided_at: str
@@ -459,9 +489,12 @@ class BodySizeLimitMiddleware:
 
 
 ADMIN_KEY_ENV = "DISHARI_ADMIN_KEY"
+OFFICER_KEYS_ENV = "DISHARI_OFFICER_KEYS"  # JSON object {"<officer name>": "<key>", ...}
+ADMIN_NAME = "admin"  # recorded as proposed_by / created_by when the admin key is used
 ADMIN_KEY_HEADER = APIKeyHeader(
     name="X-Admin-Key", auto_error=False, scheme_name="AdminKey",
-    description="Officer and compile actions only. Read-only and analysis routes need no key.",
+    description="The admin key or an officer's own key (DISHARI_OFFICER_KEYS). Authoring, approving and "
+                "rejecting scheme revisions need an officer key. Read-only and analysis routes need no key.",
 )
 
 
@@ -470,21 +503,112 @@ class AdminKeyError(Exception):
         self.status_code, self.message = status_code, message
 
 
-def require_admin_key(supplied: Annotated[str | None, Security(ADMIN_KEY_HEADER)]) -> None:
-    """Fail closed: no configured key disables admin actions; a wrong or missing key is one 401."""
-    expected = os.environ.get(ADMIN_KEY_ENV, "").strip()
-    if not expected:
-        raise AdminKeyError(503, "Admin actions are disabled.")
+@dataclass(frozen=True)
+class Caller:
+    """Who sent an admin request, from the key that matched: the admin key or one officer's key."""
+    name: str
+    role: Literal["admin", "officer"]
+
+
+def _key_bytes(value: str) -> bytes:
     # Compare bytes: compare_digest rejects non-ASCII str, and a header may carry any byte.
-    if supplied is None or not hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8")):
+    return value.encode("utf-8", "surrogatepass")
+
+
+def _officer_keys() -> list[tuple[str, str]] | None:
+    """[(officer name, key), ...] from DISHARI_OFFICER_KEYS, or None if it is unset, blank or invalid.
+
+    Invalid (fail closed): not a JSON object, empty, a blank name or key, one key under two names,
+    or a key equal to DISHARI_ADMIN_KEY (the identity would be ambiguous). Two names that differ only
+    in case or spacing are one officer holding two keys. An officer named "admin" (any case) is
+    invalid: that name records the admin key. Nothing here is ever logged.
+    """
+    raw = os.environ.get(OFFICER_KEYS_ENV, "").strip()
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not data:
+        return None
+    pairs = []
+    for name, key in data.items():
+        if not isinstance(name, str) or not name.strip() or not isinstance(key, str) or not key.strip():
+            return None
+        pairs.append((" ".join(name.split()), key.strip()))
+    keys = [key for _, key in pairs]
+    admin = os.environ.get(ADMIN_KEY_ENV, "").strip()
+    if len(set(keys)) != len(keys) or (admin and admin in keys):
+        return None
+    if any(same_person(name, ADMIN_NAME) for name, _ in pairs):
+        return None  # "admin" is the admin key's recorded name; an officer may not share it
+    return pairs
+
+
+def _match_key(supplied: str | None, admin: str, officers: list[tuple[str, str]]) -> Caller | None:
+    """Constant-time compare against every configured key; no early exit, so timing does not tell which."""
+    if supplied is None:
+        return None
+    given = _key_bytes(supplied)
+    found = None
+    if admin and hmac.compare_digest(given, _key_bytes(admin)):
+        found = Caller(ADMIN_NAME, "admin")
+    for name, key in officers:
+        if hmac.compare_digest(given, _key_bytes(key)) and found is None:
+            found = Caller(name, "officer")
+    return found
+
+
+def require_admin_key(supplied: Annotated[str | None, Security(ADMIN_KEY_HEADER)]) -> Caller:
+    """Non-review admin routes: the admin key or any officer key. Fail closed: no key configured is 503."""
+    admin = os.environ.get(ADMIN_KEY_ENV, "").strip()
+    officers = _officer_keys() or []
+    if not admin and not officers:
+        raise AdminKeyError(503, "Admin actions are disabled.")
+    caller = _match_key(supplied, admin, officers)
+    if caller is None:
         raise AdminKeyError(401, "Admin key is missing or invalid.")
+    return caller
+
+
+def require_officer(supplied: Annotated[str | None, Security(ADMIN_KEY_HEADER)]) -> Caller:
+    """Review routes (author, approve, reject a revision; approve, reject a registry field): an officer's own
+    key; the name comes from the key.
+
+    503 when DISHARI_OFFICER_KEYS is unset or invalid; 403 for the admin key, which may not review.
+    """
+    officers = _officer_keys()
+    if officers is None:
+        raise AdminKeyError(503, "Officer review is disabled.")
+    caller = _match_key(supplied, os.environ.get(ADMIN_KEY_ENV, "").strip(), officers)
+    if caller is None:
+        raise AdminKeyError(401, "Admin key is missing or invalid.")
+    if caller.role != "officer":
+        raise AdminKeyError(403, "The admin key cannot author, approve or reject. Use an officer key.")
+    return caller
+
+
+def _officer_name(caller: Caller, claimed: str | None) -> str:
+    """The key's name (an officer's, or "admin"). A name also sent in the body must be the same person, else 422."""
+    if claimed is not None and not same_person(claimed, caller.name):
+        raise AdminKeyError(422, "The name in the request does not match the officer key.")
+    return caller.name
 
 
 ADMIN_ONLY = [Security(require_admin_key)]
+OfficerCaller = Annotated[Caller, Security(require_officer)]
+KeyCaller = Annotated[Caller, Security(require_admin_key)]  # the admin key or any officer key
 ADMIN_RESPONSES = {
     401: {"model": ErrorResponse, "description": "X-Admin-Key is missing or invalid."},
     503: {"model": ErrorResponse, "description":
           "Required service or configuration unavailable, or admin actions are disabled (no admin key set)."},
+}
+OFFICER_RESPONSES = {
+    403: {"model": ErrorResponse, "description":
+          "The admin key cannot author, approve or reject revisions or registry fields."},
+    503: {"model": ErrorResponse, "description":
+          "Required service unavailable, or officer review is disabled (DISHARI_OFFICER_KEYS unset or invalid)."},
 }
 router = APIRouter()
 production_router = APIRouter()
@@ -605,8 +729,13 @@ async def compile_scheme(body: CompileRequest, request: Request) -> dict | JSONR
     if database is None:
         return error_response(503, "Database is unavailable.")
 
+    return await _prepare_and_store(database, prepare_compilation(database, adapters, **body.model_dump()))
+
+
+async def _prepare_and_store(database: Database, preparation) -> dict | JSONResponse:
+    """Run a preparation coroutine under COMPILE_TIMEOUT, then store the verified revision atomically."""
     deadline = monotonic() + COMPILE_TIMEOUT
-    task = asyncio.create_task(prepare_compilation(database, adapters, **body.model_dump()))
+    task = asyncio.create_task(preparation)
     try:
         # Shield the task so a provider that ignores cancellation cannot delay the response.
         prepared = await asyncio.wait_for(asyncio.shield(task), timeout=max(0, deadline - monotonic()))
@@ -631,6 +760,46 @@ async def compile_scheme(body: CompileRequest, request: Request) -> dict | JSONR
             task.cancel()
             task.add_done_callback(_discard_compilation)
     return {"envelope": stored["envelope"], "verification": stored["verification"]}
+
+
+@production_router.post(
+    "/schemes/{scheme_id}/revisions", response_model=CompilationResponse,
+    summary="Store an officer-authored revision",
+    responses={
+        **NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES, **ADMIN_RESPONSES, **OFFICER_RESPONSES,
+        409: {"model": ErrorResponse, "description": "Source approval or revision conflict."},
+        502: {"model": ErrorResponse, "description": "Verifier or source adapter failure."},
+        504: {"model": ErrorResponse, "description": "Verification deadline exceeded."},
+    },
+)
+async def add_officer_revision(
+    caller: OfficerCaller, body: OfficerRevisionRequest, request: Request,
+    scheme_id: str = PathParameter(description="Identifier of an already stored scheme."),
+) -> dict | JSONResponse:
+    """Store an officer-written rule as the scheme's next revision, verified exactly as a compiled one.
+
+    compiled_with is {"author", "method": "officer"} (plus based_on_version if given). A failing check,
+    quote or field_unit finding quarantines it. Another officer must approve it: its author cannot.
+    The author is the officer whose key was sent; a different body author is refused (422).
+    """
+    author = _officer_name(caller, body.author)
+    database = request.app.state.database
+    adapters = request.app.state.compilation
+    if adapters is None:
+        return error_response(503, "Compilation dependencies are unavailable.")
+    if database is None:
+        return error_response(503, "Database is unavailable.")
+    try:
+        latest = await asyncio.to_thread(database.get_latest_version, scheme_id)
+    except InvalidSchemeRecordError:
+        return error_response(422, "Scheme identifier is invalid.")
+    except DatabaseError as exc:
+        return _database_error(exc)
+    if latest is None:
+        return error_response(404, "Scheme not found.")
+    return await _prepare_and_store(database, prepare_officer_revision(
+        database, adapters, scheme_id=scheme_id, envelope=body.envelope, author=author,
+        based_on_version=body.based_on_version))
 
 
 @production_router.get("/schemes", response_model=list[SchemeSummary], responses=SERVICE_RESPONSES)
@@ -664,7 +833,7 @@ def get_scheme(
         return _database_error(exc)
     if stored is None:
         return error_response(404, "Scheme not found.")
-    return {**stored, "advisories": stored_advisories(stored["verification"])}
+    return {**stored, **authorship(stored["envelope"]), "advisories": stored_advisories(stored["verification"])}
 
 
 @production_router.post(
@@ -1142,21 +1311,25 @@ async def suggest_mapping_route(
 
 
 @production_router.post(
-    "/mappings", status_code=201, response_model=dict[str, Any], dependencies=ADMIN_ONLY,
+    "/mappings", status_code=201, response_model=dict[str, Any],
     responses={**MAPPING_RESPONSES, **ADMIN_RESPONSES,
                409: {"model": ErrorResponse, "description": "A template with this name exists."}},
     summary="Save a human-confirmed mapping template (X-Admin-Key)",
 )
-def save_mapping(body: SaveMappingRequest, request: Request) -> dict | JSONResponse:
+def save_mapping(caller: KeyCaller, body: SaveMappingRequest, request: Request) -> dict | JSONResponse:
     """Every column must be confirmed by a human and none may be ambiguous; dates need an explicit format.
-    confirmed_columns is {role: [column, ...]}; a flat list only for a single-file template."""
+    confirmed_columns is {role: [column, ...]}; a flat list only for a single-file template.
+
+    created_by is the officer whose key was sent, or "admin" for the admin key; a different body
+    created_by is refused (422)."""
+    created_by = _officer_name(caller, body.created_by)
     database = request.app.state.database
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
         validate_template(body.template, database.effective_registry(load_registry()))
         require_confirmed(body.template, body.confirmed_columns)
-        stored = database.save_mapping_template(body.template, created_by=body.created_by)
+        stored = database.save_mapping_template(body.template, created_by=created_by)
     except TemplateError as exc:
         return error_response(422, str(exc))
     except RegistryLoadError:
@@ -1304,14 +1477,16 @@ def review_queue(request: Request) -> list[dict] | JSONResponse:
     if database is None:
         return error_response(503, "Database is unavailable.")
     try:
-        return [{**row, "advisories": stored_advisories(row["verification"])} for row in database.review_queue()]
+        return [{**row, **authorship(row["envelope"]), "advisories": stored_advisories(row["verification"])}
+                for row in database.review_queue()]
     except DatabaseError as exc:
         return _database_error(exc)
 
 
 REVIEW_RESPONSES = {
-    **NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES, **ADMIN_RESPONSES,
-    409: {"model": ErrorResponse, "description": "Revision is quarantined or already has a decision."},
+    **NOT_FOUND_RESPONSE, **VALIDATION_RESPONSES, **SERVICE_RESPONSES, **ADMIN_RESPONSES, **OFFICER_RESPONSES,
+    409: {"model": ErrorResponse, "description":
+          "Revision is quarantined, already has a decision, or the reviewer is the revision's author."},
 }
 
 
@@ -1331,6 +1506,8 @@ def _record_decision(
         return error_response(409, "Quarantined revisions cannot be approved or rejected.")
     except DuplicateReviewError:
         return error_response(409, "Scheme revision already has an officer decision.")
+    except SelfApprovalError:
+        return error_response(409, "The author of a revision cannot approve it.")
     except DatabaseError as exc:
         return _database_error(exc)
 
@@ -1341,26 +1518,30 @@ VersionPath = Annotated[int, PathParameter(gt=0, description="Exact scheme revis
 
 @production_router.post(
     "/schemes/{scheme_id}/{version}/approve", response_model=ReviewDecision, responses=REVIEW_RESPONSES,
-    dependencies=ADMIN_ONLY,
     summary="Approve a verifier-passed revision",
 )
 def approve_scheme(
-    body: ApproveRequest, request: Request, scheme_id: SchemeIdPath, version: VersionPath,
+    caller: OfficerCaller, request: Request, scheme_id: SchemeIdPath, version: VersionPath,
+    body: OfficerApproveRequest | None = None,
 ) -> dict | JSONResponse:
-    """A named officer approves this exact revision. Only then can /evaluate use it. Final."""
-    return _record_decision(request, scheme_id, version, "approved", body.reviewer, None)
+    """The officer whose key was sent approves this exact revision. Only then can /evaluate use it. Final.
+
+    The revision's author cannot approve it (409)."""
+    reviewer = _officer_name(caller, body.reviewer if body else None)
+    return _record_decision(request, scheme_id, version, "approved", reviewer, None)
 
 
 @production_router.post(
     "/schemes/{scheme_id}/{version}/reject", response_model=ReviewDecision, responses=REVIEW_RESPONSES,
-    dependencies=ADMIN_ONLY,
     summary="Reject a verifier-passed revision",
 )
 def reject_scheme(
-    body: RejectRequest, request: Request, scheme_id: SchemeIdPath, version: VersionPath,
+    caller: OfficerCaller, body: OfficerRejectRequest, request: Request, scheme_id: SchemeIdPath,
+    version: VersionPath,
 ) -> dict | JSONResponse:
-    """A named officer rejects this exact revision with a reason. Final; recompile to retry."""
-    return _record_decision(request, scheme_id, version, "rejected", body.reviewer, body.reason)
+    """The officer whose key was sent rejects this exact revision with a reason. Final; recompile to retry."""
+    reviewer = _officer_name(caller, body.reviewer)
+    return _record_decision(request, scheme_id, version, "rejected", reviewer, body.reason)
 
 
 class DmnRefusal(ErrorResponse):
@@ -1424,7 +1605,8 @@ def export_dmn(request: Request, scheme_id: SchemeIdPath, version: VersionPath) 
 EXTENSION_RESPONSES = {
     **VALIDATION_RESPONSES, **SERVICE_RESPONSES, **ADMIN_RESPONSES,
     409: {"model": ErrorResponse, "description":
-          "The field name is already approved or awaiting a decision, or the proposal is decided."},
+          "The field name is already approved or awaiting a decision, the proposal is decided, or the "
+          "reviewer proposed it."},
 }
 
 
@@ -1443,6 +1625,8 @@ def _extension_call(request: Request, action) -> dict | list | JSONResponse:
         return error_response(404, "Registry extension proposal not found.")
     except RegistryExtensionConflictError as exc:
         return error_response(409, str(exc))
+    except SelfApprovalError:
+        return error_response(409, "The proposer of a registry field cannot approve it.")
     except RegistryLoadError:
         return error_response(503, "Fact registry is unavailable.")
     except DatabaseError as exc:
@@ -1450,13 +1634,17 @@ def _extension_call(request: Request, action) -> dict | list | JSONResponse:
 
 
 @production_router.post(
-    "/registry/proposals", status_code=201, response_model=dict[str, Any], dependencies=ADMIN_ONLY,
+    "/registry/proposals", status_code=201, response_model=dict[str, Any],
     responses=EXTENSION_RESPONSES, summary="Propose a new registry field (X-Admin-Key)",
 )
-def propose_extension(body: ExtensionProposalRequest, request: Request) -> dict | JSONResponse:
+def propose_extension(caller: KeyCaller, body: ExtensionProposalRequest, request: Request) -> dict | JSONResponse:
     """Nothing changes until an officer approves. A base or approved name, a computed or derived
-    field, the classification "actionable", or a name ending in __source or __as_of is refused."""
-    return _extension_call(request, lambda database: database.propose_extension(body.model_dump()))
+    field, the classification "actionable", or a name ending in __source or __as_of is refused.
+
+    proposed_by is the officer whose key was sent, or "admin" for the admin key; a different body
+    proposed_by is refused (422). The proposer cannot approve the field (409)."""
+    proposal = {**body.model_dump(), "proposed_by": _officer_name(caller, body.proposed_by)}
+    return _extension_call(request, lambda database: database.propose_extension(proposal))
 
 
 @production_router.get(
@@ -1471,24 +1659,33 @@ ExtensionSeqPath = Annotated[int, PathParameter(gt=0, description="Proposal sequ
 
 
 @production_router.post(
-    "/registry/proposals/{seq}/approve", response_model=dict[str, Any], dependencies=ADMIN_ONLY,
-    responses={**EXTENSION_RESPONSES, **EXTENSION_NOT_FOUND}, summary="Approve a registry field (X-Admin-Key)",
+    "/registry/proposals/{seq}/approve", response_model=dict[str, Any],
+    responses={**EXTENSION_RESPONSES, **OFFICER_RESPONSES, **EXTENSION_NOT_FOUND},
+    summary="Approve a registry field (officer key)",
 )
-def approve_extension(body: ApproveRequest, request: Request, seq: ExtensionSeqPath) -> dict | JSONResponse:
+def approve_extension(
+    caller: OfficerCaller, request: Request, seq: ExtensionSeqPath, body: OfficerApproveRequest | None = None,
+) -> dict | JSONResponse:
     """Final. The field joins the effective registry and its version becomes "<base>.<n>". Rules
-    compiled earlier keep the snapshot they were compiled with."""
+    compiled earlier keep the snapshot they were compiled with. The reviewer is the officer whose key
+    was sent; a different body reviewer is refused (422) and the admin key cannot decide (403)."""
+    reviewer = _officer_name(caller, body.reviewer if body else None)
     return _extension_call(request, lambda database: database.decide_extension(
-        seq, reviewer=body.reviewer, decision="approved"))
+        seq, reviewer=reviewer, decision="approved"))
 
 
 @production_router.post(
-    "/registry/proposals/{seq}/reject", response_model=dict[str, Any], dependencies=ADMIN_ONLY,
-    responses={**EXTENSION_RESPONSES, **EXTENSION_NOT_FOUND}, summary="Reject a registry field (X-Admin-Key)",
+    "/registry/proposals/{seq}/reject", response_model=dict[str, Any],
+    responses={**EXTENSION_RESPONSES, **OFFICER_RESPONSES, **EXTENSION_NOT_FOUND},
+    summary="Reject a registry field (officer key)",
 )
-def reject_extension(body: RejectRequest, request: Request, seq: ExtensionSeqPath) -> dict | JSONResponse:
-    """Final, with a reason. The name may be proposed again."""
+def reject_extension(
+    caller: OfficerCaller, body: OfficerRejectRequest, request: Request, seq: ExtensionSeqPath,
+) -> dict | JSONResponse:
+    """Final, with a reason. The name may be proposed again. The reviewer is the officer whose key was sent."""
+    reviewer = _officer_name(caller, body.reviewer)
     return _extension_call(request, lambda database: database.decide_extension(
-        seq, reviewer=body.reviewer, decision="rejected", reason=body.reason))
+        seq, reviewer=reviewer, decision="rejected", reason=body.reason))
 
 
 @production_router.get(

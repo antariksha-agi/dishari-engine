@@ -103,8 +103,7 @@ def all_columns(body_template):
 def save(client, body_template=None, confirmed=None):
     body_template = body_template or template()
     confirmed = all_columns(body_template) if confirmed is None else confirmed
-    return client.post("/mappings", json={"template": body_template, "created_by": "Officer A",
-                                          "confirmed_columns": confirmed},
+    return client.post("/mappings", json={"template": body_template, "confirmed_columns": confirmed},
                        headers={"X-Admin-Key": TEST_ADMIN_KEY})
 
 
@@ -301,8 +300,7 @@ def test_saving_a_join_onto_a_computed_field_is_a_422_and_needs_the_admin_key(cl
     unconfirmed = save(client, confirmed={"primary": ["LOAN_NO", "CUST_ID", "SANC_LMT", "BRANCH"],
                                           "customers": ["CUST_ID", "DOB"], "related": ["CUST_ID", "REMARK"]})
     assert unconfirmed.status_code == 422 and "File customers: Column NAME is not confirmed" in unconfirmed.json()["error"]
-    no_key = client.post("/mappings", json={"template": template(), "created_by": "Officer A",
-                                            "confirmed_columns": all_columns(template())})
+    no_key = client.post("/mappings", json={"template": template(), "confirmed_columns": all_columns(template())})
     assert no_key.status_code == 401
     assert client.get("/mappings").json() == []
     assert save(client).status_code == 201
