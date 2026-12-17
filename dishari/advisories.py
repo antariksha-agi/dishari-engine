@@ -82,6 +82,8 @@ def _boundary_advisory(envelope: dict, source_text: str) -> dict:
             outcome = _OUTCOME.get(item["actual"], item["actual"])
             message = (f"an applicant {who} the excluded condition ({item['leaf']}) is {outcome}; "
                        f"expected {_OUTCOME.get(item['expected'], item['expected'])}")
+        elif item["kind"] == "unsupported_value":
+            message = item["reason"]
         else:  # polarity
             message = f"{item['leaf']} is applied as a requirement, but {item['reason']}: it should exclude"
         detail.append({**item, "status": "failed", "message": message})

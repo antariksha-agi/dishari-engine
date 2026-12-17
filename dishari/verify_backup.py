@@ -36,6 +36,12 @@ coverage           judged on the eligibility sections the compiler read
                    "not" lives in the lead-in, not the item.
 structural_sanity  no two bounds on one field contradict within an all list.
 
+Fail closed: number_grounding, direction and structural_sanity fail, and the
+boundary and unit flags add a review reason, for any leaf whose value they cannot
+read (an expression such as {"mul": [...]}, a string where a number is due, an
+unknown operator). The reason starts "unsupported_value:". A value is never
+skipped, because a skipped leaf would pass every check unexamined.
+
 Outside the five checks, review reasons quarantine the rule without failing a
 check, for what the text alone cannot settle:
   quote_in_source       a quoted sentence does not appear in the document
@@ -120,6 +126,72 @@ def _is_number(value: object) -> bool:
     return type(value) in (int, float)
 
 
+# --- value shapes: fail closed ------------------------------------------------
+# Every check that reads leaf values asks this first. A value it cannot read (an expression such as
+# {"mul": [...]}, a string where a number is due, a nested list) fails the check with a named
+# reason; it is never skipped, because a skipped leaf would pass every check unexamined.
+
+UNSUPPORTED_VALUE = "unsupported_value"
+_SCALAR_OPS = frozenset({"lt", "lte", "gt", "gte", "eq"})
+_LIST_OPS = frozenset({"in", "not_in"})
+
+
+def _finite(value: object) -> bool:
+    return _is_number(value) and value == value and value not in (float("inf"), float("-inf"))
+
+
+def _readable_item(value: object, numeric: bool, ordered: bool) -> bool:
+    """One operand: a finite number on a numeric field, else a string, or (for eq/in) a boolean."""
+    if numeric:
+        return _finite(value)
+    if ordered:
+        return _finite(value) or isinstance(value, str)
+    return _finite(value) or isinstance(value, (str, bool))
+
+
+def unreadable_value(leaf: dict, metadata: dict | None = None) -> str | None:
+    """None when the checks can read leaf's value, else the reason, starting "unsupported_value:".
+
+    metadata: the field's registry entry when known; a numeric field then needs numbers. Without
+    it a number or a string is accepted (an ordered enum such as education_level uses strings).
+    """
+    op, has_value, value = leaf.get("op"), "value" in leaf, leaf.get("value")
+    numeric = isinstance(metadata, dict) and metadata.get("type") in ("integer", "decimal")
+    expected = None
+    if op == "is_true":
+        if has_value:
+            expected = "no value at all"
+    elif op in _SCALAR_OPS:
+        if not has_value or not _readable_item(value, numeric, op != "eq"):
+            expected = "a number" if numeric else "a number or a single word"
+    elif op == "between":
+        if not (isinstance(value, list) and len(value) == 2
+                and all(_readable_item(item, numeric, True) for item in value)):
+            expected = "a list of two numbers" if numeric else "a list of two numbers or words"
+    elif op in _LIST_OPS:
+        if not (isinstance(value, list) and all(_readable_item(item, numeric, False) for item in value)):
+            expected = "a list of numbers" if numeric else "a list of plain values"
+    elif op == "issued_within":
+        if not (_finite(value) and value >= 0 and float(value).is_integer()):
+            expected = "a whole number of months"
+    else:
+        return f"{UNSUPPORTED_VALUE}: {leaf.get('field')} {op!r}: the operator is not one the verifier can read"
+    if expected is None:
+        return None
+    shown = repr(value) if has_value else "(none)"
+    return (f"{UNSUPPORTED_VALUE}: {leaf.get('field')} {op}: value {shown[:80]} is not one the verifier "
+            f"can read; expected {expected}")
+
+
+def _leaf_metadata(leaf: dict) -> dict | None:
+    resolved = registry._resolve(leaf.get("field"))
+    return resolved[0] if resolved else None
+
+
+def _unreadable(leaf: dict) -> str | None:
+    return unreadable_value(leaf, _leaf_metadata(leaf))
+
+
 def _value_numbers(value: object) -> list:
     if _is_number(value):
         return [value]
@@ -201,6 +273,10 @@ def _quote_in_source(nodes: list, full_source: str) -> dict:
 def _number_grounding(leaves: list, conversions: list) -> dict:
     failures = []
     for leaf in leaves:
+        reason = _unreadable(leaf)
+        if reason:
+            failures.append(reason)
+            continue
         in_sentence = {value for _, _, value in _numbers_in(_normalise(leaf.get("source")))}
         # A declared conversion grounds its "to" value only when its "from" value is in this sentence.
         in_sentence |= {to for frm, to in conversions if frm in in_sentence}
@@ -217,6 +293,8 @@ def _number_grounding(leaves: list, conversions: list) -> dict:
 # Wording before a number, longest phrases first so "not more than" beats "more than".
 _BEFORE_CUES = [
     ("not less than", "gte"), ("not more than", "lte"), ("not exceeding", "lte"),
+    ("shall not exceed", "lte"), ("does not exceed", "lte"), ("not exceed", "lte"),
+    ("in excess of", "gt"),
     ("not below", "gte"), ("not above", "lte"),
     ("at least", "gte"), ("minimum", "gte"), ("min.", "gte"),
     ("more than", "gt"), ("greater than", "gt"), ("exceeding", "gt"),
@@ -299,6 +377,10 @@ def _cue_for(value: Decimal, cues: list) -> object:
 def _direction(leaves: list) -> dict:
     failures, cued = [], 0
     for leaf in leaves:
+        reason = _unreadable(leaf)
+        if reason:
+            failures.append(reason)
+            continue
         op, value = leaf.get("op"), leaf.get("value")
         if op in _BOUND_OPS and _is_number(value):
             expected = [(value, op, {op, _NEGATION[op]})]
@@ -448,8 +530,10 @@ def _describe(leaf: dict) -> str:
     return f"{leaf['op']} {leaf.get('value')!r}"
 
 
-def _structural_sanity(all_lists: list) -> dict:
-    failures = []
+def _structural_sanity(all_lists: list, leaves: list = ()) -> dict:
+    """leaves: every leaf of the rule. One whose value cannot be read fails the check, wherever it
+    sits, because its bounds could contradict others unseen."""
+    failures = [reason for reason in map(_unreadable, leaves) if reason]
     for children in all_lists:
         by_field = defaultdict(list)
         for child in children:
@@ -480,6 +564,10 @@ def _boundary_flags(leaves: list, conversions: list) -> list:
     flags = []
     back = {to: frm for frm, to in conversions}
     for leaf in leaves:
+        reason = _unreadable(leaf)
+        if reason:
+            flags.append(reason)
+            continue
         op, value = leaf.get("op"), leaf.get("value")
         if op in _BOUND_OPS and _is_number(value):
             numbers = [value]
@@ -514,6 +602,10 @@ def _unit_flags(leaves: list, conversions: list) -> list:
     flags = []
     converted = {frm for frm, _ in conversions}
     for leaf in leaves:
+        reason = _unreadable(leaf)
+        if reason:
+            flags.append(reason)
+            continue
         resolved = registry._resolve(leaf.get("field"))
         unit = resolved[0].get("unit") if resolved else None
         pattern = _UNIT_CONFLICTS.get(unit)
@@ -568,7 +660,7 @@ def verify(envelope: dict, source_text: str) -> dict:
         _number_grounding(leaves, _declared_conversions(envelope)),
         _direction(leaves),
         _coverage(found["leaves"], found.get("review_depths", []), source, read_text),
-        _structural_sanity(found["all_lists"]),
+        _structural_sanity(found["all_lists"], leaves),
     ]
     review_reasons = [check["check"] for check in checks if not check["passed"]]
     quotes = _quote_in_source(leaves + found["reviews"], full_source)
@@ -579,6 +671,11 @@ def verify(envelope: dict, source_text: str) -> dict:
     review_reasons += _unit_flags(leaves, conversions)
     review_reasons += _unread_exclusion_flags(leaves + found["reviews"], full_source, source)
     review_reasons += [f"needs_human_review: {_collapse(node['needs_human_review'])}" for node in found["reviews"]]
+    # The boundary and unit flags name the same unreadable value: keep each such reason once.
+    # Other reasons are left exactly as before, repeats included.
+    seen: set[str] = set()
+    review_reasons = [reason for reason in review_reasons
+                      if not reason.startswith(UNSUPPORTED_VALUE + ":") or not (reason in seen or seen.add(reason))]
     return {
         "status": "live" if not review_reasons else "quarantined",
         "checks": checks,
