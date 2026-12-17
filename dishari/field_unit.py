@@ -22,6 +22,9 @@ Before numbers are read, digit grouping split by text extraction is rejoined
 ("Rs. 1, 20,000/-", "2,00, 000"): only a well-formed grouped number with some
 commas spaced and some not, so a list such as "18, 40" is left alone.
 
+unsupported_value  the leaf's value is not one this check can read (an expression
+               such as {"mul": [...]}, a string where a number is due): failed, never skipped.
+
 A field without keywords, or without a unit, is "undetermined" for that half,
 never a failure. A number with no unit word beside it gives no unit verdict.
 Pure: no network, no LLM, no clock; registry files are read only when the
@@ -34,7 +37,12 @@ from decimal import Decimal
 from . import registry
 from .arithmetic import MulError, is_mul, parse_mul
 from .boundary import _describe, _leaves
+<<<<<<< HEAD
 from .verify_backup import _CURRENCY, _collapse, _declared_conversions, _is_number, _numbers_in, coordination_text
+=======
+from .verify_backup import (UNSUPPORTED_VALUE, _CURRENCY, _collapse, _declared_conversions, _is_number,
+                            _numbers_in, unreadable_value)
+>>>>>>> main
 
 _NUMERIC_OPS = frozenset({"lt", "lte", "gt", "gte", "eq", "between"})
 _NUMERIC_TYPES = frozenset({"integer", "decimal"})
@@ -174,15 +182,25 @@ def check_field_unit(envelope: dict, source_text: str = "", *, data: dict | None
     _leaves(rule, "rule", 0, found)
     detail = []
     for path, leaf, _ in found:
+<<<<<<< HEAD
         if is_mul(leaf.get("value")):
             detail += _mul_entries(path, leaf, data, keywords)
             continue
         values = _numeric_values(leaf)
         if not values:
             continue
+=======
+>>>>>>> main
         sentence = _collapse(leaf.get("source"))
         field = leaf.get("field")
         metadata = data["fields"].get(field) if isinstance(field, str) else None
+        reason = unreadable_value(leaf, metadata)
+        if reason:  # fail closed: a value this check cannot read is never skipped
+            detail.append(_entry("failed", UNSUPPORTED_VALUE, path, leaf, reason, sentence))
+            continue
+        values = _numeric_values(leaf)
+        if not values:
+            continue
         if metadata is None:
             detail.append(_entry("undetermined", "field", path, leaf, "field is not a registered base field",
                                  sentence))
