@@ -11,8 +11,9 @@ function reducedMotion() {
   return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 }
 
-function visibleWithin(el) {
-  const rect = el.getBoundingClientRect();
+function visibleWithin(el, firstLine = false) {
+  // For a lit span that wraps, land on its first line box, where the reader starts.
+  const rect = (firstLine && el.getClientRects()[0]) || el.getBoundingClientRect();
   const pane = el.closest('[data-pane]');
   if (!pane) return rect;
   const box = pane.getBoundingClientRect();
@@ -25,32 +26,39 @@ function measure(container) {
   const to = container.querySelector('[data-trace-to]');
   if (!from || !to) return null;
   const a = visibleWithin(from);
-  const b = visibleWithin(to);
+  const b = visibleWithin(to, true);
   if (!a || !b) return null;
   const origin = container.getBoundingClientRect();
   const x1 = a.right - origin.left;
   const y1 = a.top + Math.min(a.height / 2, 14) - origin.top;
-  const x2 = b.left - origin.left - 4;
-  const y2 = b.top + Math.min(b.height / 2, 14) - origin.top;
+  const x2 = b.left - origin.left;
+  const y2 = b.top + b.height / 2 - origin.top;
   const bend = Math.max(24, (x2 - x1) / 2);
-  return `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`;
+  return { d: `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`, x2, y2 };
 }
 
 export default function TraceLine({ containerRef, drawKey }) {
   const pathRef = useRef(null);
+  const dotRef = useRef(null);
   const animating = useRef(false);
 
   const place = (animate) => {
     const container = containerRef.current;
     const path = pathRef.current;
     if (!container || !path) return;
-    const d = measure(container);
-    if (!d) {
+    const dot = dotRef.current;
+    const end = measure(container);
+    if (!end) {
       path.style.visibility = 'hidden';
+      dot.style.visibility = 'hidden';
       return;
     }
-    path.setAttribute('d', d);
+    path.setAttribute('d', end.d);
     path.style.visibility = 'visible';
+    // The landing dot is placed, not animated.
+    dot.setAttribute('cx', String(end.x2));
+    dot.setAttribute('cy', String(end.y2));
+    dot.style.visibility = 'visible';
     const length = path.getTotalLength();
     path.style.strokeDasharray = `${length}`;
     if (!animate || reducedMotion()) {
@@ -73,6 +81,7 @@ export default function TraceLine({ containerRef, drawKey }) {
   useLayoutEffect(() => {
     if (drawKey == null) {
       if (pathRef.current) pathRef.current.style.visibility = 'hidden';
+      if (dotRef.current) dotRef.current.style.visibility = 'hidden';
       return;
     }
     place(true);
@@ -99,6 +108,7 @@ export default function TraceLine({ containerRef, drawKey }) {
   return (
     <svg className="trace-layer" aria-hidden="true" focusable="false">
       <path ref={pathRef} className="trace-line" fill="none" />
+      <circle ref={dotRef} className="trace-dot" r="3.5" />
     </svg>
   );
 }

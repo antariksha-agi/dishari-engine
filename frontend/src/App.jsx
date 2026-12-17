@@ -36,6 +36,7 @@ function Console() {
   const [revisions, setRevisions] = useState({});
   const [focus, setFocus] = useState(null);
   const [book, setBook] = useState(initialBook);
+  const [keyNote, setKeyNote] = useState(null);
   const inflight = useRef(new Set());
 
   useEffect(() => {
@@ -81,10 +82,7 @@ function Console() {
   return (
     <div className="app">
       <header className="top">
-        <div className="brand">
-          <span className="name">Dishari</span>
-          <span className="tag">Officer console</span>
-        </div>
+        <span className="brand">Dishari</span>
         {!present && (
           <nav aria-label="Steps">
             <ol className="steps">
@@ -97,7 +95,7 @@ function Console() {
                     disabled={!reachable[item.id]}
                     onClick={() => setStep(item.id)}
                   >
-                    <span className="step-number">{index + 1}</span> {item.label}
+                    {index + 1} {item.label}
                   </button>
                 </li>
               ))}
@@ -105,12 +103,14 @@ function Console() {
           </nav>
         )}
         <div className="header-tools">
-          {!present && <KeyField />}
+          {!present && <KeyField onNote={setKeyNote} />}
           <button type="button" className="toggle" aria-pressed={present} onClick={() => setPresent((on) => !on)}>
             Present
           </button>
         </div>
       </header>
+
+      {keyNote && !present && <p className="key-banner" role="status">{keyNote}</p>}
 
       <main>
         {present && step === 'rule' && book.results.length > 0 && (
@@ -148,37 +148,33 @@ function Console() {
   );
 }
 
-function KeyField() {
+function KeyField({ onNote }) {
   const inputRef = useRef(null);
   const [held, setHeld] = useState(hasKey());
-  const [note, setNote] = useState(null);
 
   useEffect(() => onKeyCleared((reason) => {
     if (inputRef.current) inputRef.current.value = '';
     setHeld(false);
-    setNote(KEY_NOTES[reason] || null);
-  }), []);
+    onNote(KEY_NOTES[reason] || null);
+  }), [onNote]);
 
   return (
     <div className="key-field">
-      <label>
-        <span>Officer key</span>
-        <input
-          ref={inputRef}
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) => {
-            setKey(event.target.value);
-            setHeld(hasKey());
-            setNote(null);
-          }}
-        />
-      </label>
+      <label htmlFor="officer-key">Officer key</label>
+      <input
+        id="officer-key"
+        ref={inputRef}
+        type="password"
+        autoComplete="off"
+        spellCheck={false}
+        placeholder="Held in this tab only"
+        onChange={(event) => {
+          setKey(event.target.value);
+          setHeld(hasKey());
+          onNote(null);
+        }}
+      />
       <button type="button" onClick={() => clearKey('cleared')} disabled={!held}>Clear</button>
-      <span className="key-note" role="status" aria-live="polite">
-        {note || (held ? 'Held in this tab only.' : '')}
-      </span>
     </div>
   );
 }

@@ -1,32 +1,22 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
+import { layoutCircular } from '../lib/circular.js';
 
-// The circular's stored text in Literata, with every span of the chosen leaf lit. The first span
-// is the trace line's target and is scrolled into view (instantly: no scroll animation).
-
-function segments(text, spans) {
-  const out = [];
-  let cursor = 0;
-  spans.forEach(([start, end], index) => {
-    if (start < cursor) return; // overlapping spans: keep the earlier one
-    if (start > cursor) out.push({ text: text.slice(cursor, start) });
-    out.push({ text: text.slice(start, end), lit: true, first: index === 0 });
-    cursor = end;
-  });
-  if (cursor < text.length) out.push({ text: text.slice(cursor) });
-  return out;
-}
+// The circular's stored text in Literata, one block per paragraph, with every span of the chosen
+// leaf lit as one continuous band. The first span is the trace line's target and is scrolled into
+// view (instantly: no scroll animation). Pieces are raw slices, so offsets map exactly.
 
 export default function CircularPane({ title, text, spans, scrollKey, note }) {
   const paneRef = useRef(null);
-  const parts = useMemo(() => segments(text || '', spans || []), [text, spans]);
+  const raw = text || '';
+  const paragraphs = useMemo(() => layoutCircular(raw, spans || []), [raw, spans]);
 
   useLayoutEffect(() => {
     if (scrollKey == null) return;
     const pane = paneRef.current;
     const first = pane?.querySelector('[data-trace-to]');
     if (!pane || !first) return;
-    const target = first.offsetTop - pane.clientHeight / 3;
-    pane.scrollTop = Math.max(0, target);
+    const top = first.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
+    pane.scrollTop = Math.max(0, top - pane.clientHeight / 3);
   }, [scrollKey]);
 
   return (
@@ -40,11 +30,19 @@ export default function CircularPane({ title, text, spans, scrollKey, note }) {
       </div>
       <div className="circular-scroll" ref={paneRef} data-pane tabIndex={0} aria-label="Circular, scrollable">
         <div className="circular">
-          {parts.map((part, index) => (part.lit ? (
-            <mark key={index} className="lit" data-trace-to={part.first ? '' : undefined}>{part.text}</mark>
-          ) : (
-            <span key={index}>{part.text}</span>
-          )))}
+          {paragraphs.map((paragraph) => (
+            <p key={paragraph.start} data-start={paragraph.start}>
+              {paragraph.pieces.map((piece) => {
+                const slice = raw.slice(piece.start, piece.end);
+                return piece.lit ? (
+                  <mark key={piece.start} className="lit" data-start={piece.start} data-end={piece.end}
+                    data-trace-to={piece.first ? '' : undefined}>{slice}</mark>
+                ) : (
+                  <span key={piece.start}>{slice}</span>
+                );
+              })}
+            </p>
+          ))}
         </div>
       </div>
     </section>

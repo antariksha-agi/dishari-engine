@@ -1,20 +1,23 @@
 import { useLayoutEffect, useRef } from 'react';
 import {
-  arithmeticText, fieldLabel, fieldMeta, GROUP_WORDS, leafReview, opWords, valueText,
+  fieldLabel, fieldMeta, GROUP_WORDS, leafReview, opWords, valueText,
 } from '../lib/rule.js';
+import { plainText, reasonLine } from '../lib/wording.js';
 
 // The rule as a keyboard-navigable tree: Up/Down/Home/End move, Enter or Space chooses.
 // Each condition shows its field label, the operator in words, the value and its review state.
 
-function RowBody({ row, registry, details, traceItems, bankProfile }) {
+function RowBody({ row, registry, details }) {
   const { node, kind } = row;
+  const rule = details?.envelope?.rule;
+  const words = (text) => plainText(text, registry, rule);
   if (kind === 'group') return <span className="group-word">{GROUP_WORDS[row.group]}</span>;
   if (kind === 'not') return <span className="group-word">Not this</span>;
   if (kind === 'review') {
     return (
       <>
         <span className="leaf-text">Needs human review</span>
-        <span className="leaf-review tone-open">{node.needs_human_review}</span>
+        <span className="leaf-review tone-open">{words(node.needs_human_review)}</span>
       </>
     );
   }
@@ -22,7 +25,7 @@ function RowBody({ row, registry, details, traceItems, bankProfile }) {
     return (
       <>
         <span className="leaf-text">An officer decides</span>
-        <span className="leaf-review">{node.discretion}</span>
+        <span className="leaf-review">{words(node.discretion)}</span>
       </>
     );
   }
@@ -30,7 +33,7 @@ function RowBody({ row, registry, details, traceItems, bankProfile }) {
     return (
       <>
         <span className="leaf-text">Preference, not a condition</span>
-        <span className="leaf-review">{node.preference}</span>
+        <span className="leaf-review">{words(node.preference)}</span>
       </>
     );
   }
@@ -39,8 +42,6 @@ function RowBody({ row, registry, details, traceItems, bankProfile }) {
   const known = fieldMeta(registry, node.field) !== null;
   const review = leafReview(details, row.path);
   const value = valueText(node, registry);
-  const item = traceItems?.find((candidate) => candidate.leaf_path === row.path);
-  const sum = item ? arithmeticText(item, registry, bankProfile) : null;
   return (
     <>
       <span className="leaf-text">
@@ -52,16 +53,23 @@ function RowBody({ row, registry, details, traceItems, bankProfile }) {
           This field is not in the registry. Propose it to the registry owner before using it.
         </span>
       )}
-      {sum && <span className="leaf-sum">{sum}</span>}
-      {review.lines.map((line) => (
-        <span key={line} className={`leaf-review tone-${review.tone}`}>{line}</span>
+      {review.confirmed.map((item, index) => (
+        <span key={`c${index}`} className="leaf-review tone-attested">
+          Confirmed by {item.author}: {item.justification}
+        </span>
       ))}
+      {review.open.map((reason, index) => (
+        <span key={`o${index}`} className="leaf-review tone-open">
+          Not yet resolved. {reasonLine(reason, registry, rule)}
+        </span>
+      ))}
+      {review.tone === 'clear' && <span className="leaf-review">No open point.</span>}
     </>
   );
 }
 
 export default function RuleTree({
-  rows, registry, details, selectedPath, onSelect, traceItems, bankProfile, markedPaths,
+  rows, registry, details, selectedPath, onSelect, markedPaths,
 }) {
   const listRef = useRef(null);
   const focusIndex = Math.max(0, rows.findIndex((row) => row.path === selectedPath));
@@ -112,8 +120,7 @@ export default function RuleTree({
             onKeyDown={(event) => move(event, index)}
             data-trace-from={selected ? '' : undefined}
           >
-            <RowBody row={row} registry={registry} details={details}
-              traceItems={traceItems} bankProfile={bankProfile} />
+            <RowBody row={row} registry={registry} details={details} />
           </li>
         );
       })}

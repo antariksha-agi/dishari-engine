@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import CircularPane from '../components/CircularPane.jsx';
 import RuleTree from '../components/RuleTree.jsx';
 import TraceLine from '../components/TraceLine.jsx';
-import { Direction, Verdict, commonDirection } from '../components/common.jsx';
-import { isRupeeField, groupIndian, reviewWord, rupees, verdictWord } from '../lib/format.js';
+import { Direction, Hash, Verdict, commonDirection } from '../components/common.jsx';
+import { isRupeeField, groupIndian, longDate, reviewWord, rupees, verdictWord } from '../lib/format.js';
 import {
-  arithmeticText, fieldLabel, fieldMeta, nodeAt, opWords, ruleRows, utf16Spans, valueText,
+  advisoryNotes, arithmeticText, fieldLabel, fieldMeta, nodeAt, opWords, ruleRows, utf16Spans, valueText,
 } from '../lib/rule.js';
+import { conditionWords, plainText, reasonLine, reasonWords } from '../lib/wording.js';
 
 function revisionDirection(error) {
   if (error.status === 404 && /route not found/i.test(error.message)) {
@@ -29,11 +30,11 @@ function traceReasons(focus, rule, registry) {
   const reasons = [];
   for (const item of focus.items || []) {
     if (item && typeof item.reason === 'string') {
-      const openDates = [item.valid_from && `from ${item.valid_from}`, item.valid_to && `to ${item.valid_to}`]
+      const openDates = [item.valid_from && `from ${longDate(item.valid_from)}`, item.valid_to && `to ${longDate(item.valid_to)}`]
         .filter(Boolean).join(' ');
       reasons.push({
         path: null,
-        text: `The scheme was not open on ${item.evaluation_date}${openDates ? ` (open ${openDates})` : ''}. This comes from the rule's dates, not from a sentence, so there is no line to draw.`,
+        text: `The scheme was not open on ${longDate(item.evaluation_date)}${openDates ? ` (open ${openDates})` : ''}. This comes from the rule's dates, not from a sentence, so there is no line to draw.`,
       });
       continue;
     }
@@ -50,11 +51,11 @@ function traceReasons(focus, rule, registry) {
   for (const path of focus.unknownPaths || []) {
     const node = rule ? nodeAt(rule, path) : null;
     if (node && 'discretion' in node) {
-      reasons.push({ path, text: `An officer decides: ${node.discretion}`, quote: node.source, discretion: true });
+      reasons.push({ path, text: `An officer decides: ${plainText(node.discretion, registry, rule)}`, quote: node.source, discretion: true });
     } else if (node && 'field' in node) {
       reasons.push({ path, text: `${fieldLabel(registry, node.field)}: the book has no value for this condition.` });
     } else {
-      reasons.push({ path, text: `Condition ${path} could not be decided.` });
+      reasons.push({ path, text: 'A condition of this rule could not be decided.' });
     }
   }
   return reasons;
@@ -169,52 +170,19 @@ export default function RuleScreen({
         <>
           <div className="revision-line">
             <h1>{details.envelope?.scheme_id || selection.schemeId} v{details.version ?? selection.version}</h1>
-            <p>
-              {reviewWord(details.review_state)}
-              {details.author ? `, written by ${details.author}` : ''}
-              {details.envelope?.source_hash && <> Â· <span className="hash">{details.envelope.source_hash}</span></>}
-            </p>
+            <p>{reviewWord(details.review_state)}.</p>
+            {details.author && <p>Written by {details.author}.</p>}
+            {details.envelope?.source_hash && <p>Source <Hash value={details.envelope.source_hash} /></p>}
           </div>
 
           {activeFocus && (
-            <section className="trace-panel" aria-label="Why this account was flagged">
-              <h2>
-                Account {activeFocus.accountId}:{' '}
-                <Verdict verdict={activeFocus.verdict}>{verdictWord(activeFocus.verdict)}</Verdict>
-                {activeFocus.evaluationDate ? ` on ${activeFocus.evaluationDate}` : ''}
-              </h2>
-              {!reasons.length && (
-                <p>
-                  The server gave no condition for this row
-                  {activeFocus.missing?.length ? `; the book lacks ${activeFocus.missing.map((name) => fieldLabel(registry, name)).join(', ')}` : ''}.
-                </p>
-              )}
-              <ul className="reasons">
-                {reasons.map((reason, index) => (
-                  <li key={index}>
-                    {reason.path ? (
-                      <button type="button" className={`link${reason.path === selectedPath ? ' current' : ''}`}
-                        onClick={() => choose(reason.path)}>
-                        {reason.text}
-                      </button>
-                    ) : <span>{reason.text}</span>}
-                    {reason.sum && <span className="leaf-sum">{reason.sum}</span>}
-                    {reason.quote && <q className="quote">{reason.quote}</q>}
-                    {reason.missingPath && <span className="server-line">The server gave no leaf path for this item, so it cannot be traced.</span>}
-                  </li>
-                ))}
-              </ul>
-              {(activeFocus.bankMissing || []).map((name) => (
-                <p key={name} className="tone-refusal">
-                  The bank profile lacks {fieldLabel(registry, name).toLowerCase()}. Add it and screen the book again.
-                </p>
-              ))}
-              {(activeFocus.info || []).length > 0 && (
-                <ul className="info-lines">
-                  {activeFocus.info.map((line) => <li key={line}>{line}</li>)}
-                </ul>
-              )}
-            </section>
+            <AccountHero
+              focus={activeFocus}
+              reasons={reasons}
+              selectedPath={selectedPath}
+              onChoose={choose}
+              registry={registry}
+            />
           )}
 
           <div className="panes" ref={panesRef}>
@@ -228,12 +196,10 @@ export default function RuleScreen({
                     details={details}
                     selectedPath={selectedPath}
                     onSelect={choose}
-                    traceItems={activeFocus?.items}
-                    bankProfile={activeFocus?.bankProfile}
                     markedPaths={reasons.map((reason) => reason.path).filter(Boolean)}
                   />
                 ) : <p className="empty">This revision has no rule to show.</p>}
-                <Findings details={details} />
+                <Findings details={details} registry={registry} present={present} />
               </div>
             </section>
             <CircularPane
@@ -251,17 +217,98 @@ export default function RuleScreen({
   );
 }
 
-function Findings({ details }) {
+function Findings({ details, registry, present }) {
   const verification = details.verification || {};
+  const rule = details.envelope?.rule;
+  const records = Array.isArray(details.attested_reasons) ? details.attested_reasons
+    : Array.isArray(verification.attested_reasons) ? verification.attested_reasons : null;
   const reasons = Array.isArray(verification.review_reasons) ? verification.review_reasons : [];
+  const open = records ? records.filter((record) => !record.attested).map((record) => record.reason) : reasons;
+  const confirmed = records ? records.filter((record) => record.attested) : [];
+  const notes = advisoryNotes(details);
+  let status = 'The verifier has not reported on this revision.';
+  if (verification.status === 'live') {
+    status = confirmed.length ? 'Every point the verifier raised was confirmed by an officer.' : 'Every check passed.';
+  } else if (verification.status === 'quarantined') {
+    status = 'The verifier held this rule back for the points below.';
+  }
   return (
     <div className="findings">
       <h3>Verifier</h3>
-      <p>
-        {verification.status === 'live' ? 'Every check passed.' : verification.status === 'quarantined'
-          ? 'The verifier held this rule back for the reasons below.' : `Status: ${verification.status || 'not given'}.`}
-      </p>
-      {reasons.length > 0 && <ul>{reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>}
+      <p>{status}</p>
+      {open.length > 0 && (
+        <ul>{open.map((reason, index) => <li key={index}>{reasonLine(reason, registry, rule)}</li>)}</ul>
+      )}
+      {confirmed.length > 0 && (
+        <ul>
+          {confirmed.flatMap((record, index) => (record.attestations || []).map((item, inner) => (
+            <li key={`${index}.${inner}`}>
+              {reasonWords(record.reason, registry, rule).heading}.{' '}
+              Confirmed by {item.attested_by}: {item.justification}
+            </li>
+          )))}
+        </ul>
+      )}
+      {!present && notes.length > 0 && (
+        <details className="reviewer-notes">
+          <summary>{notes.length} {notes.length === 1 ? 'note' : 'notes'} for reviewers</summary>
+          <ul>
+            {notes.map((note, index) => {
+              const node = note.path ? nodeAt(rule, note.path) : null;
+              return (
+                <li key={index}>
+                  {node && <span className="note-condition">{conditionWords(node, registry)}. </span>}
+                  {plainText(note.message, registry, rule)}
+                </li>
+              );
+            })}
+          </ul>
+        </details>
+      )}
     </div>
+  );
+}
+
+/** The hero when a Book row opened this screen: account, verdict, then the reason as one plain line. */
+function AccountHero({ focus, reasons, selectedPath, onChoose, registry }) {
+  const primary = reasons.find((reason) => reason.path && reason.path === selectedPath) || reasons[0] || null;
+  const line = primary ? (primary.sum || primary.text) : (focus.missing?.length
+    ? `The book lacks ${focus.missing.map((name) => fieldLabel(registry, name)).join(', ')}.`
+    : 'The server gave no condition for this row.');
+  return (
+    <section className="account-hero" aria-label="Why this account was flagged">
+      <p className="hero-account">Account {focus.accountId}</p>
+      <p className="hero-verdict">
+        <Verdict verdict={focus.verdict}>{verdictWord(focus.verdict)}</Verdict>
+        {' '}under {focus.schemeId} v{focus.version}
+        {focus.evaluationDate ? ` on ${longDate(focus.evaluationDate)}` : ''}.
+      </p>
+      <p className="hero-line">{line}</p>
+      {primary?.quote && <q className="quote">{primary.quote}</q>}
+      {primary?.missingPath && (
+        <p className="server-line">The server gave no leaf path for this condition, so it cannot be traced.</p>
+      )}
+      {(focus.bankMissing || []).map((name) => (
+        <p key={name} className="tone-refusal">
+          The bank profile lacks {fieldLabel(registry, name).toLowerCase()}. Add it and screen the book again.
+        </p>
+      ))}
+      {reasons.length > 1 && (
+        <div className="hero-others">
+          <p>This verdict rests on {reasons.length} conditions. Show another:</p>
+          <ul>
+            {reasons.map((reason, index) => (reason.path ? (
+              <li key={index}>
+                <button type="button" className="plain" aria-pressed={reason === primary}
+                  onClick={() => onChoose(reason.path)}>{reason.sum || reason.text}</button>
+              </li>
+            ) : <li key={index}>{reason.text}</li>))}
+          </ul>
+        </div>
+      )}
+      {(focus.info || []).length > 0 && (
+        <ul className="info-lines">{focus.info.map((info) => <li key={info}>{plainText(info, registry, null)}</li>)}</ul>
+      )}
+    </section>
   );
 }

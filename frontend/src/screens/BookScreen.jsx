@@ -1,8 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
 import { api, BOOK_LIMIT_BYTES, byteLength, jsonBody } from '../api.js';
-import { Direction, Verdict, commonDirection } from '../components/common.jsx';
-import { groupIndian, reviewWord, todayIso, verdictWord } from '../lib/format.js';
+import { Direction, Hash, Verdict, commonDirection } from '../components/common.jsx';
+import { groupIndian, longDate, todayIso, verdictWord } from '../lib/format.js';
 import { fieldLabel, nodeAt } from '../lib/rule.js';
+import { plainText } from '../lib/wording.js';
 import { PACK, PACK_LABEL } from '../pack.js';
 
 const DISCRETION_NOTE = 'decided by the issuing authority';
@@ -40,20 +41,36 @@ function readProfile(text) {
   return { profile: parsed };
 }
 
-function rowClause(row, rule) {
+/**
+ * What a flagged row is grouped under: {text, quote, note}. quote is true when text is the
+ * circular's own wording (shown in Literata). Discretion and missing-data rows group under the
+ * quote of the condition that could not be decided.
+ */
+function rowClause(row, rule, registry) {
   const sources = [];
+  let closed = null;
   for (const item of row.decided_by_a || []) {
-    const sentence = item?.source || item?.reason;
-    if (sentence && !sources.includes(sentence)) sources.push(sentence);
+    if (typeof item?.reason === 'string') closed = item.reason;
+    else if (item?.source && !sources.includes(item.source)) sources.push(item.source);
   }
-  if (sources.length) return sources.join(' | ');
+  if (sources.length) return { text: sources.join(' | '), quote: true, note: null };
+  if (closed) return { text: 'The scheme was not open on the evaluation date.', quote: false, note: null };
+
+  const nodes = (row.unknown_paths_a || []).map((path) => (rule ? nodeAt(rule, path) : null)).filter(Boolean);
+  const discretion = nodes.find((node) => 'discretion' in node);
+  if (discretion?.source) return { text: discretion.source, quote: true, note: 'An officer decides.' };
+  const unknown = [];
+  for (const node of nodes) if (node.source && !unknown.includes(node.source)) unknown.push(node.source);
+  if (unknown.length) return { text: unknown.join(' | '), quote: true, note: 'The book has no value for this condition.' };
+
   const info = Array.isArray(row.info_a) ? row.info_a : [];
-  const discretion = (row.unknown_paths_a || []).some((path) => {
-    const node = rule ? nodeAt(rule, path) : null;
-    return node && 'discretion' in node;
-  }) || info.includes(DISCRETION_NOTE);
-  if (discretion) return 'An officer decides';
-  return null;
+  if (info.includes(DISCRETION_NOTE)) return { text: 'An officer decides.', quote: false, note: null };
+  const labels = (names) => names.map((name) => fieldLabel(registry, name)).join(', ');
+  if (row.missing?.length) return { text: `The book lacks ${labels(row.missing)}.`, quote: false, note: null };
+  if (row.bank_profile_missing?.length) {
+    return { text: `The bank profile lacks ${labels(row.bank_profile_missing)}.`, quote: false, note: null };
+  }
+  return { text: 'The server gave no clause for these accounts.', quote: false, note: null };
 }
 
 export default function BookScreen({
@@ -115,18 +132,25 @@ export default function BookScreen({
     }));
   };
 
-  const flagged = useMemo(() => {
-    const out = [];
+  // Flagged rows grouped by rule and clause; within a group, by account. Groups with more accounts first.
+  const groups = useMemo(() => {
+    const byKey = new Map();
     for (const result of book.results || []) {
       if (!result.data) continue;
       const rule = revisions[`${result.schemeId}@${result.version}`]?.data?.envelope?.rule;
       for (const row of result.data.rows || []) {
-        out.push({ result, row, clause: rowClause(row, rule) });
+        const clause = rowClause(row, rule, registry);
+        const key = `${result.schemeId}@${result.version}|${clause.text}`;
+        if (!byKey.has(key)) byKey.set(key, { key, result, clause, entries: [] });
+        byKey.get(key).entries.push({ result, row });
       }
     }
-    return out.sort((a, b) => (a.row.account_id < b.row.account_id ? -1 : a.row.account_id > b.row.account_id ? 1
-      : a.result.schemeId.localeCompare(b.result.schemeId)));
-  }, [book.results, revisions]);
+    const list = [...byKey.values()];
+    for (const group of list) group.entries.sort((a, b) => a.row.account_id.localeCompare(b.row.account_id));
+    return list.sort((a, b) => a.result.schemeId.localeCompare(b.result.schemeId)
+      || b.entries.length - a.entries.length || a.clause.text.localeCompare(b.clause.text));
+  }, [book.results, revisions, registry]);
+  const flagged = useMemo(() => groups.flatMap((group) => group.entries), [groups]);
 
   const open = ({ result, row }) => onTrace({
     schemeId: result.schemeId,
@@ -143,7 +167,7 @@ export default function BookScreen({
   });
 
   const moveRow = (event, index) => {
-    const rows = tableRef.current?.querySelectorAll('tbody tr');
+    const rows = tableRef.current?.querySelectorAll('tbody tr[data-row]');
     if (!rows) return;
     let next = null;
     if (event.key === 'ArrowDown') next = Math.min(rows.length - 1, index + 1);
@@ -231,7 +255,7 @@ export default function BookScreen({
             </p>
           )}
 
-          {ran && <RuleSummaries results={book.results} revisions={revisions} evaluationDate={book.ranOn} />}
+          {ran && <RuleSummaries results={book.results} revisions={revisions} evaluationDate={book.ranOn} registry={registry} />}
         </>
       )}
 
@@ -243,41 +267,49 @@ export default function BookScreen({
               No account was flagged under these rules on this date. The counts above show what was screened.
             </p>
           ) : (
-            <>
-              <p className="hint">Choose a row to see the condition and the circular&apos;s wording behind it.</p>
-              <table ref={tableRef} className="data-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Account</th>
-                    <th scope="col">Rule</th>
-                    <th scope="col">Verdict</th>
-                    <th scope="col">Clause</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {flagged.map((entry, index) => (
-                    <tr
-                      key={`${entry.result.schemeId}|${entry.row.account_id}`}
-                      tabIndex={index === 0 ? 0 : -1}
-                      onClick={() => open(entry)}
-                      onKeyDown={(event) => moveRow(event, index)}
-                      aria-label={`Account ${entry.row.account_id}, ${entry.result.schemeId}, ${verdictWord(entry.row.verdict_a)}. Open its trace.`}
-                    >
-                      <td className="mono">{entry.row.account_id}</td>
-                      <td>{entry.result.schemeId} v{entry.result.version}</td>
-                      <td><Verdict verdict={entry.row.verdict_a}>{verdictWord(entry.row.verdict_a)}</Verdict></td>
-                      <td className="clause">
-                        {entry.clause || (entry.row.missing?.length
-                          ? `Book lacks ${entry.row.missing.map((name) => fieldLabel(registry, name)).join(', ')}`
-                          : entry.row.bank_profile_missing?.length
-                            ? `Bank profile lacks ${entry.row.bank_profile_missing.map((name) => fieldLabel(registry, name)).join(', ')}`
-                            : 'No clause given')}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </>
+            <div ref={tableRef}>
+              <p className="hint">Choose an account to see the condition and the circular&apos;s wording behind it.</p>
+              {(() => {
+                let index = -1;
+                return groups.map((group) => (
+                  <section key={group.key} className="clause-group" aria-label={`${group.entries.length} accounts under one clause`}>
+                    <p className={group.clause.quote ? 'clause-text' : 'clause-plain'}>{group.clause.text}</p>
+                    <p className="clause-meta">
+                      {group.clause.note ? `${group.clause.note} ` : ''}
+                      {group.result.schemeId} v{group.result.version}.{' '}
+                      {groupIndian(group.entries.length)} {group.entries.length === 1 ? 'account' : 'accounts'}.
+                    </p>
+                    <table className="data-table accounts">
+                      <thead>
+                        <tr>
+                          <th scope="col">Account</th>
+                          <th scope="col">Verdict</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {group.entries.map((entry) => {
+                          index += 1;
+                          const at = index;
+                          return (
+                            <tr
+                              key={entry.row.account_id}
+                              data-row
+                              tabIndex={at === 0 ? 0 : -1}
+                              onClick={() => open(entry)}
+                              onKeyDown={(event) => moveRow(event, at)}
+                              aria-label={`Account ${entry.row.account_id}, ${verdictWord(entry.row.verdict_a)}. Open its trace.`}
+                            >
+                              <td className="mono">{entry.row.account_id}</td>
+                              <td><Verdict verdict={entry.row.verdict_a}>{verdictWord(entry.row.verdict_a)}</Verdict></td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </section>
+                ));
+              })()}
+            </div>
           )}
         </section>
       )}
@@ -285,7 +317,8 @@ export default function BookScreen({
   );
 }
 
-function RuleSummaries({ results, revisions, evaluationDate }) {
+function RuleSummaries({ results, revisions, evaluationDate, registry }) {
+  const words = (text) => plainText(text, registry, null);
   return (
     <section className="summaries" aria-label="Counts per rule">
       <h2>Counts per rule</h2>
@@ -298,6 +331,8 @@ function RuleSummaries({ results, revisions, evaluationDate }) {
             <th scope="col" className="num">Not eligible</th>
             <th scope="col" className="num">Insufficient data</th>
             <th scope="col" className="num">Row errors</th>
+            <th scope="col">Evaluated</th>
+            <th scope="col">Source</th>
           </tr>
         </thead>
         <tbody>
@@ -305,6 +340,7 @@ function RuleSummaries({ results, revisions, evaluationDate }) {
             const summary = result.data.summary || {};
             const verdicts = summary.verdicts || {};
             const count = (value) => (typeof value === 'number' ? groupIndian(value) : '');
+            const hash = revisions[`${result.schemeId}@${result.version}`]?.data?.envelope?.source_hash;
             return (
               <tr key={result.schemeId}>
                 <th scope="row">{result.schemeId} v{result.version}</th>
@@ -313,6 +349,8 @@ function RuleSummaries({ results, revisions, evaluationDate }) {
                 <td className="num">{count(verdicts.not_eligible)}</td>
                 <td className="num">{count(verdicts.insufficient_data)}</td>
                 <td className="num">{count(summary.errors)}</td>
+                <td>{longDate(evaluationDate)}</td>
+                <td>{hash ? <Hash value={hash} /> : 'Not available from this server'}</td>
               </tr>
             );
           })}
@@ -320,28 +358,29 @@ function RuleSummaries({ results, revisions, evaluationDate }) {
       </table>
 
       {results.map((result) => {
-        const revision = revisions[`${result.schemeId}@${result.version}`]?.data;
-        const scheme = result.data?.scheme_a;
+        const warnings = result.data?.warnings || [];
+        const notes = result.data?.bank_profile_notes || [];
+        const errors = result.data?.errors || [];
+        if (!result.error && !warnings.length && !notes.length && !errors.length) return null;
         return (
           <div key={result.schemeId} className="rule-result">
             <h3>{result.schemeId} v{result.version}</h3>
-            <p className="provenance">
-              {reviewWord(scheme?.review_state || 'approved')} · evaluated on {evaluationDate} · source{' '}
-              <span className="hash">{revision?.envelope?.source_hash || 'hash not available from this server'}</span>
-            </p>
             {result.error && <Direction text={batchDirection(result.error)} error={result.error} />}
-            {(result.data?.warnings || []).map((warning) => (
-              <p key={warning} className="warning">{warning}</p>
+            {warnings.map((warning) => (
+              <div key={warning} className="book-warning">
+                <h4>{/^partial book/i.test(warning) ? 'Partial book' : 'Before you rely on these counts'}</h4>
+                <p>{warning}</p>
+              </div>
             ))}
-            {(result.data?.bank_profile_notes || []).map((note) => (
-              <p key={note} className="note">{note}</p>
-            ))}
-            {(result.data?.errors || []).length > 0 && (
+            {notes.map((note) => <p key={note} className="note">{words(note)}</p>)}
+            {errors.length > 0 && (
               <details>
-                <summary>{result.data.errors.length} rows could not be read</summary>
+                <summary>{groupIndian(errors.length)} {errors.length === 1 ? 'row' : 'rows'} could not be read</summary>
                 <ul>
-                  {result.data.errors.map((error) => (
-                    <li key={`${error.account_id}|${error.message}`}><span className="mono">{error.account_id}</span>: {error.message}</li>
+                  {errors.map((error) => (
+                    <li key={`${error.account_id}|${error.message}`}>
+                      <span className="mono">{error.account_id}</span>: {words(error.message)}
+                    </li>
                   ))}
                 </ul>
               </details>
