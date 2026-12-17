@@ -6,6 +6,8 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 // container. When either end is scrolled out of its pane, the line is hidden.
 
 const DRAW_MS = 300;
+const GAP = 6;
+const DOT_R = 3.5;
 
 function reducedMotion() {
   return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -31,10 +33,14 @@ function measure(container) {
   const origin = container.getBoundingClientRect();
   const x1 = a.right - origin.left;
   const y1 = a.top + Math.min(a.height / 2, 14) - origin.top;
-  const x2 = b.left - origin.left;
+  // The band's left edge. The band has side padding wider than the dot's radius (styles.css), so the
+  // dot centred on the edge covers only band padding and the gap before it, never a letter. The
+  // line stops 6px short of the edge.
+  const edge = b.left - origin.left;
+  const x2 = edge - GAP;
   const y2 = b.top + b.height / 2 - origin.top;
   const bend = Math.max(24, (x2 - x1) / 2);
-  return { d: `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`, x2, y2 };
+  return { d: `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`, dotX: edge, y2 };
 }
 
 export default function TraceLine({ containerRef, drawKey }) {
@@ -56,7 +62,7 @@ export default function TraceLine({ containerRef, drawKey }) {
     path.setAttribute('d', end.d);
     path.style.visibility = 'visible';
     // The landing dot is placed, not animated.
-    dot.setAttribute('cx', String(end.x2));
+    dot.setAttribute('cx', String(end.dotX));
     dot.setAttribute('cy', String(end.y2));
     dot.style.visibility = 'visible';
     const length = path.getTotalLength();
@@ -108,7 +114,7 @@ export default function TraceLine({ containerRef, drawKey }) {
   return (
     <svg className="trace-layer" aria-hidden="true" focusable="false">
       <path ref={pathRef} className="trace-line" fill="none" />
-      <circle ref={dotRef} className="trace-dot" r="3.5" />
+      <circle ref={dotRef} className="trace-dot" r={DOT_R} />
     </svg>
   );
 }

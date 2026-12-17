@@ -53,15 +53,15 @@ function rowClause(row, rule, registry) {
     if (typeof item?.reason === 'string') closed = item.reason;
     else if (item?.source && !sources.includes(item.source)) sources.push(item.source);
   }
-  if (sources.length) return { text: sources.join(' | '), quote: true, note: null };
+  if (sources.length) return { text: sources.join(' | '), parts: sources, quote: true, note: null };
   if (closed) return { text: 'The scheme was not open on the evaluation date.', quote: false, note: null };
 
   const nodes = (row.unknown_paths_a || []).map((path) => (rule ? nodeAt(rule, path) : null)).filter(Boolean);
   const discretion = nodes.find((node) => 'discretion' in node);
-  if (discretion?.source) return { text: discretion.source, quote: true, note: 'An officer decides.' };
+  if (discretion?.source) return { text: discretion.source, parts: [discretion.source], quote: true, note: 'An officer decides.' };
   const unknown = [];
   for (const node of nodes) if (node.source && !unknown.includes(node.source)) unknown.push(node.source);
-  if (unknown.length) return { text: unknown.join(' | '), quote: true, note: 'The book has no value for this condition.' };
+  if (unknown.length) return { text: unknown.join(' | '), parts: unknown, quote: true, note: 'The book has no value for this condition.' };
 
   const info = Array.isArray(row.info_a) ? row.info_a : [];
   if (info.includes(DISCRETION_NOTE)) return { text: 'An officer decides.', quote: false, note: null };
@@ -147,9 +147,13 @@ export default function BookScreen({
     }
     const list = [...byKey.values()];
     for (const group of list) group.entries.sort((a, b) => a.row.account_id.localeCompare(b.row.account_id));
-    return list.sort((a, b) => a.result.schemeId.localeCompare(b.result.schemeId)
+    // In Present mode the group decided by a threshold (worked arithmetic) leads.
+    const arithmetic = (group) => (present && group.entries.some(({ row }) => (row.decided_by_a || []).some(
+      (item) => typeof item?.threshold === 'string'))) ? 0 : 1;
+    return list.sort((a, b) => arithmetic(a) - arithmetic(b)
+      || a.result.schemeId.localeCompare(b.result.schemeId)
       || b.entries.length - a.entries.length || a.clause.text.localeCompare(b.clause.text));
-  }, [book.results, revisions, registry]);
+  }, [book.results, revisions, registry, present]);
   const flagged = useMemo(() => groups.flatMap((group) => group.entries), [groups]);
 
   const open = ({ result, row }) => onTrace({
@@ -273,7 +277,11 @@ export default function BookScreen({
                 let index = -1;
                 return groups.map((group) => (
                   <section key={group.key} className="clause-group" aria-label={`${group.entries.length} accounts under one clause`}>
-                    <p className={group.clause.quote ? 'clause-text' : 'clause-plain'}>{group.clause.text}</p>
+                    {group.clause.quote
+                      ? (group.clause.parts || [group.clause.text]).map((part) => (
+                        <p key={part} className="clause-text">{part}</p>
+                      ))
+                      : <p className="clause-plain">{group.clause.text}</p>}
                     <p className="clause-meta">
                       {group.clause.note ? `${group.clause.note} ` : ''}
                       {group.result.schemeId} v{group.result.version}.{' '}
@@ -322,6 +330,7 @@ function RuleSummaries({ results, revisions, evaluationDate, registry }) {
   return (
     <section className="summaries" aria-label="Counts per rule">
       <h2>Counts per rule</h2>
+      <div className="table-scroll">
       <table className="data-table counts">
         <thead>
           <tr>
@@ -356,6 +365,7 @@ function RuleSummaries({ results, revisions, evaluationDate, registry }) {
           })}
         </tbody>
       </table>
+      </div>
 
       {results.map((result) => {
         const warnings = result.data?.warnings || [];
@@ -366,12 +376,16 @@ function RuleSummaries({ results, revisions, evaluationDate, registry }) {
           <div key={result.schemeId} className="rule-result">
             <h3>{result.schemeId} v{result.version}</h3>
             {result.error && <Direction text={batchDirection(result.error)} error={result.error} />}
-            {warnings.map((warning) => (
-              <div key={warning} className="book-warning">
-                <h4>{/^partial book/i.test(warning) ? 'Partial book' : 'Before you rely on these counts'}</h4>
-                <p>{warning}</p>
-              </div>
-            ))}
+            {warnings.map((warning) => {
+              // "Partial book: ..." becomes the heading; the rest of the server text is shown verbatim.
+              const partial = /^Partial book:\s*/.exec(warning);
+              return (
+                <div key={warning} className="book-warning">
+                  <h4>{partial ? 'Partial book' : 'Before you rely on these counts'}</h4>
+                  <p>{partial ? capitalise(warning.slice(partial[0].length)) : warning}</p>
+                </div>
+              );
+            })}
             {notes.map((note) => <p key={note} className="note">{words(note)}</p>)}
             {errors.length > 0 && (
               <details>
@@ -391,6 +405,10 @@ function RuleSummaries({ results, revisions, evaluationDate, registry }) {
       <p className="hint">Analysis, not a decision. Nothing was stored, so there is no proof entry to cite.</p>
     </section>
   );
+}
+
+function capitalise(text) {
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
 }
 
 export function initialBook() {

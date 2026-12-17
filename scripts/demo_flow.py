@@ -142,20 +142,21 @@ def attestation(leaf_path, reason_code, evidence, justification):
 
 ATTESTATIONS = {"rbi-11": [
     attestation(FARMER_CAP_LEAF, "boundary_unconfirmed", ILLUSTRATION_III,
-                "Illustration III grants the benefit on exactly Rs 3 lakh of a Rs 4 lakh limit, so a farmer "
-                "total of exactly Rs 3,00,000 qualifies: the cap is inclusive (lte 300000)."),
+                "Illustration III gives the benefit on exactly Rs 3 lakh of a Rs 4 lakh limit, so a farmer whose "
+                "total sanction is exactly Rs 3 lakh still qualifies. The cap includes Rs 3 lakh itself."),
     attestation(RATE_LEAF, "boundary_unconfirmed", LENDING_RATE_TABLE,
-                "The table sets the lending rate to farmers at 7%: a loan charged exactly 7% is at the scheme "
-                "rate and qualifies, so the bound is inclusive (lte 7)."),
+                "The table sets the lending rate to farmers at 7%. A loan charged at exactly 7% is at the scheme "
+                "rate and qualifies, so the ceiling includes 7% itself."),
     attestation(RATE_LEAF, "field_unit", LENDING_RATE_TABLE,
-                "The 7% is the 'Lending rate to farmers' column, the rate the bank charges the farmer: that is "
-                "interest_rate_charged_pa, in percent per annum."),
+                "The 7% sits in the 'Lending rate to farmers' column: the yearly interest rate the bank charges "
+                "the farmer. That is the rate this condition checks, in per cent a year."),
     attestation(ALLIED_ONLY_LEAF, "number_grounding", ALLIED_CAP,
-                "'Farmers involved only in activities related to animal husbandry, dairy, fisheries, bee keeping' "
-                "hold allied products only: exactly one distinct KCC product, so farmer_product_count eq 1."),
+                "Farmers involved only in animal husbandry, dairy, fisheries or bee keeping hold allied loans "
+                "only, which means exactly one kind of KCC product. The condition checks that the farmer holds "
+                "just one."),
     attestation(ALLIED_ONLY_LEAF, "field_unit", ALLIED_CAP,
-                "'Involved only in' allied activities is a statement about how many KCC products the farmer "
-                "holds, which is what farmer_product_count counts."),
+                "Being involved only in allied activities is a statement about how many kinds of KCC product "
+                "the farmer holds, and that is what this condition counts."),
 ]}
 
 

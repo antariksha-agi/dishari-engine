@@ -5,7 +5,7 @@ import TraceLine from '../components/TraceLine.jsx';
 import { Direction, Hash, Verdict, commonDirection } from '../components/common.jsx';
 import { isRupeeField, groupIndian, longDate, reviewWord, rupees, verdictWord } from '../lib/format.js';
 import {
-  advisoryNotes, arithmeticText, fieldLabel, fieldMeta, nodeAt, opWords, ruleRows, utf16Spans, valueText,
+  advisoryNotes, fieldLabel, fieldMeta, nodeAt, opWords, ruleRows, thresholdLines, utf16Spans, valueText,
 } from '../lib/rule.js';
 import { conditionWords, plainText, reasonLine, reasonWords } from '../lib/wording.js';
 
@@ -44,7 +44,7 @@ function traceReasons(focus, rule, registry) {
     reasons.push({
       path: item.leaf_path || null,
       text: `${fieldLabel(registry, item.field)} ${opWords(item.op)}${value ? ` ${value}` : ''}${negated}. The book has ${factText(registry, item.field, item.fact)}.`,
-      sum: arithmeticText(item, registry, focus.bankProfile),
+      threshold: thresholdLines(item, registry, focus.bankProfile),
       missingPath: !item.leaf_path,
     });
   }
@@ -272,7 +272,7 @@ function Findings({ details, registry, present }) {
 /** The hero when a Book row opened this screen: account, verdict, then the reason as one plain line. */
 function AccountHero({ focus, reasons, selectedPath, onChoose, registry }) {
   const primary = reasons.find((reason) => reason.path && reason.path === selectedPath) || reasons[0] || null;
-  const line = primary ? (primary.sum || primary.text) : (focus.missing?.length
+  const line = primary ? (primary.threshold?.line || primary.text) : (focus.missing?.length
     ? `The book lacks ${focus.missing.map((name) => fieldLabel(registry, name)).join(', ')}.`
     : 'The server gave no condition for this row.');
   return (
@@ -284,6 +284,7 @@ function AccountHero({ focus, reasons, selectedPath, onChoose, registry }) {
         {focus.evaluationDate ? ` on ${longDate(focus.evaluationDate)}` : ''}.
       </p>
       <p className="hero-line">{line}</p>
+      {primary?.threshold && <p className="hero-sub">{primary.threshold.sub}</p>}
       {primary?.quote && <q className="quote">{primary.quote}</q>}
       {primary?.missingPath && (
         <p className="server-line">The server gave no leaf path for this condition, so it cannot be traced.</p>
@@ -300,7 +301,7 @@ function AccountHero({ focus, reasons, selectedPath, onChoose, registry }) {
             {reasons.map((reason, index) => (reason.path ? (
               <li key={index}>
                 <button type="button" className="plain" aria-pressed={reason === primary}
-                  onClick={() => onChoose(reason.path)}>{reason.sum || reason.text}</button>
+                  onClick={() => onChoose(reason.path)}>{reason.threshold?.line || reason.text}</button>
               </li>
             ) : <li key={index}>{reason.text}</li>))}
           </ul>

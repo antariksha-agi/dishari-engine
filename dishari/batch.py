@@ -166,6 +166,19 @@ def _convert(cell: str, metadata: dict, number: int, name: str):
     raise BookError(f"Row {number}, column {name}: expected {expected}.")
 
 
+def _phrase(registry: dict, name: str, *, article: bool = False) -> str:
+    """A field's registry label for use mid-sentence ("Bank's capital funds" -> "the bank's capital
+    funds"); the field name only if the registry has no label for it."""
+    metadata = registry["fields"].get(name) if isinstance(name, str) else None
+    label = metadata.get("label") if isinstance(metadata, dict) else None
+    if not isinstance(label, str) or not label.strip():
+        return str(name)
+    label = label.strip()
+    if len(label) > 1 and label[1].islower():
+        label = label[0].lower() + label[1:]
+    return f"the {label}" if article else label
+
+
 def partial_book_warnings(envelopes: list[dict], registry: dict, accounts: int) -> list[str]:
     """One warning per book-level total a rule compares against a share of a bank fact.
 
@@ -181,11 +194,13 @@ def partial_book_warnings(envelopes: list[dict], registry: dict, accounts: int) 
             metadata = registry["fields"].get(field) if isinstance(field, str) else None
             if not isinstance(metadata, dict) or "computed_by" not in metadata:
                 continue
-            bank_field = leaf["value"][MUL][1] if len(leaf["value"][MUL]) == 2 else "a bank fact"
-            text = (f"Partial book: {field} is summed over the {accounts} accounts in this upload only "
-                    f"(by {metadata['group_by']}), but its limit is a share of {bank_field}, the bank's whole "
-                    "exposure. If this is not the bank's whole book, totals are understated and an over-limit "
-                    "group can pass.")
+            items = leaf["value"][MUL]
+            bank_field = items[1] if len(items) == 2 else None
+            text = (f"Partial book: {_phrase(registry, field, article=True)} is summed over the {accounts} accounts "
+                    f"in this upload only (grouped by {_phrase(registry, metadata['group_by'])}), but its limit is "
+                    f"a share of {_phrase(registry, bank_field, article=True) if bank_field else 'a bank fact'}, "
+                    "which counts the whole book. If this upload is not the whole book, these totals are "
+                    "understated and an over-limit group can pass.")
             if text not in warnings:
                 warnings.append(text)
     return warnings

@@ -413,7 +413,12 @@ def test_a_bank_field_is_never_a_book_column_or_a_mapping_target():
 
 def test_partial_book_warning_only_for_book_totals_against_a_bank_share():
     (warning,) = partial_book_warnings([envelope({"all": [GROUP_LIMIT]})], reg(), 12)
-    assert warning.startswith("Partial book: group_total_sanctioned_inr is summed over the 12 accounts")
+    assert warning == (
+        "Partial book: the total sanctioned to this borrower group is summed over the 12 accounts in this "
+        "upload only (grouped by borrower group), but its limit is a share of the bank's capital funds, which "
+        "counts the whole book. If this upload is not the whole book, these totals are understated and an "
+        "over-limit group can pass.")
+    assert "_" not in warning  # registry labels, never field names
     assert partial_book_warnings([{"rule": LOAN_RULE}], reg(), 12) == []
     assert len(partial_book_warnings([envelope(PARA_10), envelope(PARA_10)], reg(), 3)) == 2
 
@@ -661,7 +666,8 @@ def test_p8_is_exactly_the_six_accounts_over_the_group_limit(book_client):
     assert body["summary"]["verdicts"] == {"eligible": total - 6, "not_eligible": 6, "insufficient_data": 0}
     assert body["bank_profile"] == BANK_FILE["bank_profile"] and body["bank_profile_notes"] == []
     assert [warning.split(" is summed")[0] for warning in body["warnings"]] == [
-        "Partial book: farmer_total_sanctioned_inr", "Partial book: group_total_sanctioned_inr"]
+        "Partial book: the total sanctioned to this farmer across accounts",
+        "Partial book: the total sanctioned to this borrower group"]
 
 
 def test_book_without_a_profile_flags_every_account_as_needing_the_bank_fact(book_client):
