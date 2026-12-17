@@ -37,6 +37,7 @@ Every compiled scheme is one JSON object in this shape. The `rule` field is a tr
 - `reference_date`: the date for age calculations if the text gives one.
 - `conversions`: records unit changes, e.g. `{"from": 10000, "to": 120000, "kind": "monthly_to_annual"}`.
 - Metadata (`scheme_id`, `valid_from`, `valid_to`, `source_hash`, `compiled_with`) is filled by code, never by the model. `source_hash` is the sha256 of the normalised source text, not the PDF hash in `sources/index.csv`.
+- `compiled_with` is `{"model", "prompt_version"}` for a compiled rule, or `{"author": "<officer>", "method": "officer"}` (optionally with `"based_on_version": <n>`, the revision the officer started from) for an officer-authored revision (`POST /schemes/{id}/revisions`). The author of a revision cannot approve it.
 
 ### Node types
 

@@ -313,7 +313,7 @@ def test_api_saves_a_template_with_a_provenance_column_and_reads_its_readiness(k
                                    "LMT_DATE": "sanctioned_limit_inr__as_of"},
                        "transforms": {"sanctioned_limit_inr__as_of": {"date_format": "YYYY-MM-DD"}}}]}
     saved = kcc_client.post("/mappings", headers=ADMIN_HEADERS, json={
-        "template": spec, "created_by": "Synthetic Officer", "confirmed_columns": list(spec["files"][0]["columns"])})
+        "template": spec, "confirmed_columns": list(spec["files"][0]["columns"])})
     assert saved.status_code == 201, saved.text
     body = kcc_client.get("/mappings/with-as-of/readiness").json()
     assert body["schemes"] == [{"scheme_id": SCHEME, "version": 2, "status": "ready"}]

@@ -360,6 +360,22 @@ def _evaluate_node(
     return _Result(truth, evidence=evidence, winning_any=bool(winning_alternatives))
 
 
+def valid_compiled_with(value: object) -> bool:
+    """Who produced the rule: a model ({"model", "prompt_version"}) or a named officer
+    ({"author", "method": "officer"}, optionally "based_on_version": the revision it started from)."""
+    if not isinstance(value, dict):
+        return False
+    if value.keys() == {"model", "prompt_version"}:
+        return all(isinstance(item, str) and item.strip() for item in value.values())
+    if value.keys() not in ({"author", "method"}, {"author", "method", "based_on_version"}):
+        return False
+    based_on = value.get("based_on_version")
+    return (
+        value["method"] == "officer" and isinstance(value["author"], str) and bool(value["author"].strip())
+        and (based_on is None and "based_on_version" not in value or type(based_on) is int and based_on > 0)
+    )
+
+
 def _validate_envelope(envelope: dict, version: str) -> None:
     if not isinstance(envelope, dict) or "rule" not in envelope:
         raise UnsupportedRuleError("Envelope must contain a rule.")
@@ -379,8 +395,7 @@ def _validate_envelope(envelope: dict, version: str) -> None:
     if (
         not isinstance(scheme_id, str) or not scheme_id
         or not isinstance(source_hash, str) or not re.match(r"sha256:.+", source_hash)
-        or not isinstance(compiler, dict) or compiler.keys() != {"model", "prompt_version"}
-        or not all(isinstance(value, str) and value for value in compiler.values())
+        or not valid_compiled_with(compiler)
     ):
         raise UnsupportedRuleError("Invalid rule envelope metadata.")
     conversions = envelope["conversions"]

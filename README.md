@@ -26,7 +26,7 @@ For local development with automatic reload:
 python -m uvicorn dishari.api:create_production_app --factory --reload
 ```
 
-**Admin actions need a key.** `POST /compile`, `POST /schemes/{id}/{version}/approve` and `/reject` require the `X-Admin-Key` header to equal `DISHARI_ADMIN_KEY`. A wrong or missing key returns 401 with one message for both cases. If `DISHARI_ADMIN_KEY` is unset or blank, those three routes return 503 (`Admin actions are disabled.`), so they never run unprotected. Every other route, including `/evaluate`, `/compare`, `/batch`, `/path-to-eligible`, `/review/queue` and `/proof/*`, needs no key. In Swagger, use **Authorize** to send the key. Every accepted compile spends Groq tokens. `dishari.api:app` (no `--factory`) is the same API with compilation disabled: `/compile` returns 503.
+**Admin actions need a key.** `POST /compile` and the other admin routes (saving mappings, proposing a registry field) accept the `X-Admin-Key` header equal to `DISHARI_ADMIN_KEY` or to any officer key; with neither configured they return 503 (`Admin actions are disabled.`). Their recorded name (`proposed_by` on a registry proposal, `created_by` on a mapping) comes from the key: the officer's name, or `admin` for the admin key. A body name that names someone else returns 422 (so no officer may be named `admin`: that makes `DISHARI_OFFICER_KEYS` invalid). The proposer of a registry field cannot approve it (409). **Review routes need an officer's own key.** `POST /schemes/{id}/revisions`, `POST /schemes/{id}/{version}/approve` and `/reject`, and `POST /registry/proposals/{seq}/approve` and `/reject` take the officer's name from the key that matched in `DISHARI_OFFICER_KEYS` (a JSON object `{"<officer name>": "<key>", ...}`, compared in constant time against every key), never from the body: a body `author` or `reviewer` that names someone else returns 422. The admin key cannot author, approve or reject (403). If `DISHARI_OFFICER_KEYS` is unset or invalid (not a JSON object, empty, a blank name or key, one key under two names, or a key equal to the admin key), review routes return 503 (`Officer review is disabled.`). The author of a revision cannot approve it (409), whichever of their keys they use: names that differ only in case or spacing are one officer. A wrong or missing key returns 401 with one message for every case. Keys are never logged or echoed. Every other route, including `/evaluate`, `/compare`, `/batch`, `/path-to-eligible`, `/review/queue` and `/proof/*`, needs no key. In Swagger, use **Authorize** to send the key. Every accepted compile spends Groq tokens. `dishari.api:app` (no `--factory`) is the same API with compilation disabled: `/compile` returns 503.
 
 Request bodies over 1 MiB (1,048,576 bytes) are refused with 413 before they are read whole. `/batch` keeps its own 5 MiB cap.
 
@@ -46,7 +46,8 @@ Request bodies over 1 MiB (1,048,576 bytes) are refused with 413 before they are
 | `GET /registry` | Returns the entire Phase 1 registry as HTTP 200 JSON. |
 | `POST /compile` | Validates `name`, `source_text`, and optional `scheme_id`. `scheme_id` must be a lowercase `source_id` from `sources/index.csv` (for example `fin-04`) whose `use` is `compile_now`, and `source_text` must be exactly `sources/text/<ID>.txt`; otherwise 409. Compiles, verifies, and stores the revision before returning `envelope` and `verification`. `create_production_app` enables it; the plain `dishari.api:app` returns 503. |
 | `GET /schemes` | With SQLite configured, lists all revisions as `scheme_id`, `name`, `version`, and `status`. An empty catalog returns `[]`. |
-| `GET /schemes/{scheme_id}` | Returns `envelope`, `verification`, and `source_text` for the latest stored revision. An absent scheme returns 404. |
+| `GET /schemes/{scheme_id}` | Returns `envelope`, `verification`, and `source_text` for the latest stored revision, with `method` (`model` or `officer`), `author` and `based_on_version`. An absent scheme returns 404. |
+| `POST /schemes/{scheme_id}/revisions` | Admin key. Body: `envelope` (the rule, optionally an envelope fetched from `GET /schemes/{id}` and edited), `author`, optional `based_on_version`. Stores the next revision of an existing scheme with `compiled_with = {"author", "method": "officer"}` (plus `based_on_version`), verified against the scheme's stored, still-approved source by the same verifier as `/compile`; any failed check, `quote_in_source` or `field_unit` finding quarantines it. The author cannot approve it (409); another officer must. 404 for an unknown scheme or base revision, 422 for an invalid envelope. |
 | `POST /evaluate` | Uses the latest stored live revision, validates registered facts, calls the pure evaluator, and stores the privacy-safe result before returning `verdict`, `decided_by`, `missing`, and `info`. The latest quarantined revision returns 409. |
 | `GET /schemes/{scheme_id}/{version}/dmn` | Exports an officer-approved revision as a DMN 1.3 decision table (`application/xml`, downloaded as `<scheme_id>-v<version>.dmn`). Any other review state returns 409 with `review_state`. A rule DMN cannot express faithfully returns 422 with `reasons`. See "DMN export". |
 
@@ -327,7 +328,7 @@ An evaluation request may omit unknown facts. Do not send `null`, a derived age,
 | 422 | Invalid request or applicant facts. For example, `{"error":"Invalid applicant fact: annual_family_income."}`. |
 | 500 | Unexpected, persistence, or stored-rule failure. |
 | 502 | Compiler, verifier, or source adapter failure or invalid upstream result. |
-| 503 | Required service or configuration unavailable, including admin actions when `DISHARI_ADMIN_KEY` is unset. |
+| 503 | Required service or configuration unavailable, including admin actions when no key is configured and review routes when `DISHARI_OFFICER_KEYS` is unset or invalid. |
 | 504 | Compilation timed out. |
 
 ### Deployment handoff
@@ -342,7 +343,7 @@ python -c "from dishari.db import Database; Database().init_db()"
 python -m uvicorn dishari.api:create_production_app --factory --host 127.0.0.1 --port 8000
 ```
 
-Open [Swagger](http://127.0.0.1:8000/docs). The production factory enables database-backed routes once configured and wires the real adapters. Set `DISHARI_ADMIN_KEY` before exposing the server, or compile and officer decisions stay disabled (503). CORS only controls browser origins. Shared-contract approval remains a deployment blocker.
+Open [Swagger](http://127.0.0.1:8000/docs). The production factory enables database-backed routes once configured and wires the real adapters. Set `DISHARI_ADMIN_KEY` and `DISHARI_OFFICER_KEYS` before exposing the server, or compile and officer decisions stay disabled (503). CORS only controls browser origins. Shared-contract approval remains a deployment blocker.
 
 ### Deploy on Render
 
@@ -352,7 +353,8 @@ Open [Swagger](http://127.0.0.1:8000/docs). The production factory enables datab
 2. Render asks for the variables marked `sync: false`. Set them there, never in the file or the repository:
    - `FACTS_SALT`: a long random secret. Keep it stable, because changing it breaks replay of stored decisions.
    - `GROQ_API_KEY`: the compiler's key.
-   - `DISHARI_ADMIN_KEY`: a long random secret for officers and compile, for example the output of `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+   - `DISHARI_ADMIN_KEY`: a long random secret for compile and other non-review admin actions, for example the output of `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+   - `DISHARI_OFFICER_KEYS`: `{"<officer name>": "<key>", ...}` with one long random key per officer (generated the same way). Officers approve and reject with their own key.
    - `ALLOWED_ORIGINS`: the frontend's exact origins.
 3. After the deploy, check that `GET https://<service>.onrender.com/health` returns `{"ok":true}`.
 
@@ -361,11 +363,12 @@ Open [Swagger](http://127.0.0.1:8000/docs). The production factory enables datab
 ```bash
 BASE=https://<service>.onrender.com
 KEY='<DISHARI_ADMIN_KEY>'   # paste from the dashboard; do not commit it
+OFFICER_KEY='<one officer key from DISHARI_OFFICER_KEYS>'   # approvals need an officer's own key
 python -c "import json; print(json.dumps({'name': 'Atal Pension Yojana', 'scheme_id': 'fin-04', 'source_text': open('sources/text/FIN-04.txt', encoding='utf-8').read()}))" > compile.json
 curl -s -X POST "$BASE/compile" -H "X-Admin-Key: $KEY" -H "Content-Type: application/json" --data @compile.json
 curl -s "$BASE/review/queue"            # note the version of fin-04 awaiting approval
-curl -s -X POST "$BASE/schemes/fin-04/<version>/approve" -H "X-Admin-Key: $KEY" \
-     -H "Content-Type: application/json" -d '{"reviewer": "Officer A. Sen"}'
+curl -s -X POST "$BASE/schemes/fin-04/<version>/approve" -H "X-Admin-Key: $OFFICER_KEY" \
+     -H "Content-Type: application/json" -d '{}'   # the reviewer is the officer the key belongs to
 # Dashboard: the service's Manual Deploy menu → Restart service. Wait for /health.
 curl -s "$BASE/schemes/fin-04"          # review_state must still be "approved", same version
 ```
@@ -387,7 +390,8 @@ Supply variables in the process environment before starting Uvicorn. The names a
 | --- | --- |
 | `ALLOWED_ORIGINS` | Optional comma-separated list of exact frontend origins, including scheme and port. Whitespace is trimmed. An empty setting allows no cross-origin browser access. Wildcard entries are ignored. |
 | `DATABASE_URL` | Absolute SQLite file URL for the persistence utility. |
-| `DISHARI_ADMIN_KEY` | Secret that callers send as `X-Admin-Key` for `/compile`, `/approve` and `/reject`. Unset or blank: those routes return 503. |
+| `DISHARI_ADMIN_KEY` | Secret that callers send as `X-Admin-Key` for `/compile` and other non-review admin routes. It cannot author, approve or reject revisions. |
+| `DISHARI_OFFICER_KEYS` | JSON object `{"<officer name>": "<key>", ...}`: each officer's own `X-Admin-Key` for authoring, approving and rejecting revisions and for approving and rejecting registry fields (and for non-review admin routes). Unset or invalid: review routes return 503. |
 | `FACTS_SALT` | Secret used by the persistence utility for applicant facts hashing. |
 | `GROQ_API_KEY` | Reserved for compiler integration. |
 

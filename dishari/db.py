@@ -40,6 +40,14 @@ class InvalidSchemeRecordError(DatabaseError):
     """Scheme metadata or publication evidence is invalid."""
 
 
+class RuleNotExecutableError(InvalidSchemeRecordError):
+    """A rule that would be stored live cannot be evaluated. str() stays generic; .reason says why."""
+
+    def __init__(self, message: str, reason: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
 class DuplicateSchemeVersionError(DatabaseError):
     """The scheme revision already exists."""
 
@@ -58,6 +66,10 @@ class InvalidReviewError(DatabaseError):
 
 class SchemeNotReviewableError(DatabaseError):
     """Only verifier-passed (live) revisions can receive an officer decision."""
+
+
+class SelfApprovalError(DatabaseError):
+    """Maker-checker: the officer who authored a revision cannot approve it."""
 
 
 class DuplicateReviewError(DatabaseError):
@@ -498,6 +510,22 @@ def _decode_row(row: sqlite3.Row, *json_columns: str) -> dict:
     return record
 
 
+def same_person(a: str, b: str) -> bool:
+    """Names compared case-insensitively with whitespace collapsed, so "A. Sen" and " a.  sen" match."""
+    return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
+
+
+def authorship(envelope: object) -> dict:
+    """{"method": "model" | "officer", "author": str | None, "based_on_version": int | None} of a revision."""
+    compiled_with = envelope.get("compiled_with") if isinstance(envelope, dict) else None
+    if isinstance(compiled_with, dict) and compiled_with.get("method") == "officer":
+        author = compiled_with.get("author")
+        based_on = compiled_with.get("based_on_version")
+        return {"method": "officer", "author": author if isinstance(author, str) else None,
+                "based_on_version": based_on if type(based_on) is int else None}
+    return {"method": "model", "author": None, "based_on_version": None}
+
+
 def _pass_checks(verification: dict) -> bool:
     checks = verification.get("checks")
     if not isinstance(checks, list) or len(checks) != len(_CHECKS):
@@ -554,6 +582,25 @@ def _trusted_leaves(rule: dict) -> list[dict]:
                     raise InvalidSchemeRecordError("A live scheme has an invalid rule operand.")
             leaves.append(node)
     return leaves
+
+
+def check_executable(envelope: dict, contract: dict, on_date: str) -> None:
+    """Raise RuleNotExecutableError unless the evaluator can run this rule (what a live revision needs)."""
+    try:
+        _trusted_leaves(envelope["rule"])
+    except InvalidSchemeRecordError as exc:
+        raise RuleNotExecutableError(str(exc), str(exc)) from None
+    # The verifier attests to provenance. This only makes sure its rule is executable.
+    from .evaluate import UnsupportedRuleError, build_evaluator
+
+    try:
+        evaluate = build_evaluator(contract)
+        evaluate({}, envelope, on_date)
+    except UnsupportedRuleError as exc:
+        raise RuleNotExecutableError("Live scheme contains an invalid evaluation rule.", str(exc)) from None
+    except registry.RegistryLoadError:
+        raise RuleNotExecutableError("Live scheme contains an invalid evaluation rule.",
+                                     "Fact registry could not be loaded.") from None
 
 
 def _closed_evidence(envelope: dict, evaluation_date: str) -> dict | None:
@@ -730,15 +777,7 @@ class Database:
                 or not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", source_hash)
             ):
                 raise InvalidSchemeRecordError("Live schemes require an eligible source and five passing verifier checks.")
-            _trusted_leaves(envelope["rule"])
-            # The verifier attests to provenance. This only makes sure its rule is executable.
-            from .evaluate import UnsupportedRuleError, build_evaluator
-
-            try:
-                evaluate = build_evaluator(contract)
-                evaluate({}, envelope, datetime.fromisoformat(compiled_at).date().isoformat())
-            except (UnsupportedRuleError, registry.RegistryLoadError):
-                raise InvalidSchemeRecordError("Live scheme contains an invalid evaluation rule.") from None
+            check_executable(envelope, contract, datetime.fromisoformat(compiled_at).date().isoformat())
 
         with self._connection(write=True, deadline=deadline) as connection:
             try:
@@ -815,12 +854,15 @@ class Database:
             raise InvalidReviewError("Officer decision is invalid.")
         with self._connection(write=True) as connection:
             row = connection.execute(
-                "SELECT status FROM schemes WHERE scheme_id = ? AND version = ?", (scheme_id, version),
+                "SELECT status, envelope FROM schemes WHERE scheme_id = ? AND version = ?", (scheme_id, version),
             ).fetchone()
             if row is None:
                 raise SchemeNotFoundError("Scheme version was not found.")
             if row["status"] != "live":
                 raise SchemeNotReviewableError("Only verifier-passed revisions can be reviewed.")
+            author = authorship(_decode_row(row, "envelope")["envelope"])["author"]
+            if decision == "approved" and author is not None and same_person(author, reviewer):
+                raise SelfApprovalError("The author of a revision cannot approve it.")
             try:
                 connection.execute(
                     """INSERT INTO approvals (scheme_id, version, reviewer, decision, reason, decided_at)
@@ -831,9 +873,10 @@ class Database:
                 if exc.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY:
                     raise DuplicateReviewError("Scheme revision already has an officer decision.") from None
                 raise
-            return dict(connection.execute(
+            decided = dict(connection.execute(
                 "SELECT * FROM approvals WHERE scheme_id = ? AND version = ?", (scheme_id, version),
             ).fetchone())
+            return {**decided, "author": author}  # maker (None for a model revision) beside the checker
 
     def save_evaluation(
         self, scheme_id: str, version: int, evaluation_date: str, facts: dict, result: dict,
@@ -1073,6 +1116,8 @@ class Database:
                 raise RegistryExtensionNotFoundError("Registry extension proposal was not found.")
             if row["status"] != "proposed":
                 raise RegistryExtensionConflictError("Registry extension proposal already has a decision.")
+            if decision == "approved" and same_person(row["proposed_by"], reviewer):
+                raise SelfApprovalError("The proposer of a registry field cannot approve it.")
             record = {**dict(row), "status": decision, "decided_by": reviewer.strip(), "decided_at": timestamp,
                       "reason": reason}
             if decision == "approved":

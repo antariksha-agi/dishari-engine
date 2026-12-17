@@ -1,4 +1,5 @@
-"""Verifier v4 advisories: boundary and field_unit findings the officer sees, never a quarantine."""
+"""Verifier v4 advisories: boundary findings the officer sees (never a quarantine); a failed field_unit
+item is promoted to a "field_unit: ..." review reason and quarantines the rule."""
 
 import copy
 import hashlib
@@ -16,7 +17,7 @@ from dishari.advisories import advisories, stored_advisories, verify
 from dishari.compilation import ApprovedSource, CompilationAdapters, CompilationError, _verification_result
 from dishari.field_unit import check_field_unit
 from test_api_integration import SCHEME, TEST_SALT, compile_scheme, synthetic_adapters
-from conftest import ADMIN_HEADERS
+from conftest import ADMIN_HEADERS, officer_headers
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -107,6 +108,58 @@ def test_a_layer_that_crashes_reports_an_error_not_a_502(monkeypatch):
         {"status": "error", "message": "boundary advisory could not run (ValueError)"}]}
 
 
+# --- field_unit failures are review reasons ----------------------------------------
+
+def wrong_field_envelope():
+    """FIN-04 with the age bounds put on loan_amount_requested: the five core checks pass it."""
+    envelope = copy.deepcopy(FIN04)
+    envelope["rule"]["all"][2] = {"field": "loan_amount_requested", "op": "between", "value": [18, 40],
+                                  "source": AGE_SENTENCE}
+    return envelope
+
+
+def test_field_unit_failure_quarantines_with_a_field_unit_reason():
+    from dishari.verify_backup import verify as verify_core
+
+    envelope = wrong_field_envelope()
+    assert verify_core(envelope, FIN04_TEXT)["status"] == "live"  # nothing else catches it
+    result = verify(envelope, FIN04_TEXT)
+    assert result["status"] == "quarantined"
+    assert all(check["passed"] for check in result["checks"])  # the five checks are unchanged
+    assert result["review_reasons"] and all(r.startswith("field_unit: rule.all[2]: loan_amount_requested")
+                                            for r in result["review_reasons"])
+    assert any("wrong field" in r for r in result["review_reasons"])
+    assert any("unit mismatch" in r for r in result["review_reasons"])
+    field_unit = next(item for item in result["advisories"] if item["check"] == "field_unit")
+    assert field_unit["passed"] is False  # still shown as an advisory too
+    assert _verification_result(result) == result  # a valid quarantined verification
+
+
+def test_field_unit_reason_follows_core_reasons():
+    envelope = wrong_field_envelope()
+    envelope["rule"]["all"].append({"needs_human_review": "unclear", "source": AGE_SENTENCE})
+    reasons = verify(envelope, FIN04_TEXT)["review_reasons"]
+    assert reasons[0] == "needs_human_review: unclear"
+    assert all(r.startswith("field_unit: ") for r in reasons[1:]) and len(reasons) > 1
+
+
+def test_field_unit_error_stays_advisory(monkeypatch):
+    import dishari.advisories as module
+
+    def broken(envelope, source_text):
+        raise ValueError("boom")
+
+    monkeypatch.setattr(module, "_LAYERS", (("boundary", module._boundary_advisory), ("field_unit", broken)))
+    result = verify(FIN04, FIN04_TEXT)
+    assert result["status"] == "live" and result["review_reasons"] == []
+    assert result["advisories"][1]["detail"][0]["status"] == "error"
+
+
+def test_correct_rule_stays_live():
+    result = verify(FIN04, FIN04_TEXT)
+    assert result["status"] == "live" and result["review_reasons"] == []
+
+
 # --- officer sees advisories and can still approve -----------------------------------
 
 def fin04_adapters(envelope):
@@ -147,7 +200,7 @@ def test_officer_sees_boundary_advisory_in_queue_and_can_approve(database):
         assert details["advisories"] == queue[0]["advisories"]
         assert details["verification"]["advisories"] == queue[0]["advisories"]
 
-        approved = client.post("/schemes/apy/1/approve", json={"reviewer": OFFICER}, headers=ADMIN_HEADERS)
+        approved = client.post("/schemes/apy/1/approve", json={"reviewer": OFFICER}, headers=officer_headers(OFFICER))
         assert approved.status_code == 200
         assert approved.json()["decision"] == "approved"
         assert client.get("/schemes/apy").json()["review_state"] == "approved"
@@ -163,7 +216,8 @@ def test_old_verification_without_advisories_still_loads_and_queues(database):
         assert queue.status_code == 200
         assert [(row["scheme_id"], row["advisories"]) for row in queue.json()] == [(SCHEME, [])]
         assert client.get(f"/schemes/{SCHEME}").json()["advisories"] == []
-        assert client.post(f"/schemes/{SCHEME}/1/approve", json={"reviewer": OFFICER}, headers=ADMIN_HEADERS).status_code == 200
+        assert client.post(f"/schemes/{SCHEME}/1/approve", json={"reviewer": OFFICER},
+                           headers=officer_headers(OFFICER)).status_code == 200
 
 
 def test_stored_advisories_tolerates_old_and_odd_shapes():
