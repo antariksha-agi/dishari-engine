@@ -56,6 +56,7 @@ def compare(
             "verdict_a": result_a["verdict"], "verdict_b": result_b["verdict"],
             "decided_by_a": result_a["decided_by"], "decided_by_b": result_b["decided_by"],
             "missing_a": result_a["missing"], "missing_b": result_b["missing"],
+            **_unknown_trace(result_a, "_a"), **_unknown_trace(result_b, "_b"),
         }
         bank_missing = list(dict.fromkeys(
             result_a.get("bank_profile_missing", []) + result_b.get("bank_profile_missing", [])))
@@ -101,7 +102,7 @@ def flag_rows(
         verdicts[result["verdict"]] += 1
         if result["verdict"] in FLAGGED_VERDICTS:
             item = {"id": row["id"], "verdict": result["verdict"],
-                    "decided_by": result["decided_by"], "missing": result["missing"]}
+                    "decided_by": result["decided_by"], "missing": result["missing"], **_unknown_trace(result)}
             if result.get("bank_profile_missing"):
                 item["bank_profile_missing"] = result["bank_profile_missing"]
             flagged.append(item)
@@ -115,6 +116,13 @@ def flag_rows(
         "flagged": flagged,
         "errors": errors,
     }
+
+
+def _unknown_trace(result: dict, suffix: str = "") -> dict:
+    """unknown_paths and info of a traced insufficient_data result (see evaluate(paths=...)), else nothing."""
+    if result["verdict"] != "insufficient_data" or "unknown_paths" not in result:
+        return {}
+    return {f"unknown_paths{suffix}": result["unknown_paths"], f"info{suffix}": result["info"]}
 
 
 def _checked_and_prepared(

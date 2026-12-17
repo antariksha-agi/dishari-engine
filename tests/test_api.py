@@ -247,6 +247,7 @@ def test_swagger_and_openapi_match_the_endpoint_contract(client):
         "/compile": "post",
         "/schemes": "get",
         "/schemes/{scheme_id}": "get",
+        "/schemes/{scheme_id}/{version}": "get",
         "/schemes/{scheme_id}/revisions": "post",
         "/evaluate": "post",
         "/path-to-eligible": "post",
