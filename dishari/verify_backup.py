@@ -68,12 +68,14 @@ check, for what the text alone cannot settle:
 """
 
 import re
+from bisect import bisect_right
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
 from . import registry
 from .arithmetic import MUL_OPS, MulError, is_mul, parse_mul, parse_mul_for, percent
 from .cut import find_eligibility
+from .evaluate import traced_nodes
 
 
 CHECK_ORDER = ("schema", "number_grounding", "direction", "coverage", "structural_sanity")
@@ -317,6 +319,48 @@ def _declared_conversions(envelope: object) -> list[tuple[Decimal, Decimal]]:
         return []
     return [(Decimal(str(item["from"])), Decimal(str(item["to"]))) for item in items
             if isinstance(item, dict) and _is_number(item.get("from")) and _is_number(item.get("to"))]
+
+
+def quote_spans(quote: object, source_text: str) -> list[list[int]]:
+    """Every [start, end) in the raw source_text where quote_in_source's match occurs.
+
+    The match is the verifier's own: the whitespace-collapsed quote as a substring of the
+    whitespace-collapsed document. Each occurrence (overlapping ones included) is mapped back to raw
+    offsets; source_text[start:end] collapses to the quote. No occurrence is preferred over another."""
+    needle = _collapse(quote)
+    if not needle or not isinstance(source_text, str):
+        return []
+    runs, starts, position = [], [], 0  # non-whitespace runs: raw (start, end), and collapsed start
+    index, length = 0, len(source_text)
+    while index < length:
+        if source_text[index].isspace():
+            index += 1
+            continue
+        end = index
+        while end < length and not source_text[end].isspace():
+            end += 1
+        runs.append((index, end))
+        starts.append(position)
+        position += end - index + 1
+        index = end
+    collapsed = " ".join(source_text[start:end] for start, end in runs)
+
+    def raw(offset: int) -> int:  # a collapsed offset of a non-space character -> its raw offset
+        run = bisect_right(starts, offset) - 1
+        return runs[run][0] + offset - starts[run]
+
+    spans, found = [], collapsed.find(needle)
+    while found != -1:
+        spans.append([raw(found), raw(found + len(needle) - 1) + 1])
+        found = collapsed.find(needle, found + 1)
+    return spans
+
+
+def leaf_quotes(envelope: object, source_text: str) -> dict[str, list[list[int]]]:
+    """{path: quote_spans(node's source)} for every leaf and note of the rule (paths as traced_nodes).
+    [] where the quote is not in the text (possible only for a quarantined revision)."""
+    rule = envelope.get("rule") if isinstance(envelope, dict) else None
+    return {path: quote_spans(node.get("source"), source_text) for path, node in traced_nodes(rule)}
 
 
 def _quote_in_source(nodes: list, full_source: str) -> dict:

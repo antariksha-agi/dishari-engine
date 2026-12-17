@@ -57,6 +57,8 @@ class _Result:
     winning_any: bool = False
     # Bank profile facts a mul threshold needed but did not get: never applicant facts.
     bank_missing: tuple[str, ...] = ()
+    # Paths of the leaves and discretion nodes that were unknown; only when paths were given.
+    unknown: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -291,8 +293,49 @@ def _compare(field: _Field, op: str, fact, operand, evaluation_date: date) -> bo
     return _ORDER_OPS[op](ordered_fact, operand)
 
 
+def traced_nodes(rule: object) -> list[tuple[str, dict]]:
+    """(path, node) for every field/op leaf and every preference or discretion note, in rule order.
+
+    Paths are as dishari/attestation.py:leaf_paths writes them: "rule.all[1].any[0]", ".not" for a negation.
+    """
+    found: list[tuple[str, dict]] = []
+
+    def walk(node: object, path: str) -> None:
+        if not isinstance(node, dict) or "needs_human_review" in node:
+            return
+        if node.keys() == {"not"}:
+            walk(node["not"], path + ".not")
+        elif node.keys() in ({"all"}, {"any"}):
+            key = "all" if "all" in node else "any"
+            if isinstance(node[key], list):
+                for index, child in enumerate(node[key]):
+                    walk(child, f"{path}.{key}[{index}]")
+        elif ("field" in node and "op" in node) or node.keys() in ({"preference", "source"}, {"discretion", "source"}):
+            found.append((path, node))
+
+    walk(rule, "rule")
+    return found
+
+
+def node_paths(rule: object) -> dict[int, str]:
+    """{id(node): path} of traced_nodes(rule), for evaluate(paths=...). Keyed by id(): valid only while
+    that rule object is alive and unchanged, so compute it once per rule and evaluate that same object."""
+    return {id(node): path for path, node in traced_nodes(rule)}
+
+
+def _unknown(node: dict, paths: Mapping[int, str] | None, **result) -> _Result:
+    path = paths.get(id(node)) if paths else None
+    return _Result(_Truth.UNKNOWN, unknown=() if path is None else (path,), **result)
+
+
+def _traced(evidence: dict, node: dict, paths: Mapping[int, str] | None) -> dict:
+    path = paths.get(id(node)) if paths else None
+    return evidence if path is None else {**evidence, "leaf_path": path}
+
+
 def _evaluate_leaf(
     node: dict, facts: dict, fields: Mapping[str, _Field], dates: _Dates, notes: list[str],
+    paths: Mapping[int, str] | None = None,
 ) -> _Result:
     name, op, source = node["field"], node["op"], node["source"]
     field = fields.get(name) if isinstance(name, str) else None
@@ -332,9 +375,9 @@ def _evaluate_leaf(
     if not compatible:
         raise UnsupportedRuleError("Rule uses an unsupported operator or field combination.")
     if mul is not None:
-        return _evaluate_mul(node, mul, facts, fact_name, dates.bank)
+        return _evaluate_mul(node, mul, facts, fact_name, dates.bank, paths)
     if fact_name not in facts:
-        return _Result(_Truth.UNKNOWN, missing=(fact_name,))
+        return _unknown(node, paths, missing=(fact_name,))
 
     fact = facts[fact_name]
     if field.derived:
@@ -344,39 +387,41 @@ def _evaluate_leaf(
             note = "Age cannot be evaluated because the date of birth is after the reference date."
             if note not in notes:
                 notes.append(note)
-            return _Result(_Truth.UNKNOWN)
+            return _unknown(node, paths)
         birthday_pending = (reference.month, reference.day) < (born.month, born.day)
         fact = reference.year - born.year - birthday_pending
     truth = _Truth.TRUE if _compare(field, op, fact, operand, dates.evaluation) else _Truth.FALSE
     evidence = {**node, "fact": fact}
     if isinstance(node.get("value"), list):
         evidence["value"] = node["value"].copy()
-    return _Result(truth, evidence=(_Evidence(evidence),))
+    return _Result(truth, evidence=(_Evidence(_traced(evidence, node, paths)),))
 
 
-def _evaluate_mul(node: dict, mul: tuple, facts: dict, fact_name: str, bank: Mapping | None) -> _Result:
+def _evaluate_mul(node: dict, mul: tuple, facts: dict, fact_name: str, bank: Mapping | None,
+                  paths: Mapping[int, str] | None = None) -> _Result:
     """fact <op> coef x bank fact, in exact decimals. A missing fact or bank fact is unknown, never zero."""
     coef, bank_name = mul
     missing = () if fact_name in facts else (fact_name,)
     bank_missing = () if bank is not None and bank_name in bank else (bank_name,)
     if missing or bank_missing:
-        return _Result(_Truth.UNKNOWN, missing=missing, bank_missing=bank_missing)
+        return _unknown(node, paths, missing=missing, bank_missing=bank_missing)
     limit = threshold(coef, bank[bank_name])
     fact = facts[fact_name]
     truth = _Truth.TRUE if _ORDER_OPS[node["op"]](exact(fact), limit) else _Truth.FALSE
     evidence = {**node, "value": {MUL: list(node["value"][MUL])}, "fact": fact, "threshold": decimal_text(limit)}
-    return _Result(truth, evidence=(_Evidence(evidence),))
+    return _Result(truth, evidence=(_Evidence(_traced(evidence, node, paths)),))
 
 
 def _evaluate_node(
     node: object, facts: dict, fields: Mapping[str, _Field], dates: _Dates, notes: list[str],
+    paths: Mapping[int, str] | None = None,
 ) -> _Result | None:
     if not isinstance(node, dict):
         raise UnsupportedRuleError("Rule node must be an object.")
     if "needs_human_review" in node:
         raise UnsupportedRuleError("Rule requires human review.")
     if node.keys() in ({"field", "op", "value", "source"}, {"field", "op", "source"}):
-        return _evaluate_leaf(node, facts, fields, dates, notes)
+        return _evaluate_leaf(node, facts, fields, dates, notes, paths)
     if node.keys() in ({"preference", "source"}, {"discretion", "source"}):
         if not all(isinstance(text, str) and text.strip() for text in node.values()):
             raise UnsupportedRuleError("Rule note requires text and a source sentence.")
@@ -386,9 +431,9 @@ def _evaluate_node(
                 notes.append(f"Source: {node['source']}")
             return None
         notes.append("decided by the issuing authority")
-        return _Result(_Truth.UNKNOWN)
+        return _unknown(node, paths)
     if node.keys() == {"not"}:
-        child = _evaluate_node(node["not"], facts, fields, dates, notes)
+        child = _evaluate_node(node["not"], facts, fields, dates, notes, paths)
         if child is None or child.truth is _Truth.UNKNOWN:
             return child
         truth = _Truth.FALSE if child.truth is _Truth.TRUE else _Truth.TRUE
@@ -405,7 +450,7 @@ def _evaluate_node(
     # Visit every branch before using a decisive child. A later branch can be unsupported.
     results = []
     for child in children:
-        result = _evaluate_node(child, facts, fields, dates, notes)
+        result = _evaluate_node(child, facts, fields, dates, notes, paths)
         if result is not None:
             results.append(result)
     if not results:
@@ -419,7 +464,8 @@ def _evaluate_node(
     if unknowns:
         missing = tuple(dict.fromkeys(field for child in unknowns for field in child.missing))
         bank_missing = tuple(dict.fromkeys(field for child in unknowns for field in child.bank_missing))
-        return _Result(_Truth.UNKNOWN, missing=missing, bank_missing=bank_missing)
+        unknown = tuple(dict.fromkeys(path for child in unknowns for path in child.unknown))
+        return _Result(_Truth.UNKNOWN, missing=missing, bank_missing=bank_missing, unknown=unknown)
 
     truth = _Truth.TRUE if group == "all" else _Truth.FALSE
     # The brief's successful ALL explains the winning alternative inside it.
@@ -498,7 +544,8 @@ def _scheme_dates(envelope: dict, evaluation: date, bank: Mapping | None = None)
 
 
 def _evaluate(facts: dict, envelope: dict, evaluation_date: str, version: str,
-              fields: Mapping[str, _Field], bank: Mapping | None = None) -> dict:
+              fields: Mapping[str, _Field], bank: Mapping | None = None,
+              paths: Mapping[int, str] | None = None) -> dict:
     evaluation = parse_evaluation_date(evaluation_date)
     _validate_facts(facts, fields)
     _validate_bank(bank, fields)
@@ -508,7 +555,7 @@ def _evaluate(facts: dict, envelope: dict, evaluation_date: str, version: str,
         raise InvalidApplicantInput("Date of birth cannot be after the evaluation date.")
     notes: list[str] = []
     try:
-        result = _evaluate_node(envelope["rule"], facts, fields, dates, notes)
+        result = _evaluate_node(envelope["rule"], facts, fields, dates, notes, paths)
     except RecursionError:
         raise UnsupportedRuleError("Rule nesting exceeds the supported depth.") from None
 
@@ -543,6 +590,9 @@ def _evaluate(facts: dict, envelope: dict, evaluation_date: str, version: str,
     if result.bank_missing:
         # Separate from "missing": the applicant cannot provide these; the bank's profile must.
         answer["bank_profile_missing"] = list(result.bank_missing)
+    if paths is not None:
+        # Trace mode (node_paths(envelope["rule"])): decided_by leaves carry leaf_path above.
+        answer["unknown_paths"] = list(result.unknown)
     return answer
 
 
@@ -567,8 +617,9 @@ def build_evaluator(registry: dict) -> Callable[[dict, dict, str], dict]:
     snapshot = MappingProxyType(fields)
     version = registry["version"]
 
-    def evaluate_with_registry(facts: dict, envelope: dict, evaluation_date: str, bank: Mapping | None = None) -> dict:
-        return _evaluate(facts, envelope, evaluation_date, version, snapshot, bank)
+    def evaluate_with_registry(facts: dict, envelope: dict, evaluation_date: str, bank: Mapping | None = None,
+                               paths: Mapping[int, str] | None = None) -> dict:
+        return _evaluate(facts, envelope, evaluation_date, version, snapshot, bank, paths)
 
     return evaluate_with_registry
 
@@ -593,7 +644,8 @@ def build_pinned_evaluator(latest: dict, snapshot_for: Callable[[str], dict]) ->
             evaluators[version] = (build_evaluator(snapshot), frozenset(names))
         return evaluators[version]
 
-    def evaluate_pinned(facts: dict, envelope: dict, evaluation_date: str, bank: Mapping | None = None) -> dict:
+    def evaluate_pinned(facts: dict, envelope: dict, evaluation_date: str, bank: Mapping | None = None,
+                        paths: Mapping[int, str] | None = None) -> dict:
         version = envelope.get("fact_schema_version", latest["version"]) if isinstance(envelope, dict) else None
         if not isinstance(version, str):
             raise UnsupportedRuleError("Envelope uses an unsupported fact schema version.")
@@ -609,7 +661,7 @@ def build_pinned_evaluator(latest: dict, snapshot_for: Callable[[str], dict]) ->
             if newer:
                 latest_check(newer)
                 facts = {name: value for name, value in facts.items() if name in names}
-        return evaluator(facts, envelope, evaluation_date, bank)
+        return evaluator(facts, envelope, evaluation_date, bank, paths)
 
     return evaluate_pinned
 
@@ -631,12 +683,15 @@ except RegistryLoadError as exc:
     _REGISTRY_ERROR = str(exc)
 
 
-def evaluate(facts: dict, envelope: dict, evaluation_date: str, bank: Mapping | None = None) -> dict:
+def evaluate(facts: dict, envelope: dict, evaluation_date: str, bank: Mapping | None = None,
+             paths: Mapping[int, str] | None = None) -> dict:
     """Evaluate a v1 rule against the registry snapshot built at import.
 
     bank: trusted bank profile facts ({capital_funds_inr: ...}) for mul thresholds, or None, which
     leaves every mul threshold unknown (reported in "bank_profile_missing").
+    paths: node_paths(envelope["rule"]) to trace: each decided_by leaf gains leaf_path, and the answer
+    gains unknown_paths (the leaves and discretion nodes that were unknown). Omitted, the answer is unchanged.
     """
     if _DEFAULT_EVALUATOR is None:
         raise RegistryLoadError(_REGISTRY_ERROR)
-    return _DEFAULT_EVALUATOR(facts, envelope, evaluation_date, bank)
+    return _DEFAULT_EVALUATOR(facts, envelope, evaluation_date, bank, paths)
