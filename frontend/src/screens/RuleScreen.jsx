@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import CircularPane from '../components/CircularPane.jsx';
 import RuleTree from '../components/RuleTree.jsx';
 import TraceLine from '../components/TraceLine.jsx';
-import { Direction, Hash, Verdict, commonDirection } from '../components/common.jsx';
-import { isRupeeField, groupIndian, longDate, reviewWord, rupees, verdictWord } from '../lib/format.js';
+import { Direction, Hash, ReviewBadge, Verdict, commonDirection } from '../components/common.jsx';
+import Icon from '../components/Icon.jsx';
+import { comparison, factText } from '../lib/book.js';
+import { longDate, reviewWord, verdictWord } from '../lib/format.js';
 import {
-  advisoryNotes, fieldLabel, fieldMeta, nodeAt, opWords, ruleRows, thresholdLines, utf16Spans, valueText,
+  advisoryNotes, fieldLabel, nodeAt, opWords, ruleRows, thresholdLines, utf16Spans, valueText,
 } from '../lib/rule.js';
 import { conditionWords, plainText, reasonLine, reasonWords } from '../lib/wording.js';
 
@@ -16,13 +18,6 @@ function revisionDirection(error) {
   if (error.status === 404) return 'That revision does not exist. Choose another version.';
   if (error.status === 422) return 'That scheme identifier is not valid. Choose a scheme from the list.';
   return commonDirection(error) || 'The rule could not be loaded. Give the operator the line below.';
-}
-
-function factText(registry, field, fact) {
-  if (fact === undefined || fact === null) return 'no value';
-  if (typeof fact === 'boolean') return fact ? 'yes' : 'no';
-  if (typeof fact === 'number') return isRupeeField(fieldMeta(registry, field)) ? rupees(fact) : groupIndian(fact);
-  return String(fact);
 }
 
 /** The reasons a flagged row gives, each with the path it lights (or null). */
@@ -45,6 +40,7 @@ function traceReasons(focus, rule, registry) {
       path: item.leaf_path || null,
       text: `${fieldLabel(registry, item.field)} ${opWords(item.op)}${value ? ` ${value}` : ''}${negated}. The book has ${factText(registry, item.field, item.fact)}.`,
       threshold: thresholdLines(item, registry, focus.bankProfile),
+      figures: comparison(item, registry),
       missingPath: !item.leaf_path,
     });
   }
@@ -107,6 +103,7 @@ export default function RuleScreen({
     for (const item of schemes || []) if (!seen.has(item.scheme_id)) seen.set(item.scheme_id, item.name);
     return [...seen.entries()];
   }, [schemes]);
+  const schemeName = (schemes || []).find((item) => item.scheme_id === selection?.schemeId)?.name;
   const versions = (schemes || []).filter((item) => item.scheme_id === selection?.schemeId);
 
   const reasons = activeFocus ? traceReasons(activeFocus, rule, registry) : [];
@@ -120,61 +117,80 @@ export default function RuleScreen({
 
   return (
     <div className="screen rule-screen">
-      {!present && (
-        <div className="picker" role="group" aria-label="Choose a rule">
-          <label>
-            <span>Scheme</span>
-            <select
-              value={selection?.schemeId || ''}
-              onChange={(event) => {
-                const id = event.target.value;
-                const newest = (schemes || []).find((item) => item.scheme_id === id);
-                if (newest) onSelect({ schemeId: id, version: newest.version });
-                setSelectedPath(null);
-              }}
-            >
-              <option value="" disabled>Choose a scheme</option>
-              {schemeIds.map(([id, name]) => <option key={id} value={id}>{name} ({id})</option>)}
-            </select>
-          </label>
-          <label>
-            <span>Version</span>
-            <select
-              value={selection ? String(selection.version) : ''}
-              disabled={!versions.length}
-              onChange={(event) => {
-                onSelect({ schemeId: selection.schemeId, version: Number(event.target.value) });
-                setSelectedPath(null);
-              }}
-            >
-              {!versions.length && <option value="">None</option>}
-              {versions.map((item) => (
-                <option key={item.version} value={item.version}>
-                  v{item.version}, {reviewWord(item.review_state).toLowerCase()}
-                </option>
-              ))}
-            </select>
-          </label>
+      {!selection && !present && (
+        <header className="page-head">
+          <div>
+            <h1>Rules</h1>
+            <p className="lead">Every condition is tied to the sentence in the circular it was read from.</p>
+          </div>
+        </header>
+      )}
+      {selection && (
+        <div className="rule-head">
+          {details && (
+            <div className={`revision-line${activeFocus ? ' is-quiet' : ''}`}>
+              <h1>{schemeName || selection.schemeId}</h1>
+              <div className="revision-facts">
+                <span className="rule-id">{details.envelope?.scheme_id || selection.schemeId} v{details.version ?? selection.version}</span>
+                <ReviewBadge state={details.review_state} />
+                {details.author && <span>Written by {details.author}</span>}
+                {details.envelope?.source_hash && <span>Source <Hash value={details.envelope.source_hash} /></span>}
+              </div>
+            </div>
+          )}
+          {!present && (
+            <div className="picker" role="group" aria-label="Choose a rule">
+              <label>
+                <span>Scheme</span>
+                <select
+                  value={selection?.schemeId || ''}
+                  onChange={(event) => {
+                    const id = event.target.value;
+                    const newest = (schemes || []).find((item) => item.scheme_id === id);
+                    if (newest) onSelect({ schemeId: id, version: newest.version });
+                    setSelectedPath(null);
+                  }}
+                >
+                  <option value="" disabled>Choose a scheme</option>
+                  {schemeIds.map(([id, name]) => <option key={id} value={id}>{name} ({id})</option>)}
+                </select>
+              </label>
+              <label>
+                <span>Version</span>
+                <select
+                  value={selection ? String(selection.version) : ''}
+                  disabled={!versions.length}
+                  onChange={(event) => {
+                    onSelect({ schemeId: selection.schemeId, version: Number(event.target.value) });
+                    setSelectedPath(null);
+                  }}
+                >
+                  {!versions.length && <option value="">None</option>}
+                  {versions.map((item) => (
+                    <option key={item.version} value={item.version}>
+                      v{item.version}, {reviewWord(item.review_state).toLowerCase()}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
         </div>
       )}
 
       {schemesError && <Direction text={commonDirection(schemesError) || 'The scheme list could not be loaded.'} error={schemesError} />}
       {schemes && !schemes.length && <Direction tone="info" text="Compile a circular first. Its rule appears here." />}
       {schemes && schemes.length > 0 && !selection && (
-        <p className="empty">Choose a scheme and version. Its conditions appear here beside the circular.</p>
+        <Register schemes={schemes} onOpen={(item) => {
+          onSelect({ schemeId: item.scheme_id, version: item.version });
+          setSelectedPath(null);
+        }} />
       )}
       {entry?.error && <Direction text={revisionDirection(entry.error)} error={entry.error} />}
       {entry?.loading && <p className="empty" role="status">Loading the rule.</p>}
 
       {details && (
         <>
-          <div className="revision-line">
-            <h1>{details.envelope?.scheme_id || selection.schemeId} v{details.version ?? selection.version}</h1>
-            <p>{reviewWord(details.review_state)}.</p>
-            {details.author && <p>Written by {details.author}.</p>}
-            {details.envelope?.source_hash && <p>Source <Hash value={details.envelope.source_hash} /></p>}
-          </div>
-
           {activeFocus && (
             <AccountHero
               focus={activeFocus}
@@ -187,7 +203,10 @@ export default function RuleScreen({
 
           <div className="panes" ref={panesRef}>
             <section className="tree-pane" aria-label="Rule">
-              <div className="pane-head"><h2>Rule</h2></div>
+              <div className="pane-head">
+                <h2>Rule</h2>
+                <p className="pane-note">Choose a condition to see its wording.</p>
+              </div>
               <div className="tree-scroll" data-pane>
                 {rows.length ? (
                   <RuleTree
@@ -213,6 +232,70 @@ export default function RuleScreen({
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** Stored schemes, newest revision of each, as a register to open from. */
+function Register({ schemes, onOpen }) {
+  const latest = new Map();
+  for (const item of schemes) {
+    const entry = latest.get(item.scheme_id);
+    if (!entry) latest.set(item.scheme_id, { item, count: 1 });
+    else {
+      entry.count += 1;
+      if (item.version > entry.item.version) entry.item = item;
+    }
+  }
+  return (
+    <div className="panel register table-scroll">
+      <table className="data-table">
+        <thead>
+          <tr>
+            <th scope="col">Scheme</th>
+            <th scope="col">Latest revision</th>
+            <th scope="col">Review</th>
+            <th scope="col" className="num">Revisions</th>
+            <th scope="col"><span className="visually-hidden">Open</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {[...latest.values()].map(({ item, count }) => (
+            <tr key={item.scheme_id} className="clickable" onClick={() => onOpen(item)} data-scheme={item.scheme_id}>
+              <th scope="row">
+                <button type="button" className="row-open" onClick={(event) => { event.stopPropagation(); onOpen(item); }}>
+                  {item.name}
+                </button>
+                <span className="rule-id">{item.scheme_id}</span>
+              </th>
+              <td>v{item.version}</td>
+              <td><ReviewBadge state={item.review_state} /></td>
+              <td className="num">{count}</td>
+              <td className="row-arrow"><Icon name="right" /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** A figure against its limit, drawn to one scale. The two numbers are written out as well. */
+function LimitBar({ figures }) {
+  const top = Math.max(figures.fact, figures.limit) * 1.06;
+  const at = (value) => `${(value / top) * 100}%`;
+  return (
+    <div className="limit-bar">
+      <div className="limit-row">
+        <span>In the book</span>
+        <span className="limit-track"><span className="limit-fill is-fact" style={{ width: at(figures.fact) }} /></span>
+        <strong>{figures.factText}</strong>
+      </div>
+      <div className="limit-row">
+        <span>{figures.ceiling ? 'Limit' : 'Minimum'}</span>
+        <span className="limit-track"><span className="limit-fill" style={{ width: at(figures.limit) }} /></span>
+        <strong>{figures.limitText}</strong>
+      </div>
     </div>
   );
 }
@@ -277,13 +360,19 @@ function AccountHero({ focus, reasons, selectedPath, onChoose, registry }) {
     : 'The server gave no condition for this row.');
   return (
     <section className="account-hero" aria-label="Why this account was flagged">
-      <p className="hero-account">Account {focus.accountId}</p>
-      <p className="hero-verdict">
-        <Verdict verdict={focus.verdict}>{verdictWord(focus.verdict)}</Verdict>
-        {' '}under {focus.schemeId} v{focus.version}
-        {focus.evaluationDate ? ` on ${longDate(focus.evaluationDate)}` : ''}.
-      </p>
-      <p className="hero-line">{line}</p>
+      <div className="hero-top">
+        <p className="hero-account">Account {focus.accountId}</p>
+        <p className="hero-verdict">
+          <Verdict verdict={focus.verdict}>{verdictWord(focus.verdict)}</Verdict>
+          <span>
+            under {focus.schemeId} v{focus.version}
+            {focus.evaluationDate ? ` on ${longDate(focus.evaluationDate)}` : ''}
+          </span>
+        </p>
+      </div>
+      {/* A circular's own note can end with the words this line already opens with. */}
+      <p className="hero-line">{line.replace(/^(An officer decides): (.+?) \1\.$/, '$1: $2')}</p>
+      {primary?.figures && <LimitBar figures={primary.figures} />}
       {primary?.threshold && <p className="hero-sub">{primary.threshold.sub}</p>}
       {primary?.quote && <q className="quote">{primary.quote}</q>}
       {primary?.missingPath && (

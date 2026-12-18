@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 const DRAW_MS = 300;
 const GAP = 6;
 const DOT_R = 3.5;
+const MARGIN = 12;
 
 function reducedMotion() {
   return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -33,10 +34,10 @@ function measure(container) {
   const origin = container.getBoundingClientRect();
   const x1 = a.right - origin.left;
   const y1 = a.top + Math.min(a.height / 2, 14) - origin.top;
-  // The band's left edge. The band has side padding wider than the dot's radius (styles.css), so the
-  // dot centred on the edge covers only band padding and the gap before it, never a letter. The
-  // line stops 6px short of the edge.
-  const edge = b.left - origin.left;
+  // Land in the margin beside the lit line, not on the band itself: a span can start mid-line, and
+  // the line must never cross the words before it. The pane's padding (styles.css) leaves room.
+  const block = to.closest('p')?.getBoundingClientRect() || b;
+  const edge = Math.min(b.left, block.left) - MARGIN - origin.left;
   const x2 = edge - GAP;
   const y2 = b.top + b.height / 2 - origin.top;
   const bend = Math.max(24, (x2 - x1) / 2);

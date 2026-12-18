@@ -3,16 +3,17 @@ import {
   fieldLabel, fieldMeta, GROUP_WORDS, leafReview, opWords, valueText,
 } from '../lib/rule.js';
 import { plainText, reasonLine } from '../lib/wording.js';
+import Icon from './Icon.jsx';
 
 // The rule as a keyboard-navigable tree: Up/Down/Home/End move, Enter or Space chooses.
 // Each condition shows its field label, the operator in words, the value and its review state.
 
-function RowBody({ row, registry, details }) {
+function RowBody({ row, registry, details, selected }) {
   const { node, kind } = row;
   const rule = details?.envelope?.rule;
   const words = (text) => plainText(text, registry, rule);
-  if (kind === 'group') return <span className="group-word">{GROUP_WORDS[row.group]}</span>;
-  if (kind === 'not') return <span className="group-word">Not this</span>;
+  if (kind === 'group') return <span className={`group-word group-${row.group}`}>{GROUP_WORDS[row.group]}</span>;
+  if (kind === 'not') return <span className="group-word group-not">Not this</span>;
   if (kind === 'review') {
     return (
       <>
@@ -53,17 +54,25 @@ function RowBody({ row, registry, details }) {
           This field is not in the registry. Propose it to the registry owner before using it.
         </span>
       )}
-      {review.confirmed.map((item, index) => (
+      {/* The officer's reasoning opens with the condition; the Verifier section lists it all. */}
+      {selected ? review.confirmed.map((item, index) => (
         <span key={`c${index}`} className="leaf-review tone-attested">
           Confirmed by {item.author}: {item.justification}
         </span>
-      ))}
+      )) : review.confirmed.length > 0 && (
+        <span className="leaf-review tone-attested">
+          Confirmed by {[...new Set(review.confirmed.map((item) => item.author))].join(', ')}
+        </span>
+      )}
       {review.open.map((reason, index) => (
         <span key={`o${index}`} className="leaf-review tone-open">
           Not yet resolved. {reasonLine(reason, registry, rule)}
         </span>
       ))}
-      {review.tone === 'clear' && <span className="leaf-review">No open point.</span>}
+      {review.tone === 'clear' && <span className="visually-hidden">No open point.</span>}
+      <span className={`leaf-state tone-${review.tone}`}>
+        <Icon name={review.tone === 'open' ? 'alert' : 'check'} size={14} />
+      </span>
     </>
   );
 }
@@ -115,12 +124,12 @@ export default function RuleTree({
             aria-selected={selected}
             tabIndex={index === focusIndex ? 0 : -1}
             className={`tree-row kind-${row.kind}${selected ? ' selected' : ''}${marked ? ' marked' : ''}`}
-            style={{ paddingLeft: `${row.depth * 1.25 + 0.5}rem` }}
+            style={{ '--depth': row.depth }}
             onClick={() => onSelect(row.path)}
             onKeyDown={(event) => move(event, index)}
             data-trace-from={selected ? '' : undefined}
           >
-            <RowBody row={row} registry={registry} details={details} />
+            <RowBody row={row} registry={registry} details={details} selected={selected} />
           </li>
         );
       })}

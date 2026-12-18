@@ -17,6 +17,9 @@ export default function CircularPane({ title, text, spans, scrollKey, note }) {
     if (!pane || !first) return;
     const top = first.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
     pane.scrollTop = Math.max(0, top - pane.clientHeight / 3);
+    // Under a tall account summary the lit wording can still sit below the window: bring the page down to it.
+    const below = first.getBoundingClientRect().bottom + 96 - window.innerHeight;
+    if (below > 0) window.scrollBy({ top: below, behavior: 'instant' });
   }, [scrollKey]);
 
   return (

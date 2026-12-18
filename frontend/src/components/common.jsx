@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { API_BASE } from '../api.js';
-import { shortHash } from '../lib/format.js';
+import { reviewWord, shortHash } from '../lib/format.js';
+import Icon from './Icon.jsx';
 
 /** A direction line in the console's words, with the server's own message beneath it. */
 export function Direction({ text, error, tone = 'refusal' }) {
@@ -23,6 +24,18 @@ export function commonDirection(error) {
 
 export function Verdict({ verdict, children }) {
   return <span className={`verdict verdict-${verdict}`}>{children}</span>;
+}
+
+const REVIEW_ICONS = { approved: 'check', awaiting_approval: 'clock', rejected: 'cross', quarantined: 'hold' };
+
+/** A revision's review state as a word, with an icon and colour that repeat it. */
+export function ReviewBadge({ state }) {
+  return (
+    <span className={`badge badge-${state}`}>
+      <Icon name={REVIEW_ICONS[state] || 'alert'} size={14} />
+      {reviewWord(state)}
+    </span>
+  );
 }
 
 /** A hash shown short, with a button that copies the full value. */

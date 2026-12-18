@@ -102,7 +102,7 @@ function scalarText(value, meta) {
     return labels && typeof labels[value] === 'string' ? labels[value] : value;
   }
   if (typeof value === 'number' && isRupeeField(meta)) return rupees(value);
-  if (typeof value === 'number') return groupIndian(value);
+  if (typeof value === 'number') return `${groupIndian(value)}${meta?.unit === 'percent' ? '%' : ''}`;
   return String(value);
 }
 
