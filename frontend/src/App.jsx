@@ -5,6 +5,8 @@ import { bookTotals } from './lib/book.js';
 import { groupIndian } from './lib/format.js';
 import BookScreen, { initialBook } from './screens/BookScreen.jsx';
 import Placeholder from './screens/Placeholder.jsx';
+import ReportScreen from './screens/ReportScreen.jsx';
+import SignoffScreen from './screens/SignoffScreen.jsx';
 import RuleScreen from './screens/RuleScreen.jsx';
 import { inPack } from './pack.js';
 
@@ -42,13 +44,17 @@ function Console() {
   const [keyNote, setKeyNote] = useState(null);
   const inflight = useRef(new Set());
 
-  useEffect(() => {
-    api.registry().then(setRegistry, () => setRegistry(null));
+  const loadSchemes = useCallback(() => {
     api.listSchemes().then(
-      (list) => setSchemes(Array.isArray(list) ? list : []),
+      (list) => { setSchemes(Array.isArray(list) ? list : []); setSchemesError(null); },
       (error) => setSchemesError(error),
     );
   }, []);
+
+  useEffect(() => {
+    api.registry().then(setRegistry, () => setRegistry(null));
+    loadSchemes();
+  }, [loadSchemes]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('present', present);
@@ -68,6 +74,20 @@ function Console() {
     );
   }, []);
 
+  // After a sign-off decision the revision's review state changed: reload the list and that revision.
+  const afterDecision = useCallback((schemeId, version) => {
+    loadSchemes();
+    if (!schemeId) return;
+    const key = `${schemeId}@${version}`;
+    inflight.current.delete(key);
+    setRevisions((current) => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+    loadRevision(schemeId, version);
+  }, [loadSchemes, loadRevision]);
+
   const trace = (request) => {
     setSelection({ schemeId: request.schemeId, version: request.version });
     setFocus({ ...request, nonce: Date.now() });
@@ -77,7 +97,7 @@ function Console() {
   const reachable = {
     circular: true,
     rule: Boolean(schemes && schemes.length),
-    signoff: Boolean(selection),
+    signoff: Boolean(schemes),
     book: Boolean(schemes && schemes.some((item) => inPack(item.scheme_id) && item.review_state === 'approved')),
     report: book.results.length > 0,
   };
@@ -159,7 +179,23 @@ function Console() {
             present={present}
           />
         )}
-        {(step === 'circular' || step === 'signoff' || step === 'report') && (
+        {step === 'signoff' && (
+          <SignoffScreen
+            registry={registry}
+            revisions={revisions}
+            loadRevision={loadRevision}
+            onDecided={afterDecision}
+            onOpenRule={(schemeId, version) => {
+              setSelection({ schemeId, version });
+              setFocus(null);
+              setStep('rule');
+            }}
+          />
+        )}
+        {step === 'report' && (
+          <ReportScreen schemes={schemes} registry={registry} revisions={revisions} book={book} onGo={setStep} />
+        )}
+        {step === 'circular' && (
           <Placeholder step={step} reachable={reachable} onGo={setStep} />
         )}
       </main>
@@ -181,7 +217,7 @@ function stepStatus({ schemes, schemesError, selection, book }) {
     signoff: schemes ? (waiting ? `${groupIndian(waiting)} waiting` : 'None waiting') : loading,
     book: totals ? `${groupIndian(totals.flagged)} of ${groupIndian(totals.screened)} flagged`
       : (schemes ? `${signed} ${signed === 1 ? 'rule' : 'rules'} ready` : loading),
-    report: book.results.length ? 'Next stage' : 'After screening',
+    report: totals ? `${groupIndian(totals.flagged)} exceptions` : 'After screening',
   };
 }
 

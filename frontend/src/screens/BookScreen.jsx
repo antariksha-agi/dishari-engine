@@ -48,7 +48,7 @@ function readProfile(text) {
  * circular's own wording (shown in Literata). Discretion and missing-data rows group under the
  * quote of the condition that could not be decided.
  */
-function rowClause(row, rule, registry) {
+export function rowClause(row, rule, registry) {
   const sources = [];
   let closed = null;
   for (const item of row.decided_by_a || []) {

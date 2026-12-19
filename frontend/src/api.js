@@ -111,11 +111,21 @@ export const api = {
   listSchemes: () => request('/schemes'),
   getRevision: (schemeId, version) => request(`/schemes/${enc(schemeId)}/${enc(String(version))}`),
   /** body: the JSON text of {book, bank_profile?}, already size-checked by the caller. */
+  reviewQueue: () => request('/review/queue'),
+  /** Approve as the officer whose key is held. The server refuses the revision's own author (409). */
+  approve: (schemeId, version) => request(
+    `/schemes/${enc(schemeId)}/${enc(String(version))}/approve`,
+    { method: 'POST', body: jsonBody({}), keyed: true },
+  ),
+  reject: (schemeId, version, reason) => request(
+    `/schemes/${enc(schemeId)}/${enc(String(version))}/reject`,
+    { method: 'POST', body: jsonBody({ reason }), keyed: true },
+  ),
   batch: (schemeId, version, evaluationDate, body) => request(
     `/batch?scheme_a=${enc(schemeId)}&version_a=${enc(String(version))}&evaluation_date=${enc(evaluationDate)}`,
     { method: 'POST', body, timeoutMs: 120000 },
   ),
 };
 
-// Keyed routes (compile, revisions, approve, reject) arrive with the Circular and Sign-off steps.
+// Keyed routes still to come (compile, revisions) arrive with the Circular step.
 export const keyedRequest = (path, options = {}) => request(path, { ...options, keyed: true });

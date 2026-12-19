@@ -528,8 +528,70 @@ html.present .rule-head { margin-bottom: 0.9rem; }
 html.present .revision-facts { margin-top: 0.25rem; }
 html.present .key-field { display: none; }
 
+/* Sign-off */
+textarea { font: inherit; color: inherit; width: 100%; padding: 0.55rem 0.7rem; border: 1px solid var(--control-edge); border-radius: var(--radius-small); background: var(--surface); resize: vertical; }
+textarea:focus-visible { outline: 3px solid var(--carbon-blue); outline-offset: 1px; }
+.signoff-queue { padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+.queue-head { align-items: center; }
+.signoff-queue .empty { color: var(--ink-soft); }
+.data-table tr.is-chosen { background: var(--carbon-tint); }
+.signoff-detail .revision-line { margin-bottom: 1rem; }
+.signoff-detail .revision-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin-top: 0.35rem; }
+.signoff-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(18rem, 2fr); gap: 1.5rem; align-items: start; }
+.signoff-rule { padding: 1rem 1.25rem; }
+.signoff-rule h3 { font-size: 0.9375rem; margin-bottom: 0.6rem; }
+.signoff-rule .findings { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--hairline); }
+.signoff-rule .findings li + li { margin-top: 0.4rem; }
+.signoff-boxes { display: grid; gap: 1rem; }
+.sign-box { border: 1px solid var(--ledger-ink); border-radius: var(--radius-small); padding: 0.9rem 1.1rem 1rem; background: var(--surface); min-height: 6.5rem; }
+.sign-box.is-open { border-style: dashed; border-color: var(--control-edge); }
+.sign-box.is-approved { border-color: var(--passbook-green); box-shadow: inset 4px 0 0 var(--passbook-green); }
+.sign-box.is-rejected { border-color: var(--stamp-maroon); box-shadow: inset 4px 0 0 var(--stamp-maroon); }
+.sign-label { font-size: 0.8125rem; font-weight: 600; color: var(--ink-soft); }
+.sign-name { font-size: 1.375rem; font-weight: 600; margin-top: 0.25rem; }
+.sign-name.is-waiting { font-size: 1rem; font-weight: 500; color: var(--ink-soft); }
+.sign-when { font-size: 0.875rem; color: var(--ink-soft); margin-top: 0.15rem; }
+.sign-reason { font-size: 0.875rem; margin-top: 0.5rem; }
+.sign-refusal { border-left: 4px solid var(--stamp-maroon); background: var(--maroon-tint); padding: 0.75rem 0.9rem; border-radius: var(--radius-small); }
+.sign-refusal > p:first-child { color: var(--stamp-maroon); font-weight: 600; }
+.sign-actions { display: grid; gap: 0.75rem; }
+.sign-actions .hint { display: flex; align-items: center; gap: 0.35rem; }
+.sign-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+button.approve { background: var(--passbook-green); border-color: var(--passbook-green); gap: 0.4rem; }
+button.approve:hover:not(:disabled) { background: #335a40; border-color: #335a40; }
+button.reject { border-color: var(--stamp-maroon); color: var(--stamp-maroon); font-weight: 600; gap: 0.4rem; }
+.reject-form { display: grid; gap: 0.6rem; }
+.reject-form label { display: grid; gap: 0.3rem; font-size: 0.875rem; font-weight: 500; }
+.sign-done { display: flex; align-items: center; gap: 0.4rem; color: var(--passbook-green); font-weight: 600; }
+html.present .sign-name { font-size: 1.75rem; }
+
+/* Report */
+.report-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem; }
+.report-actions button { gap: 0.4rem; }
+.report { padding: 2rem 2.25rem; max-width: 72rem; }
+.report-kicker { font-size: 0.8125rem; font-weight: 600; color: var(--ink-soft); }
+.report-head h1 { margin-top: 0.2rem; }
+.report-facts { display: flex; flex-wrap: wrap; gap: 0.75rem 2.5rem; margin: 1rem 0 0; padding-bottom: 1.25rem; border-bottom: 2px solid var(--ledger-ink); }
+.report-facts dt { font-size: 0.8125rem; color: var(--ink-soft); }
+.report-facts dd { margin: 0.1rem 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.report-section { margin-top: 1.75rem; }
+.report-section > h2 { font-size: 1.0625rem; margin-bottom: 0.75rem; }
+.report-section .book-warning { margin-top: 0.9rem; }
+.report-group { padding: 1rem 0 1.25rem; border-top: 1px solid var(--rule-grey); }
+.report-group .clause-text { max-width: 80ch; }
+.report-accounts { margin-top: 0.6rem; }
+.report-accounts td, .report-accounts th { padding-block: 0.45rem; }
+.report-foot { margin-top: 1.75rem; padding-top: 1rem; border-top: 1px solid var(--rule-grey); font-size: 0.875rem; color: var(--ink-soft); }
+.report-foot p + p { margin-top: 0.4rem; }
+
+@media (max-width: 1100px) {
+  .signoff-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media print {
-  .top, .step-rail, .book-form, .back, .row-arrow { display: none !important; }
+  .top, .step-rail, .book-form, .back, .row-arrow, .report-actions, button.copy, .key-banner { display: none !important; }
+  .report { border: 0; padding: 0; max-width: none; }
+  .report-group, .report-section .book-warning { break-inside: avoid; }
   body { background: #fff; }
   .book-layout { display: block; }
   .clause-group { break-inside: avoid; }

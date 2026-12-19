@@ -393,6 +393,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--base-url", "--base", dest="base", default=DEFAULT_BASE,
                         help=f"server URL used for every request (default {DEFAULT_BASE})")
+    parser.add_argument("--leave-for-signoff", action="store_true",
+                        help="stop after officer A writes the revisions, so a second officer signs them "
+                             "in the console's Sign-off step (steps 3 to 5 are skipped)")
     args = parser.parse_args(argv)
     if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
         sys.stdout.reconfigure(errors="replace")
@@ -413,6 +416,10 @@ def main(argv: list[str] | None = None) -> int:
         expect(*client.call("GET", "/health"), 200, "health check")
         register_ekyc(client, key_a, key_b)
         authored = author_revisions(client, key_a, compile_key)
+        if args.leave_for_signoff:
+            waiting = ", ".join(f"{scheme} v{version}" for scheme, version in authored.items())
+            print(f"\nLeft for sign-off in the console: {waiting}. Approve each with officer B's key.")
+            return 0
         approve(client, key_a, key_b, authored)
         flagged = run_batch(client, authored)
     except DemoStop as stop:
