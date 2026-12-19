@@ -1,0 +1,33 @@
+# Keeps the live demo API awake.
+#
+# Render's free plan sleeps after 15 minutes without traffic and keeps its SQLite database in /tmp,
+# so a sleep wipes every stored rule. This job calls /health every 10 minutes so the API never
+# sleeps. It needs no secrets. After a deploy, seed once with scripts/demo_flow.py.
+
+name: Keep demo awake
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: keep-demo-awake
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call /health (a cold start can take about a minute)
+        run: |
+          for attempt in $(seq 1 18); do
+            if curl -fsS --max-time 20 https://dishari-api-i46q.onrender.com/health; then echo; echo "Awake."; exit 0; fi
+            echo "Not answering yet (attempt $attempt); waiting 10 s."
+            sleep 10
+          done
+          echo "The API did not answer within 3 minutes." >&2
+          exit 1
