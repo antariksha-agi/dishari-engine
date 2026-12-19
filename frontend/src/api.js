@@ -112,6 +112,10 @@ export const api = {
   getRevision: (schemeId, version) => request(`/schemes/${enc(schemeId)}/${enc(String(version))}`),
   /** body: the JSON text of {book, bank_profile?}, already size-checked by the caller. */
   reviewQueue: () => request('/review/queue'),
+  /** Compile an approved circular with the model. The server checks the text against the approved source. */
+  compile: (name, sourceText, schemeId) => request('/compile', {
+    method: 'POST', body: jsonBody({ name, source_text: sourceText, scheme_id: schemeId }), keyed: true, timeoutMs: 150000,
+  }),
   /** Approve as the officer whose key is held. The server refuses the revision's own author (409). */
   approve: (schemeId, version) => request(
     `/schemes/${enc(schemeId)}/${enc(String(version))}/approve`,
@@ -127,5 +131,5 @@ export const api = {
   ),
 };
 
-// Keyed routes still to come (compile, revisions) arrive with the Circular step.
+// Officer revisions (writing a rule by hand) are made through the API, not this console.
 export const keyedRequest = (path, options = {}) => request(path, { ...options, keyed: true });

@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "prebuild": "node scripts/check-src.mjs",
+    "prebuild": "node scripts/copy-circulars.mjs && node scripts/check-src.mjs",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "predev": "node scripts/copy-circulars.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",

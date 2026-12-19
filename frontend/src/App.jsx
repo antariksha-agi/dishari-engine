@@ -4,7 +4,7 @@ import Icon, { BrandMark } from './components/Icon.jsx';
 import { bookTotals } from './lib/book.js';
 import { groupIndian } from './lib/format.js';
 import BookScreen, { initialBook } from './screens/BookScreen.jsx';
-import Placeholder from './screens/Placeholder.jsx';
+import CircularScreen from './screens/CircularScreen.jsx';
 import ReportScreen from './screens/ReportScreen.jsx';
 import SignoffScreen from './screens/SignoffScreen.jsx';
 import RuleScreen from './screens/RuleScreen.jsx';
@@ -196,7 +196,17 @@ function Console() {
           <ReportScreen schemes={schemes} registry={registry} revisions={revisions} book={book} onGo={setStep} />
         )}
         {step === 'circular' && (
-          <Placeholder step={step} reachable={reachable} onGo={setStep} />
+          <CircularScreen
+            schemes={schemes}
+            registry={registry}
+            onCompiled={loadSchemes}
+            onOpenRule={(schemeId, version) => {
+              setSelection({ schemeId, version });
+              setFocus(null);
+              setStep('rule');
+            }}
+            onGo={setStep}
+          />
         )}
       </main>
     </div>
