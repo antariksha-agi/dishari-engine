@@ -73,7 +73,7 @@ def test_boundary_failure_is_an_advisory_and_status_stays_live():
     assert result["review_reasons"] == []
     assert all(check["passed"] for check in result["checks"])
     by_check = {item["check"]: item for item in result["advisories"]}
-    assert list(by_check) == ["boundary", "field_unit"]
+    assert list(by_check) == ["boundary", "field_unit", "omitted_limit"]
     boundary = by_check["boundary"]
     assert boundary["passed"] is False
     messages = [item["message"] for item in boundary["detail"] if item["status"] == "failed"]
@@ -93,7 +93,7 @@ def test_advisories_do_not_change_core_output():
 def test_correct_rule_has_passing_advisories():
     result = verify(FIN04, FIN04_TEXT)
     assert [(item["check"], item["passed"]) for item in result["advisories"]] == [
-        ("boundary", True), ("field_unit", True)]
+        ("boundary", True), ("field_unit", True), ("omitted_limit", True)]
 
 
 def test_a_layer_that_crashes_reports_an_error_not_a_502(monkeypatch):

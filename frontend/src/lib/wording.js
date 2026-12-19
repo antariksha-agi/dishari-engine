@@ -11,6 +11,7 @@ const REASON_WORDS = {
   boundary_unconfirmed: 'The circular does not confirm whether this limit includes its end',
   unit_mismatch: 'A number is in a different unit from its field',
   field_unit: 'A number may sit on the wrong field or in the wrong unit',
+  omitted_limit: 'The circular states a limit that the rule leaves out',
   number_grounding: 'A number in the rule is not found in its quote',
   respectively_unconfirmed: 'A "respectively" list could not be matched item by item',
   respectively_mismatch: 'A number is paired with the wrong item of a "respectively" list',

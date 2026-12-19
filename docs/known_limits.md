@@ -85,3 +85,19 @@ reckon the outstanding as the exposure."
 **What a fix would need** (not done). A computed per-account exposure, max(sanctioned_limit_inr,
 outstanding_inr), with outstanding allowed instead only for an account marked as a fully drawn
 term loan with no re-drawal (the book has no such field today), and the totals summed over that.
+
+## The verifier finds an omitted rupee limit, not every omitted condition
+
+**What happens.** On 19 December 2026, 4 of 6 live compiles of RBI-11 returned only the Aadhaar e-KYC
+condition, and every check passed: the checks read what a draft says, not what it leaves out.
+`dishari/omitted_limit.py` now holds back a model draft when the text it read states a rupee limit
+("limit of", "up to", "not exceeding") that no condition or officer note uses. All four of those
+drafts are now held back, naming the Rs 3 lakh and Rs 2 lakh limits.
+
+**What it still misses.** An omitted condition that is not a rupee limit: an age, a percentage, the
+one-parcel rule, a yes/no requirement. An amount used on the wrong condition also counts as used.
+
+**What it costs.** It cannot tell an eligibility cap from a benefit cap ("maximum of Rs 10,000 per
+day"). On the saved two-model readings it fires on 15 of 41 main-model drafts, all already held back
+for other reasons, so the count stays 39 of 41. On the second model it holds back one more draft
+(RBI-07). On an officer's revision the finding is shown but never blocks.
