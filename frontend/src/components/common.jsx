@@ -1,75 +1,63 @@
-export function CompassMark({ size = 28 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" className="compass">
-      <circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" strokeWidth="2" />
-      <circle cx="16" cy="16" r="10.5" fill="none" stroke="currentColor" strokeWidth="0.75" opacity="0.35" />
-      <path d="M16 5.5 L19.2 16 L16 26.5 L12.8 16 Z" fill="currentColor" opacity="0.25" />
-      <path d="M16 5.5 L19.2 16 L12.8 16 Z" fill="currentColor" />
-      <circle cx="16" cy="16" r="1.6" fill="#fff" />
-    </svg>
-  );
-}
+import { useState } from 'react';
+import { API_BASE } from '../api.js';
+import { reviewWord, shortHash } from '../lib/format.js';
+import Icon from './Icon.jsx';
 
-export function StatusBadge({ status }) {
-  const live = status === 'live';
+/** A direction line in the console's words, with the server's own message beneath it. */
+export function Direction({ text, error, tone = 'refusal' }) {
   return (
-    <span className={`badge ${live ? 'badge-live' : 'badge-quarantined'}`}>
-      <span className="badge-dot" aria-hidden="true" />
-      {live ? 'Live' : 'Quarantined'}
-    </span>
-  );
-}
-
-export function ErrorNote({ error }) {
-  if (!error) return null;
-  return (
-    <div className="error-note" role="alert">
-      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-        <circle cx="10" cy="10" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
-        <path d="M10 5.5v5.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-        <circle cx="10" cy="14" r="1.1" fill="currentColor" />
-      </svg>
-      <div>
-        <p className="error-title">{error.title}</p>
-        {error.body && <p className="error-body">{error.body}</p>}
-      </div>
+    <div className={`direction tone-${tone}`} role={tone === 'refusal' ? 'alert' : 'status'}>
+      <p>{text}</p>
+      {error?.message && <p className="server-line">Server said: {error.message}</p>}
     </div>
   );
 }
 
-export function Spinner({ label }) {
+/** Direction for errors any screen can meet; a screen passes its own for the rest. */
+export function commonDirection(error) {
+  if (!error) return null;
+  if (error.status === 0) return `The Dishari API did not answer. Check that it is running at ${API_BASE}.`;
+  if (error.status === 503) return 'The Dishari API is up but cannot reach its database. Tell the operator.';
+  if (error.status >= 500) return 'The server failed on this request. Try once more; if it repeats, give the operator the line below.';
+  return null;
+}
+
+export function Verdict({ verdict, children }) {
+  return <span className={`verdict verdict-${verdict}`}>{children}</span>;
+}
+
+const REVIEW_ICONS = { approved: 'check', awaiting_approval: 'clock', rejected: 'cross', quarantined: 'hold' };
+
+/** A revision's review state as a word, with an icon and colour that repeat it. */
+export function ReviewBadge({ state }) {
   return (
-    <span className="spinner-wrap">
-      <span className="spinner" aria-hidden="true" />
-      {label && <span>{label}</span>}
+    <span className={`badge badge-${state}`}>
+      <Icon name={REVIEW_ICONS[state] || 'alert'} size={14} />
+      {reviewWord(state)}
     </span>
   );
 }
 
-export function CheckIcon() {
+/** A hash shown short, with a button that copies the full value. */
+export function Hash({ value, label = 'source hash' }) {
+  const [copied, setCopied] = useState(null);
+  if (!value) return null;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied('Copied');
+    } catch {
+      setCopied('failed');
+    }
+  };
   return (
-    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="icon-check">
-      <circle cx="9" cy="9" r="8" fill="currentColor" opacity="0.12" />
-      <path d="M5.2 9.3l2.4 2.4 5.2-5.4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-export function CrossIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="icon-cross">
-      <circle cx="9" cy="9" r="8" fill="currentColor" opacity="0.12" />
-      <path d="M6.2 6.2l5.6 5.6M11.8 6.2l-5.6 5.6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-export function QuestionIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="icon-question">
-      <circle cx="9" cy="9" r="8" fill="currentColor" opacity="0.14" />
-      <path d="M7 7.1a2 2 0 1 1 2.6 1.9c-.4.2-.6.5-.6.9v.6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-      <circle cx="9" cy="12.9" r="0.95" fill="currentColor" />
-    </svg>
+    <span className="hash">
+      <span className="hash-text" title={value}>{shortHash(value)}</span>
+      <button type="button" className="copy" onClick={copy} aria-label={`Copy the full ${label}`}>Copy</button>
+      {copied === 'Copied' && <span className="copy-note" role="status">Copied</span>}
+      {copied === 'failed' && (
+        <span className="copy-note" role="status">This browser blocked copying. Select the full value: {value}</span>
+      )}
+    </span>
   );
 }

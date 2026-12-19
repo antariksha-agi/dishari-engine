@@ -142,20 +142,21 @@ def attestation(leaf_path, reason_code, evidence, justification):
 
 ATTESTATIONS = {"rbi-11": [
     attestation(FARMER_CAP_LEAF, "boundary_unconfirmed", ILLUSTRATION_III,
-                "Illustration III grants the benefit on exactly Rs 3 lakh of a Rs 4 lakh limit, so a farmer "
-                "total of exactly Rs 3,00,000 qualifies: the cap is inclusive (lte 300000)."),
+                "Illustration III gives the benefit on exactly Rs 3 lakh of a Rs 4 lakh limit, so a farmer whose "
+                "total sanction is exactly Rs 3 lakh still qualifies. The cap includes Rs 3 lakh itself."),
     attestation(RATE_LEAF, "boundary_unconfirmed", LENDING_RATE_TABLE,
-                "The table sets the lending rate to farmers at 7%: a loan charged exactly 7% is at the scheme "
-                "rate and qualifies, so the bound is inclusive (lte 7)."),
+                "The table sets the lending rate to farmers at 7%. A loan charged at exactly 7% is at the scheme "
+                "rate and qualifies, so the ceiling includes 7% itself."),
     attestation(RATE_LEAF, "field_unit", LENDING_RATE_TABLE,
-                "The 7% is the 'Lending rate to farmers' column, the rate the bank charges the farmer: that is "
-                "interest_rate_charged_pa, in percent per annum."),
+                "The 7% sits in the 'Lending rate to farmers' column: the yearly interest rate the bank charges "
+                "the farmer. That is the rate this condition checks, in per cent a year."),
     attestation(ALLIED_ONLY_LEAF, "number_grounding", ALLIED_CAP,
-                "'Farmers involved only in activities related to animal husbandry, dairy, fisheries, bee keeping' "
-                "hold allied products only: exactly one distinct KCC product, so farmer_product_count eq 1."),
+                "Farmers involved only in animal husbandry, dairy, fisheries or bee keeping hold allied loans "
+                "only, which means exactly one kind of KCC product. The condition checks that the farmer holds "
+                "just one."),
     attestation(ALLIED_ONLY_LEAF, "field_unit", ALLIED_CAP,
-                "'Involved only in' allied activities is a statement about how many KCC products the farmer "
-                "holds, which is what farmer_product_count counts."),
+                "Being involved only in allied activities is a statement about how many kinds of KCC product "
+                "the farmer holds, and that is what this condition counts."),
 ]}
 
 
@@ -392,6 +393,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--base-url", "--base", dest="base", default=DEFAULT_BASE,
                         help=f"server URL used for every request (default {DEFAULT_BASE})")
+    parser.add_argument("--leave-for-signoff", action="store_true",
+                        help="stop after officer A writes the revisions, so a second officer signs them "
+                             "in the console's Sign-off step (steps 3 to 5 are skipped)")
     args = parser.parse_args(argv)
     if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
         sys.stdout.reconfigure(errors="replace")
@@ -412,6 +416,10 @@ def main(argv: list[str] | None = None) -> int:
         expect(*client.call("GET", "/health"), 200, "health check")
         register_ekyc(client, key_a, key_b)
         authored = author_revisions(client, key_a, compile_key)
+        if args.leave_for_signoff:
+            waiting = ", ".join(f"{scheme} v{version}" for scheme, version in authored.items())
+            print(f"\nLeft for sign-off in the console: {waiting}. Approve each with officer B's key.")
+            return 0
         approve(client, key_a, key_b, authored)
         flagged = run_batch(client, authored)
     except DemoStop as stop:
