@@ -322,8 +322,8 @@ body { font-family: var(--font-ui); font-variant-numeric: tabular-nums; }
   as well as their colour.
 - **Fonts:** Literata and Public Sans are OFL-licensed. They are self-hosted as `woff2` under
   `frontend/public/fonts/` with `@font-face` and `font-display: swap`. That is a static asset, not an
-  npm dependency, and no font CDN is called at runtime. Getting the files is a separate step; until
-  then the fallback stacks above apply.
+  npm dependency, and no font CDN is called at runtime. Each is one variable file per subset: latin,
+  and latin-ext for the rupee sign. The licences sit beside them.
 - **Literata appears only** in the Circular text area and the circular pane on Rule, Sign-off and the
   Report trace. Rule leaves, tables, buttons and figures use Public Sans with tabular figures.
 - **Rupees:** Indian grouping (₹1,20,000; ₹12,34,56,789) for fields whose registry `unit` is `rupees`
@@ -370,8 +370,4 @@ Decided:
 4. No proof hash anywhere: `/batch` stores nothing. Revision, `source_hash` and evaluation date stand
    in its place.
 
-Still open:
-
-1. Getting the Literata and Public Sans `woff2` files into `frontend/public/fonts/`
-   (`Literata-Regular`, `Literata-Italic`, `PublicSans-Regular`, `PublicSans-SemiBold`). Until then the
-   fallback stacks apply.
+Nothing is still open here: the Literata and Public Sans files are in `frontend/public/fonts/`.

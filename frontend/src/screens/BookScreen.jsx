@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
 import { api, BOOK_LIMIT_BYTES, byteLength, jsonBody } from '../api.js';
 import { Direction, Hash, Verdict, commonDirection } from '../components/common.jsx';
+import Icon from '../components/Icon.jsx';
+import { bookFinding, bookTotals } from '../lib/book.js';
 import { groupIndian, longDate, todayIso, verdictWord } from '../lib/format.js';
 import { fieldLabel, nodeAt } from '../lib/rule.js';
 import { plainText } from '../lib/wording.js';
@@ -46,7 +48,7 @@ function readProfile(text) {
  * circular's own wording (shown in Literata). Discretion and missing-data rows group under the
  * quote of the condition that could not be decided.
  */
-function rowClause(row, rule, registry) {
+export function rowClause(row, rule, registry) {
   const sources = [];
   let closed = null;
   for (const item of row.decided_by_a || []) {
@@ -80,6 +82,7 @@ export default function BookScreen({
   const [profileFile, setProfileFile] = useState(null);
   const [running, setRunning] = useState(false);
   const [problem, setProblem] = useState(null);
+  const [only, setOnly] = useState(null); // a verdict to show alone, or null for all
   const tableRef = useRef(null);
 
   const approved = useMemo(() => {
@@ -95,6 +98,7 @@ export default function BookScreen({
   const screen = async (event) => {
     event.preventDefault();
     setProblem(null);
+    setOnly(null);
     if (!book.evaluationDate) return setProblem({ text: 'Choose the evaluation date the book is screened on.' });
     if (!file) return setProblem({ text: 'Choose the bank\'s book (CSV, up to 5 MB).' });
     if (!ready.length) return setProblem({ text: 'No rule is signed off yet. Finish the Sign-off step first.' });
@@ -154,7 +158,13 @@ export default function BookScreen({
       || a.result.schemeId.localeCompare(b.result.schemeId)
       || b.entries.length - a.entries.length || a.clause.text.localeCompare(b.clause.text));
   }, [book.results, revisions, registry, present]);
-  const flagged = useMemo(() => groups.flatMap((group) => group.entries), [groups]);
+  const shown = useMemo(() => (only
+    ? groups.map((group) => ({ ...group, entries: group.entries.filter(({ row }) => row.verdict_a === only) }))
+      .filter((group) => group.entries.length)
+    : groups), [groups, only]);
+  const flagged = useMemo(() => shown.flatMap((group) => group.entries), [shown]);
+  const totals = useMemo(() => bookTotals(book.results), [book.results]);
+  const nameOf = (id) => (schemes || []).find((item) => item.scheme_id === id)?.name;
 
   const open = ({ result, row }) => onTrace({
     schemeId: result.schemeId,
@@ -193,12 +203,42 @@ export default function BookScreen({
   return (
     <div className="screen book-screen">
       {!present && (
-        <>
-          <h1>Screen a book against the {PACK_LABEL}</h1>
-          {schemesError && <Direction text={commonDirection(schemesError) || 'The scheme list could not be loaded.'} error={schemesError} />}
-          {schemes && !ready.length && <Direction tone="info" text="No rule is signed off yet. Finish the Sign-off step first." />}
-
-          <form className="book-form" onSubmit={screen}>
+        <header className="page-head">
+          <div>
+            <h1>Screen a loan book</h1>
+            <p className="lead">Every account is checked against the signed-off rules of the {PACK_LABEL}.</p>
+          </div>
+        </header>
+      )}
+      <div className={present ? undefined : 'book-layout'}>
+        {!present && (
+          <form className="panel book-form" onSubmit={screen}>
+            {schemesError && <Direction text={commonDirection(schemesError) || 'The scheme list could not be loaded.'} error={schemesError} />}
+            {schemes && !ready.length && <Direction tone="info" text="No rule is signed off yet. Finish the Sign-off step first." />}
+            <FileDrop
+              label="Loan book"
+              hint="Canonical CSV, up to 5 MB"
+              accept=".csv,text/csv"
+              file={file}
+              onFile={setFile}
+            />
+            <FileDrop
+              label="Bank profile"
+              optional
+              hint="JSON. Needed for limits set as a share of capital funds"
+              accept=".json,application/json"
+              file={profileFile}
+              onFile={setProfileFile}
+            />
+            <label>
+              <span>Evaluation date</span>
+              <input
+                type="date"
+                required
+                value={book.evaluationDate}
+                onChange={(event) => setBook((current) => ({ ...current, evaluationDate: event.target.value }))}
+              />
+            </label>
             <fieldset>
               <legend>Rules</legend>
               {PACK.schemes.map((id) => (
@@ -223,114 +263,186 @@ export default function BookScreen({
                 </div>
               ))}
             </fieldset>
-            <label>
-              <span>Evaluation date</span>
-              <input
-                type="date"
-                required
-                value={book.evaluationDate}
-                onChange={(event) => setBook((current) => ({ ...current, evaluationDate: event.target.value }))}
-              />
-            </label>
-            <label>
-              <span>Book (canonical CSV, up to 5 MB)</span>
-              <input type="file" accept=".csv,text/csv" onChange={(event) => setFile(event.target.files?.[0] || null)} />
-            </label>
-            <label>
-              <span>Bank profile (JSON, optional; needed for limits that are a share of capital funds)</span>
-              <input type="file" accept=".json,application/json"
-                onChange={(event) => setProfileFile(event.target.files?.[0] || null)} />
-            </label>
-            <p className="hint">
-              The files are read in this tab and sent only to the Dishari API. Nothing is stored there.
-            </p>
-            <div>
-              <button type="submit" className="primary" disabled={running || !ready.length}>
-                {running ? 'Screening the book' : 'Screen the book'}
-              </button>
-            </div>
+            <button type="submit" className="primary" disabled={running || !ready.length}>
+              {running ? 'Screening the book' : 'Screen the book'}
+            </button>
             {problem && <Direction text={problem.text} error={problem.error} />}
+            <p className="hint form-note">
+              <Icon name="lock" size={14} />
+              <span>The files are read in this tab and sent only to the Dishari API. Nothing is stored there.</span>
+            </p>
           </form>
+        )}
 
-          {!ran && !problem && (
-            <p className="empty">
-              Choose the evaluation date, then the bank&apos;s book (CSV, up to 5 MB). The file stays in this tab and
-              goes only to the Dishari API.
-            </p>
+        <div className="book-results">
+          {!ran && !present && (
+            <section className="panel book-empty" aria-label="What screening gives you">
+              <h2>Results appear here</h2>
+              <p>Add the bank&apos;s book, check the date, then screen it.</p>
+              <dl className="points">
+                <div><dt>Counts</dt><dd>Accounts screened and flagged under each rule.</dd></div>
+                <div><dt>Flagged accounts</dt><dd>Grouped by the clause in the circular they fall under.</dd></div>
+                <div><dt>The trace</dt><dd>A line from each account to the sentence that decided it.</dd></div>
+              </dl>
+              {ready.length > 0 && (
+                <>
+                  <h3>Rules in this pack</h3>
+                  <ul className="pack-list">
+                    {ready.map((id) => (
+                      <li key={id}><span>{nameOf(id) || id}</span><span className="rule-id">{id} v{versionOf(id)}</span></li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </section>
           )}
 
-          {ran && <RuleSummaries results={book.results} revisions={revisions} evaluationDate={book.ranOn} registry={registry} />}
-        </>
-      )}
+          {ran && totals && <Totals totals={totals} only={only} onOnly={setOnly} />}
+          {ran && !present && (
+            <RuleSummaries
+              results={book.results}
+              revisions={revisions}
+              evaluationDate={book.ranOn}
+              registry={registry}
+              nameOf={nameOf}
+            />
+          )}
 
-      {ran && (
-        <section className="flagged" aria-label="Flagged accounts">
-          <h2>Flagged accounts{book.fileName && !present ? ` in ${book.fileName}` : ''}</h2>
-          {flagged.length === 0 ? (
-            <p className="empty">
-              No account was flagged under these rules on this date. The counts above show what was screened.
-            </p>
-          ) : (
-            <div ref={tableRef}>
-              <p className="hint">Choose an account to see the condition and the circular&apos;s wording behind it.</p>
-              {(() => {
-                let index = -1;
-                return groups.map((group) => (
-                  <section key={group.key} className="clause-group" aria-label={`${group.entries.length} accounts under one clause`}>
-                    {group.clause.quote
-                      ? (group.clause.parts || [group.clause.text]).map((part) => (
-                        <p key={part} className="clause-text">{part}</p>
-                      ))
-                      : <p className="clause-plain">{group.clause.text}</p>}
-                    <p className="clause-meta">
-                      {group.clause.note ? `${group.clause.note} ` : ''}
-                      {group.result.schemeId} v{group.result.version}.{' '}
-                      {groupIndian(group.entries.length)} {group.entries.length === 1 ? 'account' : 'accounts'}.
-                    </p>
-                    <table className="data-table accounts">
-                      <thead>
-                        <tr>
-                          <th scope="col">Account</th>
-                          <th scope="col">Verdict</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {group.entries.map((entry) => {
-                          index += 1;
-                          const at = index;
-                          return (
-                            <tr
-                              key={entry.row.account_id}
-                              data-row
-                              tabIndex={at === 0 ? 0 : -1}
-                              onClick={() => open(entry)}
-                              onKeyDown={(event) => moveRow(event, at)}
-                              aria-label={`Account ${entry.row.account_id}, ${verdictWord(entry.row.verdict_a)}. Open its trace.`}
-                            >
-                              <td className="mono">{entry.row.account_id}</td>
-                              <td><Verdict verdict={entry.row.verdict_a}>{verdictWord(entry.row.verdict_a)}</Verdict></td>
+          {ran && totals && (
+            <section className="flagged" aria-label="Flagged accounts">
+              <div className="section-head">
+                <h2>{only ? `${verdictWord(only)} accounts` : 'Flagged accounts'}{book.fileName && !present ? ` in ${book.fileName}` : ''}</h2>
+                {flagged.length > 0 && <p className="hint">Choose an account to see the wording behind it.</p>}
+              </div>
+              {flagged.length === 0 ? (
+                <p className="panel empty">
+                  No account was flagged under these rules on this date. The counts above show what was screened.
+                </p>
+              ) : (
+                <div className="panel clause-list" ref={tableRef}>
+                  {(() => {
+                    let index = -1;
+                    return shown.map((group) => (
+                      <section key={group.key} className="clause-group" aria-label={`${group.entries.length} accounts under one clause`}>
+                        <div className="clause">
+                          <p className="clause-meta">
+                            <span className="rule-id">{group.result.schemeId} v{group.result.version}</span>
+                            <span>{groupIndian(group.entries.length)} {group.entries.length === 1 ? 'account' : 'accounts'}</span>
+                          </p>
+                          {group.clause.quote
+                            ? (group.clause.parts || [group.clause.text]).map((part) => (
+                              <p key={part} className="clause-text">{part}</p>
+                            ))
+                            : <p className="clause-plain">{group.clause.text}</p>}
+                        </div>
+                        <table className="data-table accounts">
+                          <colgroup>
+                            <col className="col-account" /><col /><col className="col-verdict" /><col className="col-open" />
+                          </colgroup>
+                          <thead className="visually-hidden">
+                            <tr>
+                              <th scope="col">Account</th>
+                              <th scope="col">What the book shows</th>
+                              <th scope="col">Verdict</th>
+                              <th scope="col">Open</th>
                             </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </section>
-                ));
-              })()}
-            </div>
+                          </thead>
+                          <tbody>
+                            {group.entries.map((entry) => {
+                              index += 1;
+                              const at = index;
+                              return (
+                                <tr
+                                  key={entry.row.account_id}
+                                  data-row
+                                  tabIndex={at === 0 ? 0 : -1}
+                                  onClick={() => open(entry)}
+                                  onKeyDown={(event) => moveRow(event, at)}
+                                  aria-label={`Account ${entry.row.account_id}, ${verdictWord(entry.row.verdict_a)}. Open its trace.`}
+                                >
+                                  <td className="mono account-id">{entry.row.account_id}</td>
+                                  <td className="finding">{bookFinding(entry.row, registry) || group.clause.note}</td>
+                                  <td className="verdict-cell"><Verdict verdict={entry.row.verdict_a}>{verdictWord(entry.row.verdict_a)}</Verdict></td>
+                                  <td className="row-arrow"><Icon name="right" /></td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </section>
+                    ));
+                  })()}
+                </div>
+              )}
+            </section>
           )}
-        </section>
-      )}
+        </div>
+      </div>
     </div>
   );
 }
 
-function RuleSummaries({ results, revisions, evaluationDate, registry }) {
+/** A file input that also takes a dropped file: the native input covers the whole target. */
+function FileDrop({ label, hint, optional, accept, file, onFile }) {
+  return (
+    <label className={`file-drop${file ? ' has-file' : ''}`}>
+      <span>{label}{optional && <em> (optional)</em>}</span>
+      <span className="file-target">
+        <Icon name={file ? 'check' : 'file'} size={18} />
+        <span className="file-words">
+          <span className="file-name">{file ? file.name : 'Choose a file or drop it here'}</span>
+          <span className="file-hint">{file ? sizeText(file.size) : hint}</span>
+        </span>
+        <input type="file" accept={accept} onChange={(event) => onFile(event.target.files?.[0] || null)} />
+      </span>
+    </label>
+  );
+}
+
+function sizeText(bytes) {
+  if (bytes < 1024) return `${bytes} bytes`;
+  return bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** Distinct accounts over every rule. The flagged figures filter the list below. */
+function Totals({ totals, only, onOnly }) {
+  const choices = [
+    [null, 'Flagged', totals.flagged],
+    ['not_eligible', 'Not eligible', totals.notEligible],
+    ['insufficient_data', 'Insufficient data', totals.insufficient],
+  ];
+  return (
+    <section className="panel totals" aria-label="Totals over all rules">
+      <p className="total">
+        <span className="total-label">Accounts screened</span>
+        <span className="total-figure">{groupIndian(totals.screened)}</span>
+      </p>
+      {choices.map(([verdict, label, count]) => (
+        <button
+          key={label}
+          type="button"
+          className={`total total-${verdict || 'all'}`}
+          aria-pressed={only === verdict}
+          disabled={count === 0}
+          onClick={() => onOnly(verdict)}
+        >
+          <span className="total-label">{label}</span>
+          <span className="total-figure">{groupIndian(count)}</span>
+        </button>
+      ))}
+    </section>
+  );
+}
+
+function RuleSummaries({ results, revisions, evaluationDate, registry, nameOf }) {
   const words = (text) => plainText(text, registry, null);
   return (
     <section className="summaries" aria-label="Counts per rule">
-      <h2>Counts per rule</h2>
-      <div className="table-scroll">
+      <div className="section-head">
+        <h2>Counts per rule</h2>
+        <p className="hint">Evaluated as of {longDate(evaluationDate)}</p>
+      </div>
+      <div className="panel table-scroll">
       <table className="data-table counts">
         <thead>
           <tr>
@@ -340,7 +452,6 @@ function RuleSummaries({ results, revisions, evaluationDate, registry }) {
             <th scope="col" className="num">Not eligible</th>
             <th scope="col" className="num">Insufficient data</th>
             <th scope="col" className="num">Row errors</th>
-            <th scope="col">Evaluated</th>
             <th scope="col">Source</th>
           </tr>
         </thead>
@@ -352,13 +463,15 @@ function RuleSummaries({ results, revisions, evaluationDate, registry }) {
             const hash = revisions[`${result.schemeId}@${result.version}`]?.data?.envelope?.source_hash;
             return (
               <tr key={result.schemeId}>
-                <th scope="row">{result.schemeId} v{result.version}</th>
+                <th scope="row">
+                  <span className="rule-id">{result.schemeId} v{result.version}</span>
+                  <span className="rule-name">{nameOf(result.schemeId)}</span>
+                </th>
                 <td className="num">{count(summary.total)}</td>
                 <td className="num">{count(verdicts.eligible)}</td>
                 <td className="num">{count(verdicts.not_eligible)}</td>
                 <td className="num">{count(verdicts.insufficient_data)}</td>
                 <td className="num">{count(summary.errors)}</td>
-                <td>{longDate(evaluationDate)}</td>
                 <td>{hash ? <Hash value={hash} /> : 'Not available from this server'}</td>
               </tr>
             );

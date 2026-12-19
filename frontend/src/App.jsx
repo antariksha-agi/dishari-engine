@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, clearKey, CONFIGURED, hasKey, onKeyCleared, setKey } from './api.js';
+import Icon, { BrandMark } from './components/Icon.jsx';
+import { bookTotals } from './lib/book.js';
+import { groupIndian } from './lib/format.js';
 import BookScreen, { initialBook } from './screens/BookScreen.jsx';
 import Placeholder from './screens/Placeholder.jsx';
+import ReportScreen from './screens/ReportScreen.jsx';
+import SignoffScreen from './screens/SignoffScreen.jsx';
 import RuleScreen from './screens/RuleScreen.jsx';
 import { inPack } from './pack.js';
 
@@ -39,13 +44,17 @@ function Console() {
   const [keyNote, setKeyNote] = useState(null);
   const inflight = useRef(new Set());
 
-  useEffect(() => {
-    api.registry().then(setRegistry, () => setRegistry(null));
+  const loadSchemes = useCallback(() => {
     api.listSchemes().then(
-      (list) => setSchemes(Array.isArray(list) ? list : []),
+      (list) => { setSchemes(Array.isArray(list) ? list : []); setSchemesError(null); },
       (error) => setSchemesError(error),
     );
   }, []);
+
+  useEffect(() => {
+    api.registry().then(setRegistry, () => setRegistry(null));
+    loadSchemes();
+  }, [loadSchemes]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('present', present);
@@ -65,6 +74,20 @@ function Console() {
     );
   }, []);
 
+  // After a sign-off decision the revision's review state changed: reload the list and that revision.
+  const afterDecision = useCallback((schemeId, version) => {
+    loadSchemes();
+    if (!schemeId) return;
+    const key = `${schemeId}@${version}`;
+    inflight.current.delete(key);
+    setRevisions((current) => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+    loadRevision(schemeId, version);
+  }, [loadSchemes, loadRevision]);
+
   const trace = (request) => {
     setSelection({ schemeId: request.schemeId, version: request.version });
     setFocus({ ...request, nonce: Date.now() });
@@ -74,47 +97,61 @@ function Console() {
   const reachable = {
     circular: true,
     rule: Boolean(schemes && schemes.length),
-    signoff: Boolean(selection),
+    signoff: Boolean(schemes),
     book: Boolean(schemes && schemes.some((item) => inPack(item.scheme_id) && item.review_state === 'approved')),
     report: book.results.length > 0,
   };
 
+  const status = stepStatus({ schemes, schemesError, selection, book });
+
   return (
     <div className="app">
       <header className="top">
-        <span className="brand">Dishari</span>
-        {!present && (
-          <nav aria-label="Steps">
-            <ol className="steps">
-              {STEPS.map((item, index) => (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    className={`step${step === item.id ? ' current' : ''}`}
-                    aria-current={step === item.id ? 'step' : undefined}
-                    disabled={!reachable[item.id]}
-                    onClick={() => setStep(item.id)}
-                  >
-                    {index + 1} {item.label}
-                  </button>
-                </li>
-              ))}
-            </ol>
-          </nav>
-        )}
+        <p className="brand">
+          <BrandMark />
+          <span className="brand-name">Dishari</span>
+          <span className="brand-role">Officer console</span>
+        </p>
         <div className="header-tools">
           {!present && <KeyField onNote={setKeyNote} />}
           <button type="button" className="toggle" aria-pressed={present} onClick={() => setPresent((on) => !on)}>
-            Present
+            <Icon name="screen" />
+            {present ? 'Exit present' : 'Present'}
           </button>
         </div>
       </header>
 
+      {!present && (
+        <nav className="step-rail" aria-label="Steps">
+          <ol className="steps">
+            {STEPS.map((item, index) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  className={`step${step === item.id ? ' current' : ''}`}
+                  aria-current={step === item.id ? 'step' : undefined}
+                  disabled={!reachable[item.id]}
+                  onClick={() => setStep(item.id)}
+                >
+                  <span className="step-number">{reachable[item.id] ? index + 1 : <Icon name="lock" size={14} />}</span>
+                  <span className="step-text">
+                    <span className="step-label">{item.label}</span>
+                    <span className="step-status">{status[item.id]}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        </nav>
+      )}
+
       {keyNote && !present && <p className="key-banner" role="status">{keyNote}</p>}
 
       <main>
-        {present && step === 'rule' && book.results.length > 0 && (
-          <button type="button" className="link back" onClick={() => setStep('book')}>Back to flagged accounts</button>
+        {(present || focus) && step === 'rule' && book.results.length > 0 && (
+          <button type="button" className="link back" onClick={() => setStep('book')}>
+            <Icon name="left" />Back to flagged accounts
+          </button>
         )}
         {step === 'rule' && (
           <RuleScreen
@@ -142,10 +179,46 @@ function Console() {
             present={present}
           />
         )}
-        {(step === 'circular' || step === 'signoff' || step === 'report') && <Placeholder step={step} />}
+        {step === 'signoff' && (
+          <SignoffScreen
+            registry={registry}
+            revisions={revisions}
+            loadRevision={loadRevision}
+            onDecided={afterDecision}
+            onOpenRule={(schemeId, version) => {
+              setSelection({ schemeId, version });
+              setFocus(null);
+              setStep('rule');
+            }}
+          />
+        )}
+        {step === 'report' && (
+          <ReportScreen schemes={schemes} registry={registry} revisions={revisions} book={book} onGo={setStep} />
+        )}
+        {step === 'circular' && (
+          <Placeholder step={step} reachable={reachable} onGo={setStep} />
+        )}
       </main>
     </div>
   );
+}
+
+/** One short line under each step: what it holds now. */
+function stepStatus({ schemes, schemesError, selection, book }) {
+  const ids = new Set((schemes || []).map((item) => item.scheme_id));
+  const waiting = (schemes || []).filter((item) => item.review_state === 'awaiting_approval').length;
+  const signed = new Set((schemes || [])
+    .filter((item) => inPack(item.scheme_id) && item.review_state === 'approved').map((item) => item.scheme_id)).size;
+  const totals = bookTotals(book.results);
+  const loading = schemesError ? 'Not available' : 'Loading';
+  return {
+    circular: schemes ? `${groupIndian(ids.size)} stored` : loading,
+    rule: selection ? `${selection.schemeId} v${selection.version}` : 'None open',
+    signoff: schemes ? (waiting ? `${groupIndian(waiting)} waiting` : 'None waiting') : loading,
+    book: totals ? `${groupIndian(totals.flagged)} of ${groupIndian(totals.screened)} flagged`
+      : (schemes ? `${signed} ${signed === 1 ? 'rule' : 'rules'} ready` : loading),
+    report: totals ? `${groupIndian(totals.flagged)} exceptions` : 'After screening',
+  };
 }
 
 function KeyField({ onNote }) {
