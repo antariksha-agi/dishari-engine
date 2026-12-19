@@ -3,7 +3,7 @@
 verify(envelope, source_text) returns verify_backup.verify's object unchanged, with
 one added key:
 
-    "advisories": [{"check": "boundary" | "field_unit", "passed": bool, "detail": [...]}, ...]
+    "advisories": [{"check": "boundary" | "field_unit" | "omitted_limit", "passed": bool, "detail": [...]}, ...]
 
 Boundary advisories never change status, checks or review_reasons: db.decide() lets
 an officer decide only a live revision, so a finding that quarantined the rule would
@@ -16,6 +16,11 @@ rule is quarantined. The checks list is unchanged. A false positive therefore bl
 approval until the rule is recompiled, like any other review reason. A field_unit
 layer that could not run ("error") stays advisory only.
 
+A failed omitted_limit item (a rupee limit in the source that no condition uses) is promoted the same
+way, to "omitted_limit: <message>", but only on a model's draft. An officer who writes a revision may
+leave a limit out on purpose (RBI-12-A1 para 11 is about the whole portfolio, not one loan), and a second
+officer reads that revision, so there the finding is only shown.
+
 Every detail item has "status" ("failed", "undetermined" or "error") and a plain
 "message", e.g. "an applicant aged exactly 40 is refused; the sentence says up to 40".
 """
@@ -25,9 +30,10 @@ from decimal import Decimal
 from . import registry
 from .boundary import _leaves, check_boundary
 from .field_unit import check_field_unit
+from .omitted_limit import check_omitted_limits
 from .verify_backup import verify as verify_core
 
-ADVISORY_CHECKS = ("boundary", "field_unit")
+ADVISORY_CHECKS = ("boundary", "field_unit", "omitted_limit")
 _WORDING = {"lte": "up to", "lt": "below", "gte": "at least", "gt": "more than"}
 _INSIDE = {"lt": lambda v, b: v < b, "lte": lambda v, b: v <= b,
            "gt": lambda v, b: v > b, "gte": lambda v, b: v >= b}
@@ -92,7 +98,8 @@ def _boundary_advisory(envelope: dict, source_text: str) -> dict:
     return {"check": "boundary", "passed": result["passed"], "detail": detail}
 
 
-_LAYERS = (("boundary", _boundary_advisory), ("field_unit", check_field_unit))
+_LAYERS = (("boundary", _boundary_advisory), ("field_unit", check_field_unit),
+           ("omitted_limit", check_omitted_limits))
 
 
 def advisories(envelope: dict, source_text: str) -> list[dict]:
@@ -114,14 +121,25 @@ def field_unit_reasons(advisory_list: list) -> list[str]:
             for item in advisory.get("detail", []) if item.get("status") == "failed"]
 
 
+def omitted_limit_reasons(envelope: dict, advisory_list: list) -> list[str]:
+    """One review reason per omitted limit on a model's draft; [] on an officer's revision."""
+    compiled_with = envelope.get("compiled_with")
+    if isinstance(compiled_with, dict) and compiled_with.get("method") == "officer":
+        return []
+    return [f"omitted_limit: {item['message']}"
+            for advisory in advisory_list if advisory.get("check") == "omitted_limit"
+            for item in advisory.get("detail", []) if item.get("status") == "failed"]
+
+
 def verify(envelope: dict, source_text: str) -> dict:
-    """The five core checks and review reasons decide status; a failed field_unit item quarantines too.
+    """The five core checks and review reasons decide status; a failed field_unit item quarantines too,
+    and so does a limit a model's draft left out.
 
     Advisories are added beside them.
     """
     result = verify_core(envelope, source_text)
     result["advisories"] = advisories(envelope, source_text)
-    promoted = field_unit_reasons(result["advisories"])
+    promoted = field_unit_reasons(result["advisories"]) + omitted_limit_reasons(envelope, result["advisories"])
     if promoted:
         result["review_reasons"] = result["review_reasons"] + promoted
         result["status"] = "quarantined"
