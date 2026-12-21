@@ -398,6 +398,54 @@
           }
         },
         {
+          "if": {"properties": {"field": {"$ref": "#/$defs/borrowerTypeField"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [
+                  {"enum": ["individual", "joint", "shg", "jlg", "fpo", "cooperative", "company", "other"]},
+                  {
+                    "type": "array",
+                    "items": {"enum": ["individual", "joint", "shg", "jlg", "fpo", "cooperative", "company", "other"]}
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/landTenureField"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [
+                  {"enum": ["owner", "tenant", "oral_lessee", "sharecropper", "none"]},
+                  {
+                    "type": "array",
+                    "items": {"enum": ["owner", "tenant", "oral_lessee", "sharecropper", "none"]}
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"field": {"$ref": "#/$defs/livelihoodActivityField"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "anyOf": [
+                  {"enum": ["crop", "animal_husbandry", "dairy", "fisheries", "beekeeping", "other"]},
+                  {
+                    "type": "array",
+                    "items": {"enum": ["crop", "animal_husbandry", "dairy", "fisheries", "beekeeping", "other"]}
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
           "if": {"properties": {"field": {"$ref": "#/$defs/sectorField"}}},
           "then": {
             "properties": {
@@ -457,6 +505,9 @@
         {"$ref": "#/$defs/sectorField"},
         {"$ref": "#/$defs/idField"},
         {"$ref": "#/$defs/productField"},
+        {"$ref": "#/$defs/borrowerTypeField"},
+        {"$ref": "#/$defs/landTenureField"},
+        {"$ref": "#/$defs/livelihoodActivityField"},
         {"$ref": "#/$defs/dateField"}
       ]
     },
@@ -480,7 +531,8 @@
         "farmer_total_sanctioned_inr",
         "farmer_product_count",
         "parcel_borrower_count",
-        "group_total_sanctioned_inr"
+        "group_total_sanctioned_inr",
+        "same_scheme_tranches_repaid"
       ]
     },
     "decimalField": {"enum": ["marks_percent", "land_holding_acres", "interest_rate_charged_pa"]},
@@ -496,6 +548,8 @@
         "prompt_repayment",
         "related_party",
         "parcel_top_sanction",
+        "same_scheme_loan_availed",
+        "has_npa_or_written_off_account",
         "holds.income_certificate",
         "holds.caste_certificate",
         "holds.domicile_certificate",
@@ -523,6 +577,9 @@
     "sectorField": {"enum": ["sector"]},
     "idField": {"enum": ["person_key", "branch_id", "land_parcel_id", "borrower_group_id"]},
     "productField": {"enum": ["product"]},
+    "borrowerTypeField": {"enum": ["borrower_type"]},
+    "landTenureField": {"enum": ["land_tenure"]},
+    "livelihoodActivityField": {"enum": ["livelihood_activity"]},
     "dateField": {"enum": ["sanction_date"]},
     "bankField": {
       "description": "Facts about the bank (scope bank), sent in bank_profile. Only inside a threshold, never a leaf's field.",

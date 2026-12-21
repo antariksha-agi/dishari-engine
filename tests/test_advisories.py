@@ -73,7 +73,7 @@ def test_boundary_failure_is_an_advisory_and_status_stays_live():
     assert result["review_reasons"] == []
     assert all(check["passed"] for check in result["checks"])
     by_check = {item["check"]: item for item in result["advisories"]}
-    assert list(by_check) == ["boundary", "field_unit"]
+    assert list(by_check) == ["boundary", "field_unit", "value_mismatch"]
     boundary = by_check["boundary"]
     assert boundary["passed"] is False
     messages = [item["message"] for item in boundary["detail"] if item["status"] == "failed"]
@@ -84,16 +84,20 @@ def test_boundary_failure_is_an_advisory_and_status_stays_live():
 def test_advisories_do_not_change_core_output():
     from dishari.verify_backup import verify as verify_core
 
-    for name in ("C2_direction", "C6_inverted"):
+    # C6 requires a taxpayer although the sentence refuses one, so value_mismatch adds its own reason.
+    for name, added in (("C2_direction", []), ("C6_inverted", ["value_mismatch"])):
         envelope = json.loads((ROOT / "tests" / "planted" / f"{name}.json").read_text(encoding="utf-8"))
-        v4 = verify(envelope, FIN04_TEXT)
-        assert {key: v4[key] for key in ("status", "checks", "review_reasons")} == verify_core(envelope, FIN04_TEXT)
+        v4, core = verify(envelope, FIN04_TEXT), verify_core(envelope, FIN04_TEXT)
+        assert {key: v4[key] for key in ("status", "checks")} == {key: core[key] for key in ("status", "checks")}
+        kept = len(core["review_reasons"])
+        assert v4["review_reasons"][:kept] == core["review_reasons"]
+        assert [reason.split(":")[0] for reason in v4["review_reasons"][kept:]] == added
 
 
 def test_correct_rule_has_passing_advisories():
     result = verify(FIN04, FIN04_TEXT)
     assert [(item["check"], item["passed"]) for item in result["advisories"]] == [
-        ("boundary", True), ("field_unit", True)]
+        ("boundary", True), ("field_unit", True), ("value_mismatch", True)]
 
 
 def test_a_layer_that_crashes_reports_an_error_not_a_502(monkeypatch):

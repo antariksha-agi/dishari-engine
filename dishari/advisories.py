@@ -3,7 +3,7 @@
 verify(envelope, source_text) returns verify_backup.verify's object unchanged, with
 one added key:
 
-    "advisories": [{"check": "boundary" | "field_unit", "passed": bool, "detail": [...]}, ...]
+    "advisories": [{"check": "boundary" | "field_unit" | "value_mismatch", "passed": bool, "detail": [...]}, ...]
 
 Boundary advisories never change status, checks or review_reasons: db.decide() lets
 an officer decide only a live revision, so a finding that quarantined the rule would
@@ -16,6 +16,11 @@ rule is quarantined. The checks list is unchanged. A false positive therefore bl
 approval until the rule is recompiled, like any other review reason. A field_unit
 layer that could not run ("error") stays advisory only.
 
+A failed value_mismatch item (dishari/value_match.py: a yes/no or category value its own
+sentence contradicts or never mentions) is promoted the same way, as "value_mismatch: <path>:
+<message>", but only on a model's draft. On an officer's revision it is shown and never
+promoted: the officer has read the sentence, and another officer still has to approve.
+
 Every detail item has "status" ("failed", "undetermined" or "error") and a plain
 "message", e.g. "an applicant aged exactly 40 is refused; the sentence says up to 40".
 """
@@ -25,9 +30,10 @@ from decimal import Decimal
 from . import registry
 from .boundary import _leaves, check_boundary
 from .field_unit import check_field_unit
+from .value_match import check_value_match
 from .verify_backup import verify as verify_core
 
-ADVISORY_CHECKS = ("boundary", "field_unit")
+ADVISORY_CHECKS = ("boundary", "field_unit", "value_mismatch")
 _WORDING = {"lte": "up to", "lt": "below", "gte": "at least", "gt": "more than"}
 _INSIDE = {"lt": lambda v, b: v < b, "lte": lambda v, b: v <= b,
            "gt": lambda v, b: v > b, "gte": lambda v, b: v >= b}
@@ -92,7 +98,8 @@ def _boundary_advisory(envelope: dict, source_text: str) -> dict:
     return {"check": "boundary", "passed": result["passed"], "detail": detail}
 
 
-_LAYERS = (("boundary", _boundary_advisory), ("field_unit", check_field_unit))
+_LAYERS = (("boundary", _boundary_advisory), ("field_unit", check_field_unit),
+           ("value_mismatch", check_value_match))
 
 
 def advisories(envelope: dict, source_text: str) -> list[dict]:
@@ -114,14 +121,30 @@ def field_unit_reasons(advisory_list: list) -> list[str]:
             for item in advisory.get("detail", []) if item.get("status") == "failed"]
 
 
+def value_mismatch_reasons(advisory_list: list) -> list[str]:
+    """One review reason per failed value_mismatch item: "value_mismatch: <path>: <message>"."""
+    return [f"value_mismatch: {item.get('path', '?')}: {item['message']}"
+            for advisory in advisory_list if advisory.get("check") == "value_mismatch"
+            for item in advisory.get("detail", []) if item.get("status") == "failed"]
+
+
+def _by_officer(envelope: object) -> bool:
+    """compiled_with is stamped by the server, so a posted envelope cannot claim this."""
+    compiled_with = envelope.get("compiled_with") if isinstance(envelope, dict) else None
+    return isinstance(compiled_with, dict) and compiled_with.get("method") == "officer"
+
+
 def verify(envelope: dict, source_text: str) -> dict:
-    """The five core checks and review reasons decide status; a failed field_unit item quarantines too.
+    """The five core checks and review reasons decide status; a failed field_unit item quarantines too,
+    and so does a failed value_mismatch item on a model's draft.
 
     Advisories are added beside them.
     """
     result = verify_core(envelope, source_text)
     result["advisories"] = advisories(envelope, source_text)
     promoted = field_unit_reasons(result["advisories"])
+    if not _by_officer(envelope):
+        promoted += value_mismatch_reasons(result["advisories"])
     if promoted:
         result["review_reasons"] = result["review_reasons"] + promoted
         result["status"] = "quarantined"

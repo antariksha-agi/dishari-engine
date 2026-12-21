@@ -346,6 +346,51 @@ def load_keywords(data: dict | None = None) -> dict[str, list[str]]:
     return merged
 
 
+# --- value words --------------------------------------------------------------
+# contracts/value_words.json: how scheme text writes yes/no and category facts, for dishari.value_match.
+#   "names"     {boolean field: phrases that name it}
+#   "synonyms"  {enum or string field: {value: phrases that mean it}}
+# Kept apart from field_keywords.json, which dishari.mapping also reads to match bank file columns.
+
+_VALUE_WORDS_PATH = _REGISTRY_PATH.with_name("value_words.json")
+
+
+def load_value_words(data: dict | None = None) -> dict[str, dict]:
+    """Return {"names": ..., "synonyms": ...}. A missing file means none of either.
+
+    Raise RegistryLoadError if the file is unreadable or invalid, including a field that is not
+    registered with the right type, or a value outside an enum's allowed values.
+    """
+    data = load() if data is None else data
+    try:
+        try:
+            text = _VALUE_WORDS_PATH.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {"names": {}, "synonyms": {}}
+        stored = json.loads(text, object_pairs_hook=_object_from_pairs,
+                            parse_float=_finite_float, parse_constant=_finite_float)
+        if (not isinstance(stored, dict) or stored.keys() != {"names", "synonyms"}
+                or not all(isinstance(section, dict) for section in stored.values())):
+            raise ValueError("Invalid value words file.")
+        for name, words in stored["names"].items():
+            if data["fields"].get(name, {}).get("type") != "boolean":
+                raise ValueError("Names for a field that is not a registered yes/no field.")
+            _validate_keywords(words)
+        for name, values in stored["synonyms"].items():
+            metadata = data["fields"].get(name, {})
+            if metadata.get("type") not in ("enum", "string") or not isinstance(values, dict):
+                raise ValueError("Synonyms for a field that is not a registered category field.")
+            for value, words in values.items():
+                if "allowed_values" in metadata and value not in metadata["allowed_values"]:
+                    raise ValueError("Synonyms for a value that is not allowed.")
+                _validate_keywords(words)
+    except OSError:
+        raise RegistryLoadError("Value words file could not be read.") from None
+    except (ValueError, RecursionError):
+        raise RegistryLoadError("Value words file is invalid.") from None
+    return stored
+
+
 # --- officer-approved extensions ------------------------------------------------------------
 # New fields arrive as proposals (dishari.db, table registry_extensions); an officer approves or
 # rejects each. The effective registry is registry.json plus the approved ones in approval order,
