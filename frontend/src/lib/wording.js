@@ -11,6 +11,7 @@ const REASON_WORDS = {
   boundary_unconfirmed: 'The circular does not confirm whether this limit includes its end',
   unit_mismatch: 'A number is in a different unit from its field',
   field_unit: 'A number may sit on the wrong field or in the wrong unit',
+  value_mismatch: 'A yes/no or category value does not match its quote',
   number_grounding: 'A number in the rule is not found in its quote',
   respectively_unconfirmed: 'A "respectively" list could not be matched item by item',
   respectively_mismatch: 'A number is paired with the wrong item of a "respectively" list',
@@ -24,7 +25,8 @@ const REASON_WORDS = {
 };
 
 const OPS = 'not_in|issued_within|is_true|between|lte|gte|lt|gt|eq|in';
-const PATH = 'rule(?:\\.(?:all|any)\\[\\d+\\]|\\.not)*';
+// A path has at least one step, or is the whole rule ("rule: ..."); the plain word "rule" is not a path.
+const PATH = '\\brule(?:(?:\\.(?:all|any)\\[\\d+\\]|\\.not)+|(?=:))';
 // "rule.all[0]: field op value" as the server writes a leaf (value is a Python repr).
 const DESCRIPTOR = new RegExp(
   `${PATH}(?::\\s+[a-z][a-z0-9_]*(?:\\.[a-z0-9_]+)?\\s+(?:${OPS})\\b(?:\\s*(?:\\{[^}]*\\}|\\[[^\\]]*\\]|'[^']*'|"[^"]*"|-?\\d[\\d.]*))?)?`,
@@ -51,7 +53,7 @@ export function plainText(text, registry, rule) {
   const known = (name) => fieldMeta(registry, name) !== null;
   return text
     .replace(DESCRIPTOR, (match) => {
-      const path = match.match(new RegExp(`^${PATH}`))[0];
+      const [path] = match.split(':', 1);
       const node = rule ? nodeAt(rule, path) : null;
       return node ? `"${conditionWords(node, registry)}"` : 'a condition';
     })

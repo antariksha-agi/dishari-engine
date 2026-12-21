@@ -89,8 +89,18 @@ The compiler may only write these names; the form only asks for these names; `ev
 | `indian_citizen` | boolean — **v2, proposed 29 Nov** (APY, PMJJBY, PMSBY) | immutable |
 | `income_tax_payer_ever` | boolean: is or has been an income-tax payer — **v2, proposed** | not_suggestible |
 | `has_savings_bank_account` | boolean: a bank or Post Office savings account counts — **v2, proposed** | actionable |
+| `borrower_type` | enum: individual, joint, shg, jlg, fpo, cooperative, company, other (customer master) | not_suggestible |
+| `land_tenure` | enum: owner, tenant, oral_lessee, sharecropper, none (loan application) | not_suggestible |
+| `livelihood_activity` | enum: crop, animal_husbandry, dairy, fisheries, beekeeping, other (activity code on the loan account) | not_suggestible |
+| `same_scheme_loan_availed` | boolean: an earlier or current loan under the same scheme, at this bank only | not_suggestible |
+| `same_scheme_tranches_repaid` | integer, count: loans or tranches under the same scheme fully repaid | not_suggestible |
+| `has_npa_or_written_off_account` | boolean: any loan account here is an NPA or written off | not_suggestible |
 | `holds.<document>` | boolean | actionable |
 | `issued_on.<document>` | date, YYYY-MM-DD | actionable |
+
+The six fields from `borrower_type` on were added without a version bump: registry version stays `"3"`, so rules already stored keep working.
+
+`value_words.json` lists the phrases that name each yes/no field and the synonyms of each category value. The verifier's `value_mismatch` check reads it; add wording there, not in `field_keywords.json`, which column mapping also uses.
 
 ### Bank profile facts
 

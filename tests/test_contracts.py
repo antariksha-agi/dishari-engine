@@ -50,7 +50,8 @@ SCHEMA_GROUPS_BY_TYPE = {
     "date": {"birthDateField", "issuanceField", "dateField"},
     "string": {"stateField", "idField"},
     "enum": {"genderField", "socialCategoryField", "areaTypeField", "educationField", "occupationField",
-             "enterpriseStatusField", "sectorField", "productField"},
+             "enterpriseStatusField", "sectorField", "productField", "borrowerTypeField", "landTenureField",
+             "livelihoodActivityField"},
 }
 VALUES_BY_TYPE = {
     "date": ("2026-07-02", "2026-02-30"),

@@ -24,5 +24,6 @@
   "parcel_borrower_count": ["same land", "land parcel", "same parcel", "co-borrowers", "joint borrowers"],
   "group_total_sanctioned_inr": ["group limit", "joint liability group", "jlg", "self help group", "shg",
                                  "group of obligors", "group obligor", "group of borrowers", "borrower group"],
+  "same_scheme_tranches_repaid": ["tranche", "tranches", "loan cycle", "loan cycles"],
   "capital_funds_inr": ["capital funds", "capital fund"]
 }

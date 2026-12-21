@@ -1,0 +1,110 @@
+{
+  "names": {
+    "bpl": ["below poverty line", "poverty line", "bpl"],
+    "indian_citizen": ["indian citizen", "citizen of india", "citizens of india", "citizenship", "indian national"],
+    "income_tax_payer_ever": ["income tax", "income taxpayer", "taxpayer", "tax payer"],
+    "has_savings_bank_account": ["savings bank account", "savings account", "saving account", "bank account",
+                                 "post office account"],
+    "prior_govt_subsidy": ["government subsidy", "previous subsidy", "prior subsidy", "earlier subsidy",
+                           "availed subsidy", "received subsidy", "availed any subsidy", "received any subsidy"],
+    "family_member_benefited": ["family member", "member of the family", "members of the family",
+                                "member of a family"],
+    "prompt_repayment": ["prompt repayment", "timely repayment", "repay promptly", "repaid promptly",
+                         "promptly repaid", "repaid on time"],
+    "related_party": ["related party", "related parties"],
+    "parcel_top_sanction": ["highest sanction", "highest sanctioned"],
+    "same_scheme_loan_availed": ["availed loan", "availed a loan", "availed any loan", "loan under the scheme",
+                                 "loan under this scheme", "previous loan", "earlier loan", "existing loan"],
+    "has_npa_or_written_off_account": ["npa", "non performing asset", "written off", "defaulter", "loan default",
+                                       "in default"]
+  },
+  "synonyms": {
+    "gender": {
+      "male": ["man", "men", "boy", "husband", "father"],
+      "female": ["woman", "women", "girl", "daughter", "widow", "wife", "mother"],
+      "transgender": ["third gender"]
+    },
+    "social_category": {
+      "GEN": ["general category", "unreserved"],
+      "EWS": ["economically weaker section", "economically weaker"],
+      "OBC": ["other backward class", "backward class"],
+      "SC": ["scheduled caste"],
+      "ST": ["scheduled tribe"]
+    },
+    "area_type": {
+      "rural": ["village", "gramin", "gram panchayat"],
+      "urban": ["city", "cities", "town", "municipal"]
+    },
+    "education_level": {
+      "below_8": ["below class 8", "below 8th", "below class viii"],
+      "class_8": ["8th", "class viii", "viii", "eighth"],
+      "class_10": ["10th", "class x", "matric", "matriculation", "sslc", "tenth"],
+      "class_12": ["12th", "class xii", "xii", "+2", "plus two", "higher secondary", "intermediate", "twelfth"],
+      "ug": ["graduate", "graduation", "under graduate", "undergraduate", "bachelor", "degree"],
+      "pg": ["post graduate", "postgraduate", "post graduation", "post graduate diploma", "master"],
+      "phd": ["ph.d", "doctorate", "doctoral"]
+    },
+    "occupation": {
+      "agriculture": ["agricultural", "farmer", "farming", "cultivator", "sharecropper", "oral lessee"],
+      "labour": ["labourer", "laborer", "worker", "daily wage"],
+      "self_employed": ["self employment", "own business", "artisan", "craftsperson", "entrepreneur"],
+      "salaried": ["salary", "employee", "government service"],
+      "student": ["pupil", "studying"],
+      "unemployed": ["jobless", "unemployment"]
+    },
+    "parent_occupation": {
+      "agriculture": ["agricultural", "farmer", "farming", "cultivator", "sharecropper", "oral lessee"],
+      "labour": ["labourer", "laborer", "worker", "daily wage"],
+      "self_employed": ["self employment", "own business", "artisan", "craftsperson", "entrepreneur"],
+      "salaried": ["salary", "employee", "government service"],
+      "unemployed": ["jobless", "unemployment"]
+    },
+    "enterprise_status": {
+      "new": ["greenfield", "first time"],
+      "existing": ["already established", "already set up", "running enterprise"]
+    },
+    "sector": {
+      "manufacturing": ["manufacture", "manufacturer"],
+      "service": ["services"],
+      "trading": ["trade", "trader"],
+      "agri_allied": ["allied to agriculture", "agriculture and allied", "allied activities", "allied activity"]
+    },
+    "product": {
+      "KCC_CROP": ["crop loan", "crop production", "cultivation of crops"],
+      "KCC_ALLIED": ["allied activities", "allied activity", "animal husbandry", "dairy", "fisheries",
+                     "bee keeping"]
+    },
+    "borrower_type": {
+      "joint": ["joint borrower"],
+      "shg": ["self help group"],
+      "jlg": ["joint liability group"],
+      "fpo": ["farmer producer organisation", "farmer producer organization", "farmer producer company"],
+      "cooperative": ["co operative", "cooperative society", "co operative society", "pacs"],
+      "company": ["companies", "corporate"]
+    },
+    "land_tenure": {
+      "owner": ["owner cultivator", "land owner", "landowner"],
+      "tenant": ["tenant farmer"],
+      "sharecropper": ["share cropper"],
+      "none": ["landless"]
+    },
+    "livelihood_activity": {
+      "crop": ["cultivation of crops", "crop production", "crop loan", "raising crops"],
+      "animal_husbandry": ["livestock", "poultry"],
+      "dairy": ["milch"],
+      "fisheries": ["fishery", "fisher", "fisherman", "fishermen", "fish farmer", "aquaculture"],
+      "beekeeping": ["bee keeping", "apiculture"]
+    },
+    "state_of_residence": {
+      "AN": ["andaman and nicobar"], "AP": ["andhra pradesh"], "AR": ["arunachal pradesh"], "AS": ["assam"],
+      "BR": ["bihar"], "CG": ["chhattisgarh"], "CH": ["chandigarh"], "DL": ["delhi"], "GA": ["goa"],
+      "GJ": ["gujarat"], "HP": ["himachal pradesh"], "HR": ["haryana"], "JH": ["jharkhand"],
+      "JK": ["jammu and kashmir"], "KA": ["karnataka"], "KL": ["kerala"], "LA": ["ladakh"],
+      "LD": ["lakshadweep"], "MH": ["maharashtra"], "ML": ["meghalaya"], "MN": ["manipur"],
+      "MP": ["madhya pradesh"], "MZ": ["mizoram"], "NL": ["nagaland"], "OD": ["odisha", "orissa"],
+      "OR": ["odisha", "orissa"], "PB": ["punjab"], "PY": ["puducherry", "pondicherry"], "RJ": ["rajasthan"],
+      "SK": ["sikkim"], "TG": ["telangana"], "TN": ["tamil nadu"], "TR": ["tripura"], "TS": ["telangana"],
+      "UK": ["uttarakhand"], "UP": ["uttar pradesh"], "WB": ["west bengal"]
+    }
+  }
+}

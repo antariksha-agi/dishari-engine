@@ -169,6 +169,47 @@
       "label": "Interest rate charged per year",
       "unit": "percent"
     },
+    "borrower_type": {
+      "type": "enum",
+      "classification": "not_suggestible",
+      "label": "Borrower type",
+      "allowed_values": ["individual", "joint", "shg", "jlg", "fpo", "cooperative", "company", "other"],
+      "definition": "Constitution of the borrower in the customer master. shg: Self-Help Group; jlg: Joint Liability Group; fpo: Farmer Producer Organisation."
+    },
+    "land_tenure": {
+      "type": "enum",
+      "classification": "not_suggestible",
+      "label": "Land tenure",
+      "allowed_values": ["owner", "tenant", "oral_lessee", "sharecropper", "none"],
+      "definition": "How the borrower holds the land they cultivate, as recorded on the KCC or crop loan application. none: cultivates no land."
+    },
+    "livelihood_activity": {
+      "type": "enum",
+      "classification": "not_suggestible",
+      "label": "Activity financed",
+      "allowed_values": ["crop", "animal_husbandry", "dairy", "fisheries", "beekeeping", "other"],
+      "definition": "Main activity the loan finances, from the activity or purpose code on the loan account."
+    },
+    "same_scheme_loan_availed": {
+      "type": "boolean",
+      "classification": "not_suggestible",
+      "label": "Already has or had a loan under this scheme",
+      "definition": "The bank's own records show an earlier or current loan to this borrower under the same scheme. Loans at other lenders are not covered."
+    },
+    "same_scheme_tranches_repaid": {
+      "type": "integer",
+      "classification": "not_suggestible",
+      "label": "Loan tranches repaid under this scheme",
+      "unit": "count",
+      "minimum": 0,
+      "definition": "Number of earlier loans or tranches under the same scheme that this borrower has fully repaid, from the bank's closed loan accounts."
+    },
+    "has_npa_or_written_off_account": {
+      "type": "boolean",
+      "classification": "not_suggestible",
+      "label": "Has an NPA or written-off loan account",
+      "definition": "Any loan account of this borrower at the bank is classified as a non-performing asset (NPA) or has been written off."
+    },
     "prompt_repayment": {"type": "boolean", "classification": "not_suggestible", "label": "Repaid promptly"},
     "borrower_group_id": {"type": "string", "classification": "not_suggestible", "label": "Borrower group"},
     "related_party": {"type": "boolean", "classification": "immutable", "label": "Related party of the bank"},

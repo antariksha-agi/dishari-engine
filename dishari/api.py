@@ -2062,7 +2062,7 @@ def create_production_app() -> FastAPI:
     Imported here, not at module top, so the default app never loads the compiler's dependencies.
     """
     from .adapters import compile_text, lookup_source
-    from .advisories import verify  # the five core checks, plus boundary and field_unit advisories
+    from .advisories import verify  # the five core checks, plus boundary, field_unit and value_mismatch
 
     return create_app(compilation=CompilationAdapters(
         compiler=compile_text, verifier=verify, lookup_source=lookup_source,
